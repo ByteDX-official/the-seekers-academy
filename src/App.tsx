@@ -1,0 +1,144 @@
+import { Component, Suspense, lazy, useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, ClipboardList, GraduationCap, Home, LayoutGrid, LogOut, Menu, Settings, Users, Bell, WifiOff } from 'lucide-react'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import { api, queryClient, useAccount, useApi } from './api'
+import { Alert, Brand, DialogBox, initials, Load } from './ui'
+import type { Account } from '../shared/domain'
+
+const Public=lazy(()=>import('./Public'))
+const Access=lazy(()=>import('./Access'))
+const Owner=lazy(()=>import('./Owner'))
+const Family=lazy(()=>import('./Family'))
+const Receipt=lazy(()=>import('./Receipt'))
+
+class Boundary extends Component<{children:ReactNode},{error:boolean}> {
+  state={error:false}
+  static getDerivedStateFromError(){return {error:true}}
+  render() {
+    return this.state.error?<div className="page-error"><Alert error>Unable to open this screen. <button className="text-button" onClick={()=>location.reload()}>Reload</button></Alert></div>:this.props.children
+  }
+}
+const ownerNav=[
+  {path:'/portal',name:'Dashboard',icon:LayoutGrid,end:true},
+  {path:'/portal/students',name:'Students',icon:Users},
+  {path:'/portal/attendance',name:'Attendance',icon:CalendarDays},
+  {path:'/portal/academics',name:'Academics',icon:BookOpen},
+  {path:'/portal/more',name:'More',icon:Menu},
+]
+const relativeNav=[
+  {path:'/portal',name:'Home',icon:Home,end:true},
+  {path:'/portal/learning',name:'Learning',icon:BookOpen},
+  {path:'/portal/tests',name:'Tests',icon:ClipboardList},
+  {path:'/portal/updates',name:'Updates',icon:Bell},
+  {path:'/portal/profile',name:'Profile',icon:Settings},
+]
+function Shell({user}:{user:Account}) {
+  const {t,i18n}=useTranslation()
+  const navigate=useNavigate()
+  const location=useLocation()
+  const alerts=useApi<{unread:number}>('/notifications')
+  const nav=user.role==='owner'?ownerNav:relativeNav
+  const [signoutError,setSignoutError]=useState('')
+  const shellRole=t(user.role==='owner'?'Owner portal':user.role==='parent'?'Parent portal':'Student portal')
+  const current=nav.find(row=>row.end?location.pathname===row.path:location.pathname.startsWith(row.path))
+  const title=current?.name??(user.role==='owner'?'More':'Home')
+  const navLinks=nav.map(({path,name,icon:Icon,end})=><NavLink key={path} to={path} end={end}><Icon size={21}/><span>{t(user.role==='student'&&name==='Learning'?'Study':name)}</span></NavLink>)
+  useEffect(()=>{
+    if(user.language!==i18n.language) void i18n.changeLanguage(user.language)
+  },[user.language,i18n])
+  useEffect(()=>{window.scrollTo(0,0)},[location.pathname])
+  async function logout() {
+    try {
+      await api('/auth/logout','POST')
+      try {
+        const reg=await navigator.serviceWorker?.getRegistration()
+        const sub=await reg?.pushManager.getSubscription()
+        await sub?.unsubscribe()
+      } catch { /* server revocation already succeeded */ }
+      sessionStorage.removeItem('academy-child')
+      queryClient.clear()
+      navigate('/',{replace:true})
+    } catch (error) { setSignoutError(error instanceof Error?error.message:'Could not sign out') }
+  }
+  return <div className="app-shell">
+    <a href="#content" className="skip-link">{t('Skip to content')}</a>
+    <aside className="sidebar">
+      <div className="sidebar-brand"><Brand/></div>
+      <nav aria-label={t('Academy workspace')}>{navLinks}</nav>
+      <div className="sidebar-bottom"><Link to="/academy"><GraduationCap size={21}/>{t('Public profile')}<ArrowRight size={16}/></Link>
+      <div className="sidebar-account"><span className="avatar">{initials(user.name)}</span><div><strong>{user.name}</strong><small>{shellRole}</small></div></div></div>
+    </aside>
+    <div className="workspace">
+      <header className="topbar"><div className="crumb"><span>{t('Academy workspace')}</span><span className="crumb-divider">/</span><strong>{t(title)}</strong></div>
+        <div className="mobile-brand"><Brand compact/></div>
+        <div className="top-actions">
+          <Link className="icon-button notification-button" aria-label={t('Notifications')} to="/portal/updates"><Bell size={21}/>{Boolean(alerts.data?.unread)&&<i/>}</Link>
+          <DialogBox title={shellRole} trigger={<button className="avatar avatar-button" aria-label={t('Profile')}>{initials(user.name)}</button>}>
+            {close=><div className="stack"><div><strong>{user.name}</strong><p className="muted">{shellRole}</p></div>
+              <Link className="button outline" to={user.role==='owner'?'/portal/settings':'/portal/profile'} onClick={close}><Settings size={18}/>{t('Settings')}</Link>
+              {signoutError&&<Alert error>{signoutError}</Alert>}<button className="button danger" onClick={()=>void logout()}><LogOut size={18}/>{t('Sign out')}</button>
+            </div>}
+          </DialogBox>
+        </div>
+      </header>
+      <main id="content" className="content" tabIndex={-1}><Outlet/></main>
+    </div>
+    <nav className="bottom-nav" aria-label={t('Academy workspace')}>{navLinks}</nav>
+  </div>
+}
+function Protected() {
+  const session=useAccount()
+  return <Load query={session}>{data=>data.user?<Shell user={data.user}/>:<Navigate to="/access" replace/>}</Load>
+}
+function Portal() {
+  const session=useAccount()
+  return session.data?.user?.role==='owner'?<Owner/>:session.data?.user?<Family user={session.data.user}/>:null
+}
+export function App() {
+  const {t,i18n}=useTranslation()
+  const [online,setOnline]=useState(navigator.onLine)
+  const [update,setUpdate]=useState<(()=>Promise<void>)|null>(null)
+  useEffect(()=>{
+    const sync=()=>{
+      setOnline(navigator.onLine)
+      if(!navigator.onLine) queryClient.removeQueries()
+      else void queryClient.invalidateQueries()
+    }
+    window.addEventListener('online',sync)
+    window.addEventListener('offline',sync)
+    return()=>{window.removeEventListener('online',sync);window.removeEventListener('offline',sync)}
+  },[])
+  useEffect(()=>{
+    document.documentElement.lang=i18n.language
+    document.documentElement.dir=i18n.dir()
+  },[i18n,i18n.language])
+  useEffect(()=>{
+    if(import.meta.env.PROD && 'serviceWorker' in navigator) {
+      void import('virtual:pwa-register').then(({registerSW})=>{
+        const apply=registerSW({immediate:true,onNeedRefresh(){setUpdate(()=>()=>apply(true))}})
+      })
+    }
+  },[])
+  return <Boundary>
+    {!online&&<div className="offline"><WifiOff size={17}/>{t('You’re offline. Reconnect to view private records.')}</div>}
+    {update&&<div className="offline">An app update is ready. <button className="text-button" onClick={()=>void update()}>Reload</button></div>}
+    <Suspense fallback={<div role="status" className="route-loading">{t('Loading…')}</div>}>
+      <Routes>
+        <Route path="/" element={<Public/>}/>
+        <Route path="/academy" element={<Public profile/>}/>
+        <Route path="/code-minor" element={<Public code/>}/>
+        <Route path="/access" element={<Access mode="access"/>}/>
+        <Route path="/setup" element={<Access mode="setup"/>}/>
+        <Route path="/activate" element={<Access mode="activate"/>}/>
+        <Route path="/recover" element={<Access mode="recover"/>}/>
+        <Route element={online?<Protected/>:<main className="offline-shell"><Brand/><h1>{t('The Seeker’s Academy')}</h1><Link to="/">{t('Home')}</Link></main>}>
+          <Route path="/portal/receipt/:id" element={<Receipt/>}/>
+          <Route path="/portal/*" element={<Portal/>}/>
+        </Route>
+        <Route path="*" element={<main className="offline-shell"><Brand/><h1>Page unavailable</h1><Link className="button outline" to="/"><ArrowLeft size={18}/>Home</Link></main>}/>
+      </Routes>
+    </Suspense>
+  </Boundary>
+}

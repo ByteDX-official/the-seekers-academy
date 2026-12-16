@@ -1,0 +1,38 @@
+# HTTP API
+
+All routes use the app origin. Mutations use `Origin` and JSON unless the route accepts binary file input. Protected requests use the opaque device cookie. A failed lookup returns `{"error":{"code":404,"message":"Student record unavailable"}}`. An invalid input returns 422, a conflict 409, missing authentication 401, forbidden access 403 and rate limits 429. The API always returns private/no-store headers. Where a list returns `next`, pass its opaque value as `before` to request another page.
+
+| Routes | Methods and authorized caller | Contract |
+| --- | --- | --- |
+| `/api/auth/session` | GET, any | `{user,needsSetup}`; current role, language and display name only |
+| `/api/auth/bootstrap/options`, `/api/auth/bootstrap` | POST, pre-owner setup token | `{secret,name}` → registration challenge; then add `challengeId,credential` → owner device and recovery code |
+| `/api/auth/owner/options`, `/api/auth/owner` | POST, owner passkey | `{reauth:false}` → challenge; add `challengeId,credential` to sign in. Use `reauth:true` with an owner session to refresh sensitive access. |
+| `/api/auth/recovery/options`, `/api/auth/recovery` | POST, owner recovery code | `{secret}` then `{secret,challengeId,credential}` → replacement passkey and recovery code |
+| `/api/auth/activate` | POST, role-bound invite | `{token,label}` → `{ok:true}` and device cookie |
+| `/api/auth/logout`, `/api/auth/preferences` | POST logout, PATCH preferences | Logout revokes current device; preferences accept `{language:"ur",promotional:false}` |
+| `/api/owner/overview`, `/api/owner/settings`, `/api/owner/catalogue` | GET overview, GET/PUT settings, POST catalogue; owner | Today’s work, settings and reference data; catalogue kind discriminates class, batch, subject, version, unit, exam, holiday and private plan |
+| `/api/owner/students`, `/api/owner/students/import` | GET/POST students, POST import; owner | Search with `q`; create with name/reference/class, joining/baseline dates and family; import `{rows,commit:false}` previews validated data |
+| `/api/owner/students/:id`, plus `/promote`, `/subjects`, `/status` | GET detail, POST promote/subjects, PATCH status; owner | Enrollment history, class and subject assignments, status and fee plan |
+| `/api/owner/guardians`, `/api/owner/guardians/:id/links` | POST guardian, PUT links; owner | `{name,students,verified:true}` or full replacement link set |
+| `/api/owner/devices`, `/api/owner/devices/:id/revoke`, `/api/owner/invites`, `/api/owner/invites/:id/revoke` | GET devices/invites list; POST changes, fresh owner verification | Device registry and single-use link; invitation takes `{userId,hours}`, returns `{id,expiresAt,link}` |
+| `/api/owner/attendance`, `/api/owner/leave`, `/api/owner/leave/:id` | GET/POST attendance, GET leave, POST decision; owner | Date-specific roll; attendance e.g. `{day:"2026-12-16",students:["s-1"],mode:"manual",status:"present",confirmed:true}`; decision approved or rejected |
+| `/api/owner/academics`, `/api/owner/diary`, `/api/owner/diary/:kind/:id` | GET desk, POST draft, DELETE draft; owner | Date-specific desk; draft kind activity or homework, selected IDs and optional attachment |
+| `/api/owner/diary-templates` | POST; owner | Save a reusable private diary template with activity types and draft text |
+| `/api/owner/homework/:id/check`, `/api/owner/daily-close` | POST; owner | Check `{studentId,status,remarks}`; close `{day,students,confirmed:true}` |
+| `/api/owner/progress/:student`, `/api/owner/progress` | GET enrolled progress, POST update; owner | `{assignments,mode,percent,phase,completed,correct,baseline,revision}` |
+| `/api/owner/tests`, `/api/owner/tests/:id`, `/api/owner/tests/:id/result`, `/api/owner/tests/:id/publish` | POST schedule, GET details, PUT draft result, POST publication; owner | Date, subject, total and selected students; publish confirmed verified results |
+| `/api/owner/fees`, `/api/owner/fees/plans/:student`, `/api/owner/fees/reconcile` | GET invoices, PUT plan, POST reconcile; owner | Filter invoice status; integer paisa, anchor and dates; reconcile `{months,studentId?,after?}` → `{ok,next}` |
+| `/api/owner/fees/payments`, `/api/owner/fees/payments/:id/reverse`, `/api/owner/fees/proofs/:id/reject` | POST; owner, fresh verification for reversal | Payment uses client idempotency key, family, amount, confirmed allocations or oldest-first, method/date and verified reference; reverse with reason |
+| `/api/parent/children`, `/api/student/children`, role-specific `/children/:id` | GET; same role, linked child or own record | Child chooser and scoped attendance, coverage, daily reports and tests; parent-only fee summary |
+| `/api/parent/fees/:student`, `/api/parent/leave`, `/api/parent/proofs` | GET fees, GET/POST leave, POST proof; linked guardian | Private statements and payment instructions; leave `{studentId,from,to,reason}`; proof `{studentId,attachmentId,reference}` |
+| `/api/receipts/:id` | GET; owner or linked guardian | `{rows,total}`; guardian totals include authorized allocations |
+| `/api/owner/notices`, `/api/owner/notices/preview` | GET/POST notices, POST preview; owner | Draft/published/archived notices with optional vetted HTTPS link, file, pin and target classes; preview returns accounts/devices |
+| `/api/announcements`, `/api/announcements/:id/read` | GET feed, POST acknowledge; signed in | Shared published materials; acknowledgment binds current version |
+| `/api/notifications`, `/api/notifications/:id/read` | GET feed, POST read; signed in | Account-private alerts, unread count and cursor |
+| `/api/push/config`, `/api/push/subscription`, `/api/push/test` | GET config, PUT/DELETE subscription, POST test; signed in | Effective enablement/public key, browser subscription DTO, test feed event |
+| `/api/files`, `/api/files/:id` | POST owner/guardian; GET by attachment ACL | Binary body with `Content-Type` and optional URL-encoded `X-File-Name`; returns `{id,name}`. Authorized response is a download. |
+| `/api/public/profile`, `/api/public/inquiries` | GET profile, POST inquiry; public | Approved classes, courses, achievements and contact; inquiry `{courseId,name,contact,message,consent:true}` |
+| `/api/owner/marketing`, `/api/owner/marketing/inquiries/:id/close` | GET marketing, POST course/achievement or close; owner | Course or achievement DTO; private inquiries |
+| `/api/owner/audit`, `/api/owner/backup-tables`, `/api/owner/backup` | GET; owner with fresh verification for exports | Audit cursor; export table allowlist and `?table=...&after=...` row cursor |
+
+Published community materials can be opened by all signed-in users. Private attachments require a matching report, proof, guardian payment setting or owner scope. Public inquiries and the owner audit are excluded from public profile responses.

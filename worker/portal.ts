@@ -1,0 +1,49 @@
+import { Hono } from 'hono'
+import { key, pkDate, daysBetween } from '../shared/domain'
+import { cursor, db, requireRole, studentScope } from './core'
+import type { AppContext } from './core'
+import { studentCoverage } from './academics'
+
+export const portal=new Hono<AppContext>()
+portal.get('/children',async c=>{
+  const viewer=requireRole(c,'parent','student')
+  const [children,contact]=await Promise.all([
+    db(c).all<{id:string;joined_on:string}>(`SELECT s.id,u.name,cl.name class_name,s.joined_on,s.baseline_on
+      FROM students s JOIN users u ON u.id=s.user_id JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
+      JOIN classes cl ON cl.id=e.class_id WHERE s.status='active' AND
+      (s.user_id=? OR EXISTS(SELECT 1 FROM guardian_student_links l WHERE l.student_id=s.id AND l.guardian_id=?)) ORDER BY u.name LIMIT 100`,
+      viewer.id,viewer.id),
+    db(c).one('SELECT whatsapp FROM academy_settings WHERE id=1'),
+  ])
+  return c.json({children:children.map(child=>({...child,duration_days:daysBetween(child.joined_on,pkDate())})),contact})
+})
+portal.get('/children/:id',async c=>{
+  const viewer=requireRole(c,'parent','student')
+  const id=key.parse(c.req.param('id'))
+  const before=cursor(c)
+  await studentScope(c,id)
+  const database=db(c)
+  const today=pkDate()
+  const [attendance,latest,coverage,reports,tests,exams,fees]=await Promise.all([
+    database.one<{attended:number;total:number}>(`SELECT COALESCE(SUM(status IN ('present','late')),0) attended,COUNT(*) total FROM attendance_records
+      WHERE student_id=? AND status IN ('present','late','absent') AND day<=?`,id,today),
+    database.all('SELECT day,status,arrival_at,checkout_at,marked_at FROM attendance_records WHERE student_id=? AND day<=? ORDER BY day DESC LIMIT 31',id,today),
+    studentCoverage(c,id),
+    database.all<{day:string;version:number;payload:string;published_at:number}>(`SELECT day,version,payload,published_at FROM daily_reports
+      WHERE student_id=? AND (?='' OR day<?) ORDER BY day DESC LIMIT 31`,id,before,before),
+    database.all<{status:string|null;marks:number|null;total:number}>(`SELECT t.id,t.topic,t.day,t.total,s.name subject,r.published_status status,
+      r.published_marks marks,r.published_remarks remarks,t.published_at FROM test_results r JOIN physical_tests t ON t.id=r.test_id
+      JOIN subjects s ON s.id=t.subject_id WHERE r.student_id=? AND (r.published_status IS NOT NULL OR t.day>=?) ORDER BY t.day DESC,t.id LIMIT 60`,id,today),
+    database.all(`SELECT x.id,x.title,x.day FROM exams x JOIN student_enrollments e ON e.class_id=x.class_id
+      WHERE e.ended_on IS NULL AND e.student_id=? AND x.day>=? ORDER BY x.day LIMIT 20`,id,today),
+    viewer.role==='parent'?database.one(`SELECT COALESCE(SUM(amount-paid),0) balance,MIN(CASE WHEN paid<amount THEN due_on END) due_on
+      FROM fee_invoices WHERE student_id=? AND cycle_start<=?`,id,today):Promise.resolve(null),
+  ])
+  const assessed=tests.filter(row=>row.status==='scored')
+  return c.json({
+    attendance:{...attendance,records:latest},coverage,reports:reports.slice(0,30).map(({payload,...row})=>({...row,data:JSON.parse(payload)})),
+    next:reports.length===31?reports[29].day:null,tests,examSchedule:exams,
+    testAggregate:{marks:assessed.reduce((sum,row)=>sum+(row.marks??0),0),total:assessed.reduce((sum,row)=>sum+row.total,0)},
+    ...(viewer.role==='parent'?{fees}:{}),
+  })
+})

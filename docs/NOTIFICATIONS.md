@@ -1,0 +1,7 @@
+# Notifications
+
+An in-app notification is created before any attempt at Web Push. Account deduplication prevents multiple matching siblings from duplicating a notice. Public-to-members announcements are displayed in the general feed regardless of class tag. Targeting controls the notification audience, and promotional alerts honor the account preference. Opening or acknowledging an update is a separate signal from provider acceptance.
+
+With Push enabled, the Worker encrypts a generic payload using RFC 8291 Web Crypto and signs VAPID authorization using RFC 8292. The lock-screen text directs the member to the authenticated update screen. Provider hosts are allowlisted, and outbound redirects are disallowed. The outbox claims up to three due jobs with a lease, retries transient errors with backoff and removes expired provider subscriptions. A scheduled run reconciles fees and reminders using the Karachi day. Paid invoices are suppressed. Provider acceptance does not assert device delivery.
+
+On built localhost preview, use **Send test alert** to verify the in-app path. For live tests, use an approved staging origin and separate fictional database, generate separate VAPID keys, configure a valid owner contact as `VAPID_SUBJECT`, and enable `PUSH_ENABLED`. Install on supported iOS Home Screen first and use **Enable notifications** as a user gesture. Use the official configured WhatsApp link for manual contact. Changing the app origin or VAPID key requires reactivation or resubscription as applicable.
