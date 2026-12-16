@@ -16,9 +16,9 @@ staffAttendance.get('/attendance',async c=>{
   const day=dateOnly.parse(c.req.query('day')??pkDate())
   const [records,settings,calendar]=await Promise.all([
     db(c).all(`SELECT s.id,u.name,cl.name class_name,e.class_id,a.status,a.arrival_at,a.checkout_at,a.marked_at,a.version
-      FROM students s JOIN users u ON u.id=s.user_id JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
+      FROM students s JOIN users u ON u.id=s.user_id JOIN student_enrollments e ON e.student_id=s.id AND e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>?)
       JOIN classes cl ON cl.id=e.class_id LEFT JOIN attendance_records a ON a.student_id=s.id AND a.day=?
-      WHERE s.status='active' AND s.joined_on<=? ORDER BY u.name LIMIT 250`,day,day),
+      WHERE s.status='active' AND s.joined_on<=? ORDER BY u.name LIMIT 250`,day,day,day,day),
     readSettings(c),db(c).one<{label:string}>('SELECT label FROM holidays WHERE day=?',day),
   ])
   return c.json({day,records,calendar:calendar?.label??null,session:settings?{
@@ -46,7 +46,7 @@ staffAttendance.post('/attendance',async c=>{
   const statements=[sessionStatement(c,data.day,settings)]
   const valid=await database.one<{total:number}>(`SELECT COUNT(*) total FROM students WHERE joined_on<=? AND id IN (${data.students.map(()=>'?').join(',')})`,data.day,...data.students)
   if(valid?.total!==data.students.length) fail(422,'Attendance predates the student’s joining date')
-  for(const id of data.students) statements.push(...attendanceChange(c,id,data,status))
+  for(const id of data.students) statements.push(...attendanceChange(c,id,data,status,undefined,data.mode!=='checkout'||Boolean(settings.notify_checkout)))
   const changes=await database.batch(statements)
   c.executionCtx.waitUntil(runOutbox(c.env))
   return c.json({ok:true,changed:changes.filter((_,index)=>index!==0 && changes[index].meta.changes>0).length>0})
@@ -54,7 +54,7 @@ staffAttendance.post('/attendance',async c=>{
 function sessionStatement(c:Ctx,day:string,settings:NonNullable<Awaited<ReturnType<typeof readSettings>>>) {
   return db(c).stmt('INSERT OR IGNORE INTO attendance_sessions VALUES(?,?,?,?)',day,settings.session_start,settings.session_end,settings.late_at)
 }
-function attendanceChange(c:Ctx,id:string,data:Change,status:Change['status'],extraGuard?:{sql:string;params:unknown[]}) {
+function attendanceChange(c:Ctx,id:string,data:Change,status:Change['status'],extraGuard?:{sql:string;params:unknown[]},notify=true) {
   const database=db(c), at=now(), actor=c.get('session').id, operation=uid()
   const condition=extraGuard??{sql:'1',params:[]}
   const statements:D1PreparedStatement[]=[]
@@ -75,7 +75,7 @@ function attendanceChange(c:Ctx,id:string,data:Change,status:Change['status'],ex
   }
   const guard={sql:'EXISTS(SELECT 1 FROM attendance_records WHERE day=? AND student_id=? AND operation_id=?)',params:[data.day,id,operation]}
   statements.push(database.stmt(`INSERT INTO audit_logs SELECT ?,?,'mark','attendance',?,? WHERE ${guard.sql}`,uid(),actor,id,at,...guard.params))
-  if(!extraGuard && (data.mode==='checkout' || status!=='holiday')) statements.push(...alert(c,{
+  if(notify && !extraGuard && (data.mode==='checkout' || status!=='holiday')) statements.push(...alert(c,{
     eventKey:'attendance:'+operation,kind:'attendance',title:data.mode==='checkout'?'Check-out recorded':'Attendance updated',
     body:data.mode==='checkout'?data.day+' · Check-out recorded':data.day+' · '+({present:'Present',late:'Late',absent:'Absent',leave:'Approved leave',holiday:'Holiday'}[status??'present']),
     path:'/portal',audience:'family',studentId:id,guard,
@@ -102,8 +102,8 @@ staffAttendance.post('/leave/:id',async c=>{
   const guard={sql:'EXISTS(SELECT 1 FROM leave_requests WHERE id=? AND decided_at=? AND status=?)',params:[id,at,decision]}
   const statements=[
     database.stmt("UPDATE leave_requests SET status=?,decided_at=? WHERE id=? AND status='pending'",decision,at,id),
-    ...alert(c,{eventKey:'leave:'+id,kind:'leave',title:'Leave request '+decision,body:request.from_day+' to '+request.to_day,path:'/portal/profile',
-      audience:'family',studentId:request.student_id,guard}),
+    ...settings.notify_leave?alert(c,{eventKey:'leave:'+id,kind:'leave',title:'Leave request '+decision,body:request.from_day+' to '+request.to_day,path:'/portal/profile',
+      audience:'family',studentId:request.student_id,guard}):[],
   ]
   if(decision==='approved') {
     for(let day=request.from_day;day<=request.to_day;day=addDays(day,1)) {
@@ -140,7 +140,7 @@ parentLeave.post('/leave',async c=>{
   const database=db(c)
   const result=await database.batch([
     database.stmt(`INSERT INTO leave_requests(id,student_id,guardian_id,from_day,to_day,reason,created_at)
-      SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM guardian_student_links WHERE guardian_id=? AND student_id=?)
+      SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=? AND g.student_id=? AND s.status='active')
       AND NOT EXISTS(SELECT 1 FROM leave_requests WHERE student_id=? AND guardian_id=? AND status<>'rejected' AND from_day<=? AND to_day>=?)`,
       id,data.studentId,user.id,data.from,data.to,data.reason,now(),user.id,data.studentId,data.studentId,user.id,data.to,data.from),
     audit(c,'request','leave',id),

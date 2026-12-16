@@ -15,3 +15,5 @@ The [migrations](../migrations) are canonical. Apply them in numerical order wit
 | Public and audit | Courses, consent-aware achievements, private inquiries, audit records and maintenance keys |
 
 Student, enrollment, guardian, attendance, invoice and notification lookup paths use indexes. Calendar dates are ISO date-only strings. Timestamps are Unix milliseconds. Financial values are integers in paisa.
+
+Audit migration 0006 adds independent overdue settings, same-family allocation enforcement, physical test draft revisions and historical-baseline flags, attachment purpose and photo consent, explicit revision reminders, and an owner-controlled public promotions table. The migration also adds transactional preconditions for diary and progress updates.

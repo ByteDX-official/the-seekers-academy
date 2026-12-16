@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, ClipboardList, GraduationCap, Home, LayoutGrid, LogOut, Menu, Settings, Users, Bell, WifiOff } from 'lucide-react'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { api, queryClient, useAccount, useApi } from './api'
+import { api, queryClient, sessionChanged, useAccount, useApi } from './api'
 import { Alert, Brand, DialogBox, initials, Load } from './ui'
 import type { Account } from '../shared/domain'
 
@@ -58,7 +58,7 @@ function Shell({user}:{user:Account}) {
         await sub?.unsubscribe()
       } catch { /* server revocation already succeeded */ }
       sessionStorage.removeItem('academy-child')
-      queryClient.clear()
+      sessionChanged()
       navigate('/',{replace:true})
     } catch (error) { setSignoutError(error instanceof Error?error.message:'Could not sign out') }
   }
@@ -75,7 +75,7 @@ function Shell({user}:{user:Account}) {
         <div className="mobile-brand"><Brand compact/></div>
         <div className="top-actions">
           <Link className="icon-button notification-button" aria-label={t('Notifications')} to="/portal/updates"><Bell size={21}/>{Boolean(alerts.data?.unread)&&<i/>}</Link>
-          <DialogBox title={shellRole} trigger={<button className="avatar avatar-button" aria-label={t('Profile')}>{initials(user.name)}</button>}>
+          <DialogBox title={shellRole} trigger={<button className="avatar avatar-button" aria-label={t('Profile')+' · '+initials(user.name)}>{initials(user.name)}</button>}>
             {close=><div className="stack"><div><strong>{user.name}</strong><p className="muted">{shellRole}</p></div>
               <Link className="button outline" to={user.role==='owner'?'/portal/settings':'/portal/profile'} onClick={close}><Settings size={18}/>{t('Settings')}</Link>
               {signoutError&&<Alert error>{signoutError}</Alert>}<button className="button danger" onClick={()=>void logout()}><LogOut size={18}/>{t('Sign out')}</button>
@@ -111,6 +111,7 @@ export function App() {
     return()=>{window.removeEventListener('online',sync);window.removeEventListener('offline',sync)}
   },[])
   useEffect(()=>{
+    localStorage.setItem('academy-language',i18n.language)
     document.documentElement.lang=i18n.language
     document.documentElement.dir=i18n.dir()
   },[i18n,i18n.language])
@@ -123,8 +124,8 @@ export function App() {
   },[])
   return <Boundary>
     {!online&&<div className="offline"><WifiOff size={17}/>{t('You’re offline. Reconnect to view private records.')}</div>}
-    {update&&<div className="offline">An app update is ready. <button className="text-button" onClick={()=>void update()}>Reload</button></div>}
-    <Suspense fallback={<div role="status" className="route-loading">{t('Loading…')}</div>}>
+    {update&&<div className="offline">{t('An app update is ready.')} <button className="text-button" onClick={()=>void update()}>{t('Reload')}</button></div>}
+    <Suspense fallback={<div role="status" className="route-loading branded-loading"><Brand/><span>{t('Loading…')}</span></div>}>
       <Routes>
         <Route path="/" element={<Public/>}/>
         <Route path="/academy" element={<Public profile/>}/>
@@ -137,7 +138,7 @@ export function App() {
           <Route path="/portal/receipt/:id" element={<Receipt/>}/>
           <Route path="/portal/*" element={<Portal/>}/>
         </Route>
-        <Route path="*" element={<main className="offline-shell"><Brand/><h1>Page unavailable</h1><Link className="button outline" to="/"><ArrowLeft size={18}/>Home</Link></main>}/>
+        <Route path="*" element={<main className="offline-shell"><Brand/><h1>{t('Page unavailable')}</h1><Link className="button outline" to="/"><ArrowLeft size={18}/>{t('Home')}</Link></main>}/>
       </Routes>
     </Suspense>
   </Boundary>

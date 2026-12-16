@@ -13,7 +13,7 @@ const draft=z.discriminatedUnion('kind',[activity.extend({kind:z.literal('activi
 type Activity={id:string;day:string;subject:string|null;types:string;topic:string;remarks:string;attachment_id:string|null;internal_notes?:string}
 type Homework={id:string;day:string;due_on:string|null;subject:string|null;title:string;description:string;attachment_id:string|null;status:string;remarks:string}
 export async function ownerAttachment(c:Ctx,id:string|null) {
-  if(id && !await db(c).one('SELECT id FROM attachments WHERE id=? AND uploader=?',id,c.get('session').id)) fail(422,'Attachment unavailable')
+  if(id && !await db(c).one('SELECT id FROM attachments WHERE id=? AND uploader=? AND purpose=?',id,c.get('session').id,'private')) fail(422,'Attachment unavailable')
 }
 export async function studentCoverage(c:Ctx,studentId:string,includeHistory=false) {
   const rows=await db(c).all<{id:string;subject:string;weight:number;percent:number|null;phase:string|null;mode:string|null;baseline_on:string|null;updated_at:number|null;version:string|null;ended_on:string|null}>(`SELECT ss.id,s.name subject,ss.weight,p.percent,p.phase,p.mode,p.baseline_on,p.updated_at,v.name version,e.ended_on
@@ -35,9 +35,12 @@ academics.get('/academics',async c=>{
       FROM homework_recipients hr JOIN students s ON s.id=hr.student_id JOIN users u ON u.id=s.user_id
       LEFT JOIN homework_checks hc ON hc.homework_id=h.id AND hc.student_id=s.id WHERE hr.homework_id=h.id) selected
       FROM homework_assignments h LEFT JOIN subjects sub ON sub.id=h.subject_id WHERE h.day=? ORDER BY h.updated_at DESC LIMIT 80`,day),
-    db(c).all(`SELECT s.id,u.name,e.class_id,cl.name class_name,a.status FROM students s JOIN users u ON u.id=s.user_id
-      JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL JOIN classes cl ON cl.id=e.class_id
-      LEFT JOIN attendance_records a ON a.student_id=s.id AND a.day=? WHERE s.status='active' ORDER BY u.name LIMIT 250`,day),
+    db(c).all(`SELECT s.id,u.name,e.class_id,cl.name class_name,a.status,
+      (SELECT json_group_array(ss.subject_id) FROM student_subjects ss WHERE ss.enrollment_id=e.id) subject_ids
+      FROM students s JOIN users u ON u.id=s.user_id
+      JOIN student_enrollments e ON e.student_id=s.id AND e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>?)
+      JOIN classes cl ON cl.id=e.class_id
+      LEFT JOIN attendance_records a ON a.student_id=s.id AND a.day=? WHERE s.status='active' ORDER BY u.name LIMIT 250`,day,day,day),
     db(c).all('SELECT student_id,version,published_at FROM daily_reports WHERE day=?',day),
     db(c).all(`SELECT t.id,t.topic,t.day,t.total,t.published_at,s.name subject FROM physical_tests t
       JOIN subjects s ON s.id=t.subject_id ORDER BY t.day DESC,t.id DESC LIMIT 60`),
@@ -59,7 +62,7 @@ academics.post('/diary',async c=>{
   const data=await json(c,draft)
   if(data.day>pkDate()) fail(422,'Log actual activity on or before today')
   if(data.kind==='homework' && data.due && data.due<data.day) fail(422,'Due date precedes assignment')
-  await activeStudents(c,data.students,data.subjectId)
+  await activeStudents(c,data.students,data.subjectId,data.day)
   await ownerAttachment(c,data.attachmentId)
   const database=db(c)
   const arrived=await database.all<{student_id:string}>(`SELECT student_id FROM attendance_records WHERE day=? AND status IN ('present','late')
@@ -109,8 +112,10 @@ academics.post('/homework/:id/check',async c=>{
 academics.post('/daily-close',async c=>{
   const data=await json(c,z.object({day:dateOnly,students:ids.refine(values=>values.length<=4,'Publish up to four students per request'),confirmed:z.literal(true)}))
   if(data.day>pkDate()) fail(422,'Choose today or a previous day')
-  await activeStudents(c,data.students)
+  await activeStudents(c,data.students,null,data.day)
   const database=db(c)
+  const revision=await database.one<{revision:number}>('SELECT revision FROM diary_day_revisions WHERE day=?',data.day)
+  const precondition=uid()
   const statements:D1PreparedStatement[]=[]
   const empty:string[]=[]
   for(const student of data.students) {
@@ -141,9 +146,24 @@ academics.post('/daily-close',async c=>{
       path:'/portal/learning',studentId:student,audience:'learning',guard:{sql:check,params:[student,data.day,operation]}}))
     statements.push(database.stmt(`INSERT INTO audit_logs SELECT ?,?,'publish','daily_report',?,? WHERE ${check}`,uid(),c.get('session').id,student,now(),student,data.day,operation))
   }
-  if(statements.length) await database.batch(statements)
+  if(statements.length) await database.batch([
+    database.stmt(`INSERT INTO write_preconditions SELECT ?,COALESCE((SELECT revision FROM diary_day_revisions WHERE day=?),0)=?`,
+      precondition,data.day,revision?.revision??0),
+    ...statements,database.stmt('DELETE FROM write_preconditions WHERE id=?',precondition),
+  ])
   c.executionCtx.waitUntil(runOutbox(c.env))
   return c.json({ok:true,empty})
+})
+academics.post('/revision-reminders',async c=>{
+  const data=await json(c,z.object({studentId:key,day:dateOnly,title:name}))
+  if(data.day<pkDate()) fail(422,'Choose today or a future date')
+  await activeStudents(c,[data.studentId])
+  const id=uid()
+  await db(c).batch([
+    db(c).stmt('INSERT INTO revision_reminders VALUES(?,?,?,?,?,?)',id,data.studentId,data.day,data.title,c.get('session').id,now()),
+    audit(c,'schedule','revision_reminder',id),
+  ])
+  return c.json({id},201)
 })
 academics.get('/progress/:student',async c=>{
   const student=key.parse(c.req.param('student'))
@@ -156,15 +176,16 @@ academics.get('/progress/:student',async c=>{
 })
 academics.post('/progress',async c=>{
   const data=await json(c,z.object({
-    assignments:ids,mode:z.enum(['estimated','weighted','preserve']),percent:z.number().min(0).max(100).nullable(),
+    assignments:ids.refine(values=>values.length<=6,'Update up to six learners per request'),mode:z.enum(['estimated','weighted','preserve']),percent:z.number().min(0).max(100).nullable(),
     completed:z.array(key).max(80).default([]),phase:z.enum(['coverage','completed','revision','exam']),correct:z.boolean().default(false),
     revision:note.default(''),baseline:dateOnly.nullable().default(null),
   }))
   const database=db(c)
   const statements:D1PreparedStatement[]=[]
+  const precondition=uid()
   for(const id of data.assignments) {
-    const current=await database.one<{version_id:string|null;student_id:string;subject_id:string;mode:'estimated'|'weighted'|null;percent:number|null;baseline_on:string|null;joined_on:string}>(
-      `SELECT ss.version_id,e.student_id,ss.subject_id,p.mode,p.percent,p.baseline_on,s.joined_on
+    const current=await database.one<{version_id:string|null;student_id:string;subject_id:string;mode:'estimated'|'weighted'|null;percent:number|null;baseline_on:string|null;joined_on:string;operation_id:string|null;updated_at:number|null}>(
+      `SELECT ss.version_id,e.student_id,ss.subject_id,p.mode,p.percent,p.baseline_on,p.updated_at,p.operation_id,s.joined_on
       FROM student_subjects ss JOIN student_enrollments e ON e.id=ss.enrollment_id JOIN students s ON s.id=e.student_id
       LEFT JOIN syllabus_progress p ON p.student_subject_id=ss.id WHERE ss.id=? AND e.ended_on IS NULL AND s.status='active'`,id)
     if(!current) return fail(404,'Current subject assignment unavailable')
@@ -180,25 +201,37 @@ academics.post('/progress',async c=>{
       percent=Math.round(matched.reduce((sum,unit)=>sum+unit.weight,0)/units.reduce((sum,unit)=>sum+unit.weight,0)*10000)/100
       if(matched.length<units.length) percent=Math.min(99.99,percent)
       updates.push(database.stmt('DELETE FROM progress_units WHERE student_subject_id=?',id))
-      for(const unit of matched) updates.push(database.stmt('INSERT INTO progress_units VALUES(?,?)',id,unit.id))
+      if(matched.length) updates.push(database.stmt(`INSERT INTO progress_units
+        SELECT ?,id FROM curriculum_units WHERE version_id=? AND id IN (${placeholders(matched)})`,
+        id,current.version_id,...matched.map(unit=>unit.id)))
     }
     if(data.mode==='estimated') updates.push(database.stmt('DELETE FROM progress_units WHERE student_subject_id=?',id))
     if((current.mode && current.mode!==mode || current.percent===100 && percent!==100) && !data.correct) fail(422,'Confirm the coverage correction or change of mode')
     if(data.phase==='completed' && percent!==100) fail(422,'Only verified 100% coverage can be marked complete')
     const phase=percent===100 && data.phase==='coverage'?'completed':data.phase
-    statements.push(...updates,database.stmt(`INSERT INTO syllabus_progress VALUES(?,?,?,?,?,?) ON CONFLICT(student_subject_id)
-      DO UPDATE SET mode=excluded.mode,percent=excluded.percent,phase=excluded.phase,baseline_on=excluded.baseline_on,updated_at=excluded.updated_at`,
-      id,mode,percent,phase,data.baseline??current.baseline_on,now()),
-      database.stmt('INSERT INTO progress_events VALUES(?,?,?,?,?)',uid(),id,c.get('session').id,JSON.stringify({previous:{mode:current.mode,percent:current.percent},mode,percent,phase}),now()))
+    statements.push(
+      database.stmt(`INSERT INTO write_preconditions SELECT ?,EXISTS(
+        SELECT 1 FROM student_subjects ss JOIN student_enrollments e ON e.id=ss.enrollment_id
+        JOIN students s ON s.id=e.student_id LEFT JOIN syllabus_progress p ON p.student_subject_id=ss.id
+        WHERE ss.id=? AND e.ended_on IS NULL AND s.status='active' AND p.operation_id IS ? AND p.updated_at IS ?)`,
+        precondition+':'+id,id,current.operation_id,current.updated_at),
+      ...updates,
+      database.stmt(`INSERT INTO syllabus_progress(student_subject_id,mode,percent,phase,baseline_on,updated_at,operation_id)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(student_subject_id) DO UPDATE SET mode=excluded.mode,percent=excluded.percent,
+        phase=excluded.phase,baseline_on=excluded.baseline_on,updated_at=excluded.updated_at,operation_id=excluded.operation_id`,
+        id,mode,percent,phase,data.baseline??current.baseline_on,now(),precondition),
+      database.stmt('INSERT INTO progress_events VALUES(?,?,?,?,?)',uid(),id,c.get('session').id,
+        JSON.stringify({previous:{mode:current.mode,percent:current.percent},mode,percent,phase}),now()))
     if(data.revision) statements.push(database.stmt('INSERT INTO revision_events VALUES(?,?,?,?)',uid(),id,data.revision,pkDate()))
   }
-  statements.push(audit(c,'update','progress',data.assignments[0]))
+  statements.push(audit(c,'update','progress',data.assignments[0]),
+    database.stmt(`DELETE FROM write_preconditions WHERE id IN (${placeholders(data.assignments)})`,...data.assignments.map(id=>precondition+':'+id)))
   await database.batch(statements)
   return c.json({ok:true})
 })
 academics.post('/tests',async c=>{
   const data=await json(c,z.object({topic:name,subjectId:key,day:dateOnly,total:z.number().int().positive().max(2000),students:ids,reminder:z.boolean().default(false)}))
-  await activeStudents(c,data.students,data.subjectId)
+  await activeStudents(c,data.students,data.subjectId,data.day)
   const id=uid()
   const database=db(c)
   await database.batch([
@@ -232,7 +265,7 @@ academics.post('/tests/:id/publish',async c=>{
   const id=key.parse(c.req.param('id'))
   await json(c,z.object({confirmed:z.literal(true)}))
   const database=db(c)
-  const test=await database.one<{topic:string;day:string;version:number;published_digest:string|null}>('SELECT topic,day,version,published_digest FROM physical_tests WHERE id=?',id)
+  const test=await database.one<{topic:string;day:string;version:number;published_digest:string|null;draft_revision:number}>('SELECT topic,day,version,published_digest,draft_revision FROM physical_tests WHERE id=?',id)
   if(!test) return fail(404,'Test unavailable')
   const results=await database.all<{student_id:string;status:string;marks:number|null;remarks:string;published_status:string|null;published_marks:number|null;published_remarks:string|null}>(
     'SELECT student_id,status,marks,remarks,published_status,published_marks,published_remarks FROM test_results WHERE test_id=? ORDER BY student_id',id)
@@ -243,7 +276,7 @@ academics.post('/tests/:id/publish',async c=>{
   if(hash===test.published_digest) return c.json({ok:true})
   const version=test.version+1,operation=uid()
   const guard={sql:'EXISTS(SELECT 1 FROM physical_tests WHERE id=? AND publish_operation=?)',params:[id,operation]}
-  const writes=[database.stmt('UPDATE physical_tests SET published_at=?,published_digest=?,version=?,publish_operation=? WHERE id=? AND version=?',now(),hash,version,operation,id,test.version)]
+  const writes=[database.stmt('UPDATE physical_tests SET published_at=?,published_digest=?,version=?,publish_operation=? WHERE id=? AND version=? AND draft_revision=?',now(),hash,version,operation,id,test.version,test.draft_revision)]
   for(const row of assessed) {
     if(row.published_status===row.status && row.published_marks===row.marks && row.published_remarks===row.remarks) continue
     writes.push(database.stmt(`UPDATE test_results SET published_status=?,published_marks=?,published_remarks=? WHERE test_id=? AND student_id=? AND ${guard.sql}`,

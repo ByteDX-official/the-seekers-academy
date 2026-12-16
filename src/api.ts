@@ -4,25 +4,40 @@ import type { Account } from '../shared/domain'
 export class ApiError extends Error {
   constructor(readonly status:number,message:string){super(message)}
 }
-export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:unknown,headers?:HeadersInit) {
+export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:unknown,headers?:HeadersInit,signal?:AbortSignal) {
   const response=await fetch('/api'+path,{
-    method,credentials:'same-origin',cache:'no-store',
+    method,credentials:'same-origin',cache:'no-store',signal,
     headers:headers??(payload!==undefined?{'Content-Type':'application/json'}:undefined),
     body:payload instanceof Blob?payload:payload===undefined?undefined:JSON.stringify(payload),
   })
   const data=await response.json().catch(()=>null) as {error?:{message?:string}} | null
-  if(!response.ok) throw new ApiError(response.status,data?.error?.message??'The request could not be completed')
+  if(!response.ok) {
+    if(response.status===401 && !path.startsWith('/auth/')) void queryClient.invalidateQueries({queryKey:['/auth/session']})
+    throw new ApiError(response.status,data?.error?.message??'The request could not be completed')
+  }
   return data as T
 }
 export const queryClient=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:12_000,refetchOnReconnect:true}}})
 export function useApi<T>(path:string,enabled=true) {
-  return useQuery({queryKey:[path],queryFn:()=>api<T>(path),enabled})
+  return useQuery({queryKey:[path],queryFn:({signal})=>api<T>(path,'GET',undefined,undefined,signal),enabled})
 }
-export const useAccount=()=>useApi<{user:Account|null;needsSetup:boolean}>('/auth/session')
+type AccountState={user:Account|null;needsSetup:boolean}
+export const useAccount=()=>useQuery({
+  queryKey:['/auth/session'],queryFn:({signal})=>api<AccountState>('/auth/session','GET',undefined,undefined,signal),refetchInterval:60_000,
+})
+const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('academy-session'):null
+sessionChannel?.addEventListener('message',()=>{
+  void queryClient.resetQueries()
+})
+export function sessionChanged() {
+  queryClient.clear()
+  sessionChannel?.postMessage('changed')
+}
 export async function invalidate() { await queryClient.invalidateQueries() }
-export async function upload(file:File) {
+export async function upload(file:File,purpose:'private'|'achievement_photo'='private') {
   let body:Blob=file
-  if(file.type.startsWith('image/') && file.size>768*1024) {
+  if(file.size>10*1024*1024) throw new Error('This file is too large for local compression.')
+  if(purpose==='achievement_photo' || (['image/png','image/jpeg','image/webp'].includes(file.type) && file.size>768*1024)) {
     const bitmap=await createImageBitmap(file)
     try {
       const canvas=document.createElement('canvas')
@@ -33,6 +48,7 @@ export async function upload(file:File) {
       body=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Image compression failed')),'image/webp',0.8))
     } finally { bitmap.close() }
   }
+  if(purpose==='achievement_photo'&&body.type!=='image/webp') throw new Error('This browser cannot prepare a WebP photo. Use a recent Chrome or Edge browser.')
   if(body.size>1024*1024) throw new Error('This file exceeds 1 MiB. Compress it before uploading.')
-  return api<{id:string;name:string}>('/files','POST',body,{'Content-Type':body.type,'X-File-Name':encodeURIComponent(file.name)})
+  return api<{id:string;name:string}>('/files','POST',body,{'Content-Type':body.type,'X-File-Name':encodeURIComponent(file.name),'X-File-Purpose':purpose})
 }

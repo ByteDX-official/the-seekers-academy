@@ -2,23 +2,43 @@
 
 An installable PWA for the academy owner, guardians and students. The same-origin React application and Hono Worker use Cloudflare D1. This branch is intended for local evaluation with fictional records.
 
-[Approved specification](The_Seekers_Academy_Codex_Master_Prompt.md) · [Acceptance report](docs/ACCEPTANCE_REPORT.md) · [Business rules](docs/BUSINESS_RULES.md)
+[Approved specification](The_Seekers_Academy_Codex_Master_Prompt.md) · [Acceptance report](docs/ACCEPTANCE_REPORT.md) · [Compliance matrix](docs/COMPLIANCE_MATRIX.md) · [Screenshots](docs/SCREENSHOTS.md) · [Business rules](docs/BUSINESS_RULES.md)
 
 ## Local setup on Windows PowerShell
 
-Install **Node.js 24 LTS** and Git for Windows. Run the following in PowerShell from a folder where you can write files. The pinned dependency installation requires registry access. The remaining local application setup requires no Cloudflare account.
+Install **Node.js 24 LTS** and Git for Windows. In a new PowerShell window, run these commands from a folder where you can write files. GitHub access is needed to download the branch, and npm registry access is needed for dependency installation. Local setup uses emulated Cloudflare D1 and requires no Cloudflare login or production secrets.
 
 ```powershell
-git clone https://github.com/ByteDX-official/the-seekers-academy.git
+git clone --branch development/academy-pwa --single-branch https://github.com/ByteDX-official/the-seekers-academy.git
 Set-Location .\the-seekers-academy
-git switch development/academy-pwa
+git status --short --branch
+git log -1 --oneline
 node --version
+npm.cmd --version
 npm.cmd ci
 npm.cmd run setup:local
 npm.cmd run config:check
 npm.cmd run db:migrate:local
 npm.cmd run dev
 ```
+
+### Update an existing checkout
+
+Stop the running dev or preview process with **Ctrl+C**. Use these commands from the repository root when your local development branch already exists. If it has local edits, preserve them before switching or updating.
+
+```powershell
+git fetch origin development/academy-pwa
+git switch development/academy-pwa
+git merge --ff-only FETCH_HEAD
+npm.cmd ci
+npm.cmd run config:check
+npm.cmd run db:migrate:local
+npm.cmd run dev
+```
+
+If this is the first time checking out the branch in an existing clone, after fetching use `git switch -c development/academy-pwa FETCH_HEAD` in place of the switch and fast-forward commands. Run `npm.cmd run setup:local` if your checkout has no local configuration.
+
+### First launch
 
 1. Open `http://localhost:5173/setup` in Edge or Chrome on the same laptop. Use that exact origin. Open `.dev.vars` privately in your editor and copy only the value beside `OWNER_SETUP_TOKEN` to the setup form. Keep the file and token private.
 2. Create the owner passkey and save the displayed recovery code offline in a secure place. Bootstrap closes once the first owner exists. Remove the `OWNER_SETUP_TOKEN` entry when finished, then restart the server. Future owner access is at `/access`, and offline recovery is at `/recover`.
@@ -55,11 +75,11 @@ name,reference,familyName,classId,joinedOn
 Example Learner,EXAMPLE-01,Example Household,grade-10,2026-12-01
 ```
 
-Optional columns are `familyId`, `baselineOn`, `subjects` and `fee`. For structured columns, use CSV-quoted JSON. Each subject entry has `subjectId` and optional `versionId`, `baseline` or `completedUnits`. Fee fields are `anchor`, `dueWindow`, `amount`, `discount`, `start`, `paidThrough` and `opening`, with monetary amounts in paisa. Preview is read-only. Confirm up to 12 rows per commit.
+Optional columns are `familyId`, `baselineOn`, `subjects`, `baselineTests`, `status` and `fee`. For structured columns, use CSV-quoted JSON. Each subject entry has `subjectId` and optional `versionId`, `baseline` or `completedUnits`. Use `baselineTests` only for verified existing results. Each entry carries `subjectId`, `topic`, `day`, `total`, `marks` and optional `remarks`. Fee fields are `anchor`, `dueWindow`, `amount`, `discount`, `start`, `paidThrough` and `opening`, with monetary amounts in paisa. Preview is read-only. Confirm up to 12 rows per commit.
 
 ## Verification commands
 
-Stop dev and preview first. For the automated bootstrap test, use a fresh local checkout or retain the original ignored setup token. Tests provision an isolated temporary D1 database and delete it on completion.
+Stop dev and preview first. The browser tests provision a temporary D1 database and generate a separate one-time fixture token. They work after the owner setup token has been removed from your local configuration. They delete the isolated state on completion.
 
 ```powershell
 npm.cmd run typecheck
@@ -71,7 +91,7 @@ npm.cmd run test:e2e
 npm.cmd run deploy:check
 ```
 
-The last command is expected to exit non-zero with the local configuration. It checks production inputs without creating resources. Browser captures normally go to `test-results/screenshots`. The review captures are in [docs/screenshots](docs/screenshots).
+The last command is expected to exit non-zero with the local configuration. It checks production inputs without creating resources. Browser captures normally go to `test-results/screenshots`. The committed review captures are linked in the [screenshot index](docs/SCREENSHOTS.md).
 
 ### Troubleshooting
 
@@ -86,16 +106,25 @@ The last command is expected to exit non-zero with the local configuration. It c
 **More → Backup** exports selected operational tables after passkey reauthentication. For a full local snapshot, including private file chunks, stop the server and save the entire D1 state in an encrypted location. The browser export omits credentials and binary file chunks. It is an operational export.
 
 ```powershell
-New-Item -ItemType Directory -Force .\backups | Out-Null
-npx.cmd wrangler d1 export DB --local --persist-to .wrangler/state --output .\backups\academy-local.sql
-Copy-Item -Recurse .\.wrangler\state .\backups\academy-d1-state
+$academyBackup = Join-Path (Get-Location) ('backups\academy-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Force $academyBackup | Out-Null
+npx.cmd wrangler d1 export DB --local --output (Join-Path $academyBackup 'academy-local.sql')
+if ($LASTEXITCODE -ne 0) { throw 'The local D1 export failed.' }
+Copy-Item -LiteralPath .\.wrangler\state -Destination (Join-Path $academyBackup 'd1-state') -Recurse
 ```
 
 For a same-version local restore, stop dev and preview. Move the current state aside and restore the known-good state folder. Verify the owner passkey and record counts after restart. Stored device sessions and activation state from the snapshot are restored too. Revoke any devices restored from an earlier snapshot when appropriate.
 
 ```powershell
-Move-Item .\.wrangler\state ('.\.wrangler\state-before-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-Copy-Item -Recurse .\backups\academy-d1-state .\.wrangler\state
+$academyBackup = Read-Host 'Enter the path to the verified academy backup folder'
+if (-not (Test-Path -LiteralPath (Join-Path $academyBackup 'd1-state') -PathType Container)) {
+    throw 'The selected backup folder does not contain d1-state.'
+}
+New-Item -ItemType Directory -Force .\.wrangler | Out-Null
+if (Test-Path -LiteralPath .\.wrangler\state) {
+    Move-Item -LiteralPath .\.wrangler\state -Destination ('.\.wrangler\state-before-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+}
+Copy-Item -LiteralPath (Join-Path $academyBackup 'd1-state') -Destination .\.wrangler\state -Recurse
 npm.cmd run db:migrate:local
 npm.cmd run dev
 ```

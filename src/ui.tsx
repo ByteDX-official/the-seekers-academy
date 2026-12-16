@@ -44,15 +44,16 @@ export function Panel({title,icon,action,children,className=''}:{title?:string;i
 }
 export function Empty({children,icon}:{children?:ReactNode;icon?:ReactNode}) {
   const {t}=useTranslation()
-  return <div className="empty">{icon??<Inbox size={26}/>}<p>{children??t('No entries yet.')}</p></div>
+  return <div className="empty">{icon??<Inbox size={26}/>}<p>{typeof children==='string'?t(children):children??t('No entries yet.')}</p></div>
 }
 export function Alert({children,error=false}:{children:ReactNode;error?:boolean}) {
-  return <div className={'inline-alert '+(error?'error':'')} role={error?'alert':'status'}><CircleAlert size={18}/><div>{children}</div></div>
+  const {t}=useTranslation()
+  return <div className={'inline-alert '+(error?'error':'')} role={error?'alert':'status'}><CircleAlert size={18}/><div>{typeof children==='string'?t(children):children}</div></div>
 }
 export function Load<T>({query,children}:{query:UseQueryResult<T>;children:(data:T)=>ReactNode}) {
   const {t}=useTranslation()
   if(query.isPending) return <div className="loading" aria-label={t('Loading…')} role="status"><i/><i/><i/></div>
-  if(query.isError) return <Alert error>{query.error instanceof Error?query.error.message:t('Unable to load this screen.')} <button className="text-button" onClick={()=>void query.refetch()}>{t('Try again')}</button></Alert>
+  if(query.isError) return <Alert error>{query.error instanceof Error?t(query.error.message):t('Unable to load this screen.')} <button className="text-button" onClick={()=>void query.refetch()}>{t('Try again')}</button></Alert>
   return children(query.data)
 }
 export function Field({label,children,hint}:{label:string;children:ReactNode;hint?:string}) {
@@ -79,8 +80,8 @@ export function Check({name,label,initial=false,value}:{name:string;label:string
 export function Checklist({name,items,selected=[]}:{name:string;items:Option[];selected?:string[]}) {
   return <div className="checklist">{items.map(row=><Check key={row.id} name={name} label={row.name} initial={selected.includes(row.id)} value={row.id}/>)}</div>
 }
-export function FileField({label='File',name='file'}:{label?:string;name?:string}) {
-  return <Field label={label} hint="JPEG, PNG, WebP or PDF · up to 1 MiB"><input type="file" name={name} accept=".jpeg,.jpg,.png,.webp,.pdf"/></Field>
+export function FileField({label='File',name='file',imagesOnly=false}:{label?:string;name?:string;imagesOnly?:boolean}) {
+  return <Field label={label} hint={imagesOnly?'JPEG, PNG or WebP photo':'JPEG, PNG, WebP or PDF · up to 1 MiB'}><input type="file" name={name} accept={imagesOnly?'.jpeg,.jpg,.png,.webp':'.jpeg,.jpg,.png,.webp,.pdf'}/></Field>
 }
 export function Attachment({id}:{id?:string|null}) {
   const {t}=useTranslation()

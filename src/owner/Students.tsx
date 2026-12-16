@@ -12,28 +12,60 @@ type Detail={student:Student;enrollments:Enrollment[];subjects:{id:string;subjec
 type FeePlan={anchor:number;due_window:number;amount:number;discount:number;starts_on:string;paid_through:string|null}
 function selectedSubjects(f:FormData) {
   return many(f,'subjects').map(subjectId=>({
-    subjectId,versionId:nullable(f,'version-'+subjectId),baseline:nullable(f,'baseline-'+subjectId)===null?null:num(f,'baseline-'+subjectId),
+    subjectId,versionId:nullable(f,'version-'+subjectId),baseline:nullable(f,'baseline-'+subjectId)===null?null:num(f,'baseline-'+subjectId),completedUnits:many(f,'units-'+subjectId),
   }))
+}
+function SubjectFields({catalogue,row,baseline}:{catalogue:Catalogue;row:Catalogue['subjects'][number];baseline:boolean}) {
+  const [version,setVersion]=useState('')
+  const versions=catalogue.versions.filter(candidate=>candidate.subject_id===row.id)
+  const units=catalogue.units.filter(candidate=>candidate.version_id===version)
+  return <div className="stack">
+    <Check name="subjects" value={row.id} label={row.name}/>
+    <div className="form-grid">
+      {versions.length>0&&<Field label="Curriculum version"><select name={'version-'+row.id} value={version} onChange={event=>setVersion(event.target.value)}>
+        <option value="">Optional</option>{versions.map(candidate=><option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+      </select></Field>}
+      {baseline&&<Input label={row.name+' baseline %'} name={'baseline-'+row.id} type="number" min={0} max={100}/>}
+    </div>
+    {baseline&&units.length>0&&<fieldset className="fieldset" key={version}><legend>Documented completed units</legend>
+      <Checklist name={'units-'+row.id} items={units.map(unit=>({id:unit.id,name:unit.title}))}/>
+    </fieldset>}
+  </div>
 }
 function Subjects({catalogue,classId,baseline=false,excluded=[]}:{catalogue:Catalogue;classId:string;baseline?:boolean;excluded?:string[]}) {
   const subjects=catalogue.subjects.filter(row=>row.class_id===classId&&!excluded.includes(row.id))
-  return subjects.length?<fieldset className="stack fieldset"><legend>Assigned subjects</legend>{subjects.map(row=><div className="assignment-fields" key={row.id}>
-    <Check name="subjects" value={row.id} label={row.name}/>
-    {catalogue.versions.some(version=>version.subject_id===row.id)&&<Select label="Curriculum version" name={'version-'+row.id} optional items={catalogue.versions.filter(version=>version.subject_id===row.id)}/>}
-    {baseline&&<Input label={row.name+' baseline %'} name={'baseline-'+row.id} type="number" min={0} max={100}/>}
-  </div>)}</fieldset>:<p className="muted">Add class subjects in Academy settings.</p>
+  return subjects.length?<fieldset className="stack fieldset"><legend>Assigned subjects</legend>{subjects.map(row=>
+    <SubjectFields catalogue={catalogue} row={row} baseline={baseline} key={row.id}/>
+  )}</fieldset>:<p className="muted">Add class subjects in Academy settings.</p>
+}
+function BaselineTests({subjects}:{subjects:Catalogue['subjects']}) {
+  const [count,setCount]=useState(1)
+  return <details><summary>Documented physical test marks</summary>
+    <div className="stack">
+      <p>Enter only existing marked records. The test date must fall within the documented baseline.</p>
+      {Array.from({length:count},(_,index)=><fieldset className="fieldset form-grid" key={index}><legend>Test {index+1}</legend>
+        <Select label="Subject" name={'test-subject-'+index} items={subjects} optional/>
+        <Input label="Test topic" name={'test-topic-'+index}/>
+        <Input label="Test date" name={'test-day-'+index} type="date" max={pkDate()}/>
+        <Input label="Total marks" name={'test-total-'+index} type="number" min={1}/>
+        <Input label="Obtained marks" name={'test-marks-'+index} type="number" min={0}/>
+      </fieldset>)}
+      {count<8&&<button type="button" className="button outline" onClick={()=>setCount(count+1)}>Add another test</button>}
+    </div>
+  </details>
 }
 function SelectClass({catalogue,initial='',baseline=false,promotion=false}:{catalogue:Catalogue;initial?:string;baseline?:boolean;promotion?:boolean}) {
   const [classId,setClassId]=useState(initial)
   return <><div className="form-grid"><Field label="Class"><select name="classId" required value={classId} onChange={event=>setClassId(event.target.value)}>
     <option value="">Choose…</option>{catalogue.classes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
     <Select key={classId} label="Batch" name="batchId" optional items={catalogue.batches.filter(row=>row.class_id===classId)}/></div>
-    {classId&&<Subjects key={classId} catalogue={catalogue} classId={classId} baseline={baseline&&!promotion}/>}</>
+    {classId&&<Subjects key={classId} catalogue={catalogue} classId={classId} baseline={baseline&&!promotion}/>}
+    {classId&&baseline&&<BaselineTests key={'tests-'+classId} subjects={catalogue.subjects.filter(row=>row.class_id===classId)}/> }</>
 }
 function FeeFields({fee,joined=pkDate()}:{fee?:FeePlan|null;joined?:string}) {
   return <div className="form-grid"><Input label="Monthly fee (PKR)" name="amount" type="number" min={0} initial={fee?fee.amount/100:''}/>
     <Input label="Sibling discount (PKR)" name="discount" type="number" min={0} initial={(fee?.discount??0)/100}/>
-    <Input label="Billing anchor day" name="anchor" type="number" min={1} max={31} initial={fee?.anchor??Number(joined.slice(-2))}/>
+    <Input label="Billing anchor day" name="anchor" type="number" min={1} max={31} initial={fee?.anchor??(joined===pkDate()?'':Number(joined.slice(-2)))}/>
     <Input label="Due window (days)" name="window" type="number" min={1} max={31} initial={fee?.due_window??10}/>
     <Input label="First billing date" name="start" type="date" initial={fee?.starts_on??''}/>
     <Input label="Paid through" name="paidThrough" type="date" initial={fee?.paid_through??''}/>
@@ -71,6 +103,7 @@ function CsvImport() {
       const mapped=result.data.map(row=>({
         name:row.name,reference:row.reference,familyName:row.familyName||undefined,familyId:row.familyId||undefined,classId:row.classId,
         joinedOn:row.joinedOn,baselineOn:row.baselineOn||null,subjects:row.subjects?JSON.parse(row.subjects):[],
+        baselineTests:row.baselineTests?JSON.parse(row.baselineTests):[],status:row.status||undefined,
         fee:row.fee?JSON.parse(row.fee):null,
       }))
       const verified=await api<{rows:typeof preview}>('/owner/students/import','POST',{rows:mapped,commit:false})
@@ -78,7 +111,7 @@ function CsvImport() {
     } catch(error){setError(error instanceof Error?error.message:'CSV preview failed')}
   }
   return <DialogBox title="Import existing students" trigger={<button className="button outline"><Upload size={17}/> Import CSV</button>}>{()=> <div className="stack">
-    <p>Up to 12 rows per import. Use <code>name,reference,familyName,classId,joinedOn</code> headers. Optional columns are <code>familyId,baselineOn,subjects,fee</code>. Use catalogue IDs and ISO dates.</p>
+    <p>Up to 12 rows per import. Use <code>name,reference,familyName,classId,joinedOn</code> headers. Optional columns are <code>familyId,baselineOn,subjects,baselineTests,fee,status</code>. Use catalogue IDs and ISO dates.</p>
     <Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={event=>{const file=event.target.files?.[0];if(file) void read(file)}}/></Field>
     {error&&<Alert error>{error}</Alert>}{saved&&<Alert>Import committed.</Alert>}
     {preview.length>0&&<ActionForm button="Confirm import" save={async()=>{await api('/owner/students/import','POST',{rows,commit:true});setSaved(true);setPreview([])}}>
@@ -94,14 +127,19 @@ function Roster({catalogue}:{catalogue:Catalogue}) {
     const guardians=[...new Map(data.guardians.map(row=>[row.id,row])).values()]
     return <div className="stack"><PageTitle title="Students & families" subtitle="Manage enrolments, documented baselines and authorized guardians.">
       <CsvImport/><FormDialog title="Add student" icon={<CirclePlus size={19}/>} save={f=>{
-        const fee=nullable(f,'amount')===null?null:{anchor:num(f,'anchor'),dueWindow:num(f,'window'),amount:toPaisa(f,'amount'),discount:toPaisa(f,'discount'),
+        const fee=nullable(f,'amount')===null?null:{anchor:num(f,'anchor')||Number(val(f,'joinedOn').slice(-2)),dueWindow:num(f,'window'),amount:toPaisa(f,'amount'),discount:toPaisa(f,'discount'),
           start:val(f,'start')||val(f,'joinedOn'),paidThrough:nullable(f,'paidThrough'),opening:toPaisa(f,'opening')}
         return api('/owner/students','POST',{name:val(f,'name'),reference:val(f,'reference'),familyId:val(f,'familyId')||undefined,
           familyName:val(f,'familyName')||undefined,classId:val(f,'classId'),batchId:nullable(f,'batchId'),joinedOn:val(f,'joinedOn'),
-          baselineOn:nullable(f,'baselineOn'),subjects:selectedSubjects(f),fee})
+          baselineOn:nullable(f,'baselineOn'),subjects:selectedSubjects(f),fee,status:val(f,'status'),
+          baselineTests:Array.from({length:8},(_,index)=>({
+            subjectId:val(f,'test-subject-'+index),topic:val(f,'test-topic-'+index),day:val(f,'test-day-'+index),
+            total:num(f,'test-total-'+index),marks:nullable(f,'test-marks-'+index)===null?null:num(f,'test-marks-'+index),
+          })).filter(test=>test.subjectId||test.topic||test.day||test.total||test.marks!==null)})
       }}><div className="form-grid"><Input label="Student name" name="name" required/><Input label="Unique reference" name="reference" required placeholder="e.g. SA-018"/>
         <Input label="Joining date" name="joinedOn" type="date" max={pkDate()} initial={pkDate()} required/><Input label="Documented baseline date" name="baselineOn" type="date" max={pkDate()}/>
         <Select label="Existing family" name="familyId" items={data.families} optional/><Input label="New family name" name="familyName"/></div>
+        <Select label="Student status" name="status" initial="active" items={[{id:'active',name:'Active'},{id:'archived',name:'Archived'}]}/>
         <SelectClass catalogue={catalogue} baseline/>
         <details><summary>Fee plan and opening balance</summary><FeeFields/></details>
       </FormDialog></PageTitle>

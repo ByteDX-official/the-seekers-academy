@@ -1,52 +1,42 @@
-# Local acceptance report
+# Post-implementation acceptance report
 
-**Outcome:** All three portals passed the automated local pilot against Cloudflare D1 emulation. Ready for owner laptop evaluation. Physical-device and live Cloudflare acceptance remain open.
+Draft PR #1 was audited clause by clause against the original Master Development Specification v1.0. The audit remains on `development/academy-pwa` for the owner’s local pilot. The [compliance matrix](COMPLIANCE_MATRIX.md) records 108 requirements, with 91 PASS, 12 PARTIAL, 5 UNVERIFIED and 0 MISSING.
 
-## Environment and results
+## Local verification
 
-| Check | Observed result |
+| Check | Result and evidence |
 | --- | --- |
-| Environment | Codex Cloud Linux, Node 24.22.3, npm 11.19.1 and Chromium 156.0.8078.79 |
-| Clean dependency install | `npm ci` passed in a clean temporary directory using the lockfile |
-| Credentials and database | `setup:local`, `config:check` and five Wrangler D1 migrations and the loopback dev smoke test passed with an ignored local config and placeholder UUID |
-| Static and unit checks | TypeScript and ESLint passed. Six Vitest tests passed. |
-| Built PWA | Vite and Workbox built the same-origin preview. Browser verified manifest start URL, offline navigation, session recovery and private-data exclusion while offline. |
-| Browser pilot | One Playwright workflow passed in 26.0 seconds. It used an independent temporary D1 database and a virtual owner authenticator. |
-| Automated accessibility | Axe returned zero violations against the configured WCAG 2 A/AA and WCAG 2.1 AA tags on the owner, parent and student home screens. This scan covers the tested screens only. |
-| Narrow layout and RTL | The student page had no horizontal overflow at 320 px. Portal screenshots cover 390 px mobile and 1440 px desktop, including the parent in Urdu RTL. |
-| Performance | Warm local Chromium navigation to the academy profile took 84 ms, LCP was about 460 ms and observed layout shift was 0.0011. The navigation entry showed zero transferred bytes for its document. These are local measurements with a warm cache. |
-| Bundle sizes | Entry JavaScript was 424.55 kB minified and 136.43 kB gzip. The optional 3D entry was 933.55 kB minified before compression and excluded from the shell precache. The chart also loads as a separate chunk. |
-| Configuration safety | Production preflight rejected the local placeholder configuration as expected. Cloudflare account access and production credentials were unnecessary. |
+| Environment | Codex Cloud Linux, Node 24.22.3, npm 11.19.1 and headless Chromium 156.0.8078.79. |
+| Reproducible install | Clean npm ci from the existing lockfile succeeded in a separate directory. Local setup and configuration checks passed. |
+| Local D1 | All six migrations applied to an empty database. Migration 0006 also applied in place on an existing database at 0005. The browser runner generated its own fixture token and served the built Worker and SPA. Both `npm run dev` and `npm run preview` served the app and session API at `http://localhost:5173`. |
+| Build, lint and types | Vite/Workbox build, ESLint and strict TypeScript passed. The entry JavaScript is 140.71 kB gzip. The separately loaded cap and assessment chart are 246.62 kB and 115.42 kB gzip, respectively. |
+| Automated tests | Nine Vitest tests passed across two suites, including independent Web Push decryption and VAPID signature validation, invoice calendars and reminders, and simulated delivery retry and expiry. One Playwright journey passed in 1.9 minutes across all three portals and the public screens using fictional data. |
+| Accessibility and responsive evidence | The browser completed 43 axe scans with no reported violations and checked gallery routes for overflow at 320, 390 and 430 px. The gallery pairs 1440 px desktop and 390 px mobile captures for 45 screen variants, including the Urdu guardian screens. [Screenshot gallery](SCREENSHOTS.md). |
+| Local performance sample | Warm local Chromium navigation to the public academy profile recorded 50 ms navigation duration, 400 ms LCP and 0.00623 CLS. Physical device and production network measurements are still open. |
+| Backup rehearsal | Wrangler exported a disposable database containing a fictional row. Copying its local D1 state to a separate location restored the row. The Windows backup commands reflect Wrangler’s default persistence path. |
+| Production preflight | The checked-in localhost/placeholder UUID configuration was rejected as expected. The audit used local D1 and made no Cloudflare deployment or resource changes. |
 
-## Verified workflow evidence
+## Fixes and regressions covered
 
-- The browser created the first owner passkey and received a recovery code. The Worker rejected a second bootstrap. The test exercised persistent family sessions, fragment removal, expired and replayed links, concurrent redemption, rate limiting, lost-device revocation, hostile-origin rejection and sign-out.
-- Two separate fictional family scopes and two distinct guardians linked to siblings verified server-side child permissions. Cross-family record, attachment and receipt URLs failed. Direct student requests to guardian fees and owner invitations were denied.
-- The pilot recorded attendance, corrected an absence, reviewed leave, drafted and published daily learning, repeated an identical publication and preserved coverage at 100% in exam preparation. It checked explicit zero marks against absence. CSV preview, duplicate rejection, commit and promotion preserved enrollment history.
-- The emulated Cron handler generated due fee reminders. The fee workflow reconciled invoices, recorded an idempotent partial payment spanning siblings, reversed it and separately verified a transfer proof. The owner could fetch the proof and an unrelated guardian could not. D1 read back a 1 MiB attachment byte for byte and rejected oversized or wrongly labelled content.
-- The general announcement feed and class-targeted account alerts behaved separately. Matching siblings yielded one account alert. In-app test notification worked with outbound push disabled. Unit tests independently decrypted the sender payload and verified its VAPID signature.
-- The browser opened the public academy profile and a fictional owner-configured Code Minor course. It submitted a fictional inquiry and verified the consent validation on an identifiable achievement.
-
-## Remaining acceptance and limitations
-
-| Priority | Item |
+| Area | Change and verification |
 | --- | --- |
-| Before deployment | Owner laptop acceptance and approved HTTPS staging. Exercise a physical Android and iPhone, native PWA installation, real Web Push subscription and delivery, and the installed-browser activation handoff. |
-| Before deployment | Measure Worker CPU, subrequests and D1 limits under the real free-tier runtime, including concurrent attachment quota pressure and multi-student publication. Local D1 confirmed attachment integrity and size enforcement. Live push retry timing, provider acceptance and production cron behavior remain unverified. |
-| Before deployment | Exercise the offline owner recovery procedure from a second physical device and rehearse full database restore with an encrypted snapshot. The browser verified bootstrap recovery-code generation. |
-| Local depth | The setup wizard uses the same saved settings and enrolment screens as day-to-day administration. Some owner administration screens and error strings use English fallback. Owner lesson remarks, announcements and other free-form content retain their entered language. |
-| Local depth | Browser assertions cover the main journeys and selected screens. A full keyboard-only walkthrough, physical-device performance, INP and a full per-screen accessibility audit remain open. Windows PowerShell steps are documented and were not executed on Windows. |
-| Initial-cohort limits | Several operational views bound their lists to a recent set of records. Very large roster use and complete extended-history pagination across all modules require a separate scale pass. |
+| Session persistence and recovery | Browser checks restored cookie state, rolling idle renewal, absolute expiry, current authenticator, a separate recovery authenticator and stale owner reauthentication. Replacing an active device commits with the invite or credential transaction. |
+| Family isolation | Removing the last active link revokes sessions and unredeemed invitations, and adding a link later cannot re-enable the old session. A guardian with one authorized sibling sees only that learner’s allocation on a shared receipt. Tested direct records, fees, invitations, proof paths and student access. |
+| Fee accounting | Added an independent overdue reminder based on the actual invoice due date, separate from the cycle-offset reminders. Verified month-end/leap cycles, next-cycle prepayment, late partial sibling allocations, repeated requests, simultaneous allocation attempts and reversal. |
+| Learning and syllabus | Historical subject selection follows the enrollment active on the record date. The migration workflow can capture dated documented test marks and weighted-unit baselines. Verified empty and multi-subject days, absent-selection validation, published homework status, coverage mode confirmation and a change from draft scores to a corrected result. Concurrent stale writes are rejected with transactional preconditions. |
+| Attachments | Replaced header-only checks with bounded container and image dimension validation. Browser checks a valid 1 MiB file across chunks, a missing tail chunk, simultaneous quota reservation, unsupported media, safe download headers and private proof/report ACLs. Dedicated public achievement photos use owner and guardian consent, and unpublishing blocks subsequent reads. |
+| Notifications | Old notice versions leave the current feed and cannot be sent by a queued job. Test alerts target the current device when push is enabled. Added explicit revision reminders and separate checkout/leave preferences. Tested in-app reads, audience deduplication, emulated cron and provider retry, acceptance and expiry with a stub. |
+| Urdu and UI | Expanded parent-facing, navigation, public and common owner translations. Fixed the profile control’s visible-label mismatch, the assessment chart’s keyboard accessibility and unread indicator semantics. Added touch-size improvements, mobile dialog sheets, a branded loading state and a scoped notification-to-child link. |
+| Operations | Added owner-controlled public promotions. Corrected the unsupported local D1 export flag and verified a fictional folder restore. |
 
-Receipt PDF uses browser print and was not manually verified for Urdu shaping. Trusted public links are owner-vetted. Access remains local for this delivery. No Cloudflare deployment, billing change, production resource or real student record was used.
+## Still open before production
 
-## Screenshots
+| Priority | Check or limit |
+| --- | --- |
+| Before release | Owner verifies the [PowerShell instructions](../README.md) on the laptop. The audit ran on Linux Chromium. |
+| Before release | On an approved HTTPS staging origin, verify physical Android and iPhone installation, iOS Home Screen activation and permissions, real Push subscription and delivery, platform passkeys and an installed-app update. Provider responses in the audit were simulated. |
+| Before release | Measure free-tier Worker CPU, subrequests, D1 query/write pressure, and representative phone LCP, INP, CLS and 3D performance. Inspect actual WhatsApp/bank details and verify the chosen production origin. |
+| Before release | Rehearse a full encrypted backup restore with owner passkeys and confirm Urdu receipt print shaping on the target laptop. The local rehearsal verified a copied fictional D1 store. |
+| Remaining local limits | Some owner form details and validation/native browser strings still use English fallback. Several secondary administration lists remain bounded. Automated axe scans do not establish full manual WCAG 2.2 conformance. |
 
-| Portal | Desktop | Mobile |
-| --- | --- | --- |
-| Owner | [Dashboard](screenshots/owner-desktop.png) | [Dashboard](screenshots/owner-mobile.png) |
-| Parent | [English](screenshots/parent-desktop.png) · [Urdu](screenshots/parent-urdu-desktop.png) | [English](screenshots/parent-mobile.png) · [Urdu](screenshots/parent-urdu-mobile.png) |
-| Student | [Home](screenshots/student-desktop.png) | [Home](screenshots/student-mobile.png) |
-| Public | [Academy](screenshots/public-desktop.png) · [Code Minor](screenshots/code-minor-desktop.png) | |
-
-Start locally at `http://localhost:5173/setup` with the [Windows PowerShell instructions](../README.md).
+The [scope matrix](COMPLIANCE_MATRIX.md), [screen captures](SCREENSHOTS.md) and [Windows instructions](../README.md) are the review handoff. Start the local owner setup at http://localhost:5173/setup.

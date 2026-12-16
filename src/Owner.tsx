@@ -1,5 +1,6 @@
 import { ArrowDownRight, ArrowRight, Bell, BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, Clock3, GraduationCap, LayoutGrid, Megaphone, Plus, ReceiptText, UserRoundPlus, Users, Wallet, Settings, Smartphone, ListChecks, Store, Shield, Download } from 'lucide-react'
 import { lazy, Suspense } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, Route, Routes } from 'react-router-dom'
 import { useApi } from './api'
 import { asDate, asTime, Empty, LineLink, Load, Panel, PageTitle, Ring, Status } from './ui'
@@ -11,6 +12,7 @@ const Administration=lazy(()=>import('./owner/Administration'))
 const Billing=lazy(()=>import('./owner/Billing'))
 type Overview={day:string;configured:boolean;session:{starts:string;ends:string};stats:{demo:number;roster:number;attended:number;marked:number;reports:number;fees:number;leave_count:number;jobs:number};activity:{kind:string;title:string;detail:string;created_at:number}[];notice:{id:string;title:string;body:string}|null}
 function OverviewPage() {
+  const {t,i18n}=useTranslation()
   const query=useApi<Overview>('/owner/overview')
   return <Load query={query}>{data=>{
     const stats=data.stats
@@ -31,32 +33,32 @@ function OverviewPage() {
       {label:'Add a student',detail:'Enrolments and family links',icon:UserRoundPlus,color:'green',to:'/portal/students'},
     ]
     return <div className="dashboard stack">
-      <PageTitle eyebrow={stats.demo?'Development demo · fictional data':'Owner workspace'} title="Academy dashboard" subtitle={asDate(data.day,'en',{weekday:'long'})}>
-        <Link className="button primary" to="/portal/students"><Plus size={19}/> Add student</Link>
+      <PageTitle eyebrow={stats.demo?'Development demo · fictional data':'Owner workspace'} title="Academy dashboard" subtitle={asDate(data.day,i18n.language,{weekday:'long'})}>
+        <Link className="button primary" to="/portal/students"><Plus size={19}/>{t('Add student')}</Link>
       </PageTitle>
       <section className="owner-hero">
-        <div className="hero-copy"><div className="hero-tag"><span/> Asia/Karachi</div><h2>Today’s academy<br className="hero-break"/> session</h2>
+        <div className="hero-copy"><div className="hero-tag"><span/> Asia/Karachi</div><h2>{t('Today’s academy session')}</h2>
           <p><Clock3 size={17}/> {data.session.starts}–{data.session.ends} PKT</p>
-          <Link className="button primary" to="/portal/attendance">Open attendance <ArrowRight size={18}/></Link>
+          <Link className="button primary" to="/portal/attendance">{t('Open attendance')} <ArrowRight size={18}/></Link>
         </div>
         <div className="hero-art" aria-hidden="true"><div className="hero-orbit orbit-one"/><div className="hero-orbit orbit-two"/><div className="hero-orbit orbit-three"/>
           <div className="book book-bottom"/><div className="book book-top"/><GraduationCap size={145} strokeWidth={1.3}/><i className="star one"/><i className="star two"/><i className="star three"/></div>
       </section>
-      {!data.configured&&<div className="setup-strip"><span className="feature-icon gold"><Settings size={19}/></span><div className="grow"><strong>Set up your academy</strong><small>Add your calendar, class catalogue and verified bank details.</small></div><Link className="button outline" to="/portal/settings">Open setup <ArrowRight size={16}/></Link></div>}
+      {!data.configured&&<div className="setup-strip"><span className="feature-icon gold"><Settings size={19}/></span><div className="grow"><strong>{t('Set up your academy')}</strong><small>Add your calendar, class catalogue and verified bank details.</small></div><Link className="button outline" to="/portal/settings">{t('Open setup')} <ArrowRight size={16}/></Link></div>}
       <section className="metric-grid" aria-label="Today’s metrics">{tiles.map(({label,value,detail,icon:Icon,color,to})=><Link key={label} to={to} className="panel metric metric-link">
         <div className="row-between"><span className={'feature-icon '+color}><Icon size={23}/></span><ArrowDownRight className="metric-arrow" size={18}/></div>
-        <small>{label}</small><strong>{value}</strong><span className="metric-detail">{detail}</span>
+        <small>{t(label)}</small><strong>{value}</strong><span className="metric-detail">{t(detail)}</span>
       </Link>)}</section>
       <div className="dashboard-grid">
         <Panel title="Quick actions" icon={<LayoutGrid size={19}/>}>
           <div className="shortcut-grid">{shortcuts.map(({label,detail,icon:Icon,color,to})=><Link className="shortcut" key={label} to={to}>
-            <span className={'feature-icon '+color}><Icon size={21}/></span><span className="grow"><strong>{label}</strong><small>{detail}</small></span><ArrowRight size={17}/></Link>)}</div>
+            <span className={'feature-icon '+color}><Icon size={21}/></span><span className="grow"><strong>{t(label)}</strong><small>{t(detail)}</small></span><ArrowRight size={17}/></Link>)}</div>
         </Panel>
-        <Panel title="Session overview" icon={<Clock3 size={19}/>} action={<LineLink to="/portal/attendance">Attendance</LineLink>}>
-          <div className="session-panel"><Ring value={progress} label="Marked"/><div className="session-legend">
-            <div><i className="green-dot"/><span>Attended</span><strong>{stats.attended}</strong></div>
-            <div><i className="purple-dot"/><span>Other marked</span><strong>{Math.max(0,stats.marked-stats.attended)}</strong></div>
-            <div><i className="gray-dot"/><span>Unmarked</span><strong>{pending}</strong></div>
+        <Panel title="Session overview" icon={<Clock3 size={19}/>} action={<LineLink to="/portal/attendance">{t('Attendance')}</LineLink>}>
+          <div className="session-panel"><Ring value={progress} label={t('Marked')}/><div className="session-legend">
+            <div><i className="green-dot"/><span>{t('Attended')}</span><strong>{stats.attended}</strong></div>
+            <div><i className="purple-dot"/><span>{t('Other marked')}</span><strong>{Math.max(0,stats.marked-stats.attended)}</strong></div>
+            <div><i className="gray-dot"/><span>{t('Unmarked')}</span><strong>{pending}</strong></div>
           </div></div>
         </Panel>
       </div>
@@ -66,9 +68,9 @@ function OverviewPage() {
             <span className={'feature-icon '+(item.kind==='attendance'?'green':'blue')}>{item.kind==='attendance'?<CheckCircle2 size={18}/>:<BookOpen size={18}/>}</span>
             <div className="grow"><strong>{item.detail}</strong><small>{item.kind==='attendance'?<Status value={item.title}/>:item.title}</small></div><time>{asTime(item.created_at)}</time></div>)}</div>:<Empty>Today’s recorded updates will appear here.</Empty>}
         </Panel>
-        <Panel title="Academy notice" icon={<Bell size={19}/>} action={<LineLink to="/portal/notices">Manage</LineLink>}>
+        <Panel title="Academy notice" icon={<Bell size={19}/>} action={<LineLink to="/portal/notices">{t('Manage')}</LineLink>}>
           {data.notice?<div className="inner stack"><strong>{data.notice.title}</strong><p>{data.notice.body}</p></div>:<Empty>No announcement has been published.</Empty>}
-          <div className="pending-jobs"><span>{stats.jobs} notification jobs pending</span><Link to="/portal/notices">View status <ArrowRight size={15}/></Link></div>
+          <div className="pending-jobs"><span>{stats.jobs} notification jobs pending</span><Link to="/portal/notices">{t('View status')} <ArrowRight size={15}/></Link></div>
         </Panel>
       </div>
     </div>
@@ -85,8 +87,9 @@ const more=[
   {title:'Audit log',description:'Review actions and corrections',path:'audit',icon:Shield,color:'purple'},
 ]
 function More() {
+  const {t}=useTranslation()
   return <div className="stack"><PageTitle title="More"/><div className="public-grid">{more.map(({title,description,path,icon:Icon,color})=><Link className="shortcut panel" key={path} to={'/portal/'+path}>
-    <span className={'feature-icon '+color}><Icon size={22}/></span><span className="grow"><strong>{title}</strong><small>{description}</small></span><ArrowRight size={18}/></Link>)}</div></div>
+    <span className={'feature-icon '+color}><Icon size={22}/></span><span className="grow"><strong>{t(title)}</strong><small>{t(description)}</small></span><ArrowRight size={18}/></Link>)}</div></div>
 }
 export default function Owner() {
   return <Suspense fallback={<div role="status" className="route-loading">Loading…</div>}><Routes>

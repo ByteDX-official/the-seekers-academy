@@ -9,3 +9,9 @@ Opaque device sessions are stored as digests. Production uses a host-only HttpOn
 Permissions are enforced in the Worker rather than through route visibility. Changing a guardian’s links immediately changes scoped reads. Browser mutations must match the configured origin. Rate limits use digest-keyed fixed windows. JSON body and file sizes are bounded. Untrusted text is escaped by React, approved links use HTTPS, and private files download under a restrictive CSP. API responses use private/no-store. The browser caches only the static shell, with no persistent student snapshot.
 
 Limitations and staging verification are tracked in [Acceptance](ACCEPTANCE_REPORT.md). For backups, use encrypted offline storage with restricted access. Never share the local debug server, secrets file or test databases.
+
+
+The audit distinguishes ordinary attachment purpose from a public achievement photo. Photo uploads must be owner-created, re-encoded WebP without metadata chunks, and linked to an identifiable published achievement with an explicit consent attestation. This public route uses the achievement ID and applies a fresh publication and consent check on each read. Private proof, report and announcement attachments never resolve through it. Ordinary container validation rejects malformed formats and bounds image dimensions. Download containment and validation do not constitute malware scanning or PDF sanitization.
+A database-batch precondition rejects publication or syllabus writes when the checked diary/source revision or progress version changes concurrently.
+
+The last active guardian link revokes the account's existing device sessions and unused invitations in the same D1 batch. Retaining a second authorized child preserves access to that child only. The SPA clears and refetches in-memory session data on cross-tab sign-out changes and rechecks the account periodically while active.

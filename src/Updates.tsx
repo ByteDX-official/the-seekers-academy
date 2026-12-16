@@ -1,11 +1,12 @@
 import { Bell, ExternalLink, Megaphone, Pin, Check } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import { api, invalidate, useApi } from './api'
 import { Alert, asDate, Attachment, Empty, Load, PageTitle, Panel, Status } from './ui'
 
 type Notice={id:string;title:string;body:string;link:string|null;attachment_id:string|null;pinned:number;targets:string;acknowledged:number;published_at:number}
-type AlertRow={id:string;title:string;body:string;kind:string;created_at:number;read_at:number|null}
+type AlertRow={id:string;title:string;body:string;kind:string;path:string;student_id:string|null;created_at:number;read_at:number|null}
 export function useNotices(){return useApi<{rows:Notice[];next:string|null}>('/announcements')}
 export function PinnedNotice() {
   const notices=useNotices()
@@ -13,10 +14,11 @@ export function PinnedNotice() {
   const row=notices.data?.rows[0]
   if(!row) return null
   return <aside className="pinned-notice"><span className="feature-icon gold"><Megaphone size={21}/></span><div><small>{t('Academy notice')}</small><strong>{row.title}</strong><p>{row.body}</p></div>
-    {row.pinned===1&&<Pin size={18} aria-label="Pinned"/>}</aside>
+    {row.pinned===1&&<Pin size={18} aria-label={t('Pinned')}/>}</aside>
 }
 export default function Updates() {
   const {t,i18n}=useTranslation()
+  const navigate=useNavigate()
   const [error,setError]=useState('')
   const [noticeBefore,setNoticeBefore]=useState('')
   const [alertBefore,setAlertBefore]=useState('')
@@ -33,23 +35,27 @@ export default function Updates() {
       <Load query={notices}>{data=>data.rows.length?<div className="notice-list">{data.rows.map(row=>{
         const targets=JSON.parse(row.targets) as string[]
         return <article className="notice-item" key={row.id}>
-          <div className="row-between"><small>{targets.length?targets.join(' · '):t('All classes')}</small>{row.pinned===1&&<Pin size={16} aria-label="Pinned"/>}</div>
+          <div className="row-between"><small>{targets.length?targets.join(' · '):t('All classes')}</small>{row.pinned===1&&<Pin size={16} aria-label={t('Pinned')}/>}</div>
           <h3>{row.title}</h3><p className="pre-wrap">{row.body}</p>
-          <div className="button-group"><Attachment id={row.attachment_id}/>{row.link&&<a className="button outline compact-button" href={row.link} target="_blank" rel="noreferrer"><ExternalLink size={16}/>Open link</a>}</div>
+          <div className="button-group"><Attachment id={row.attachment_id}/>{row.link&&<a className="button outline compact-button" href={row.link} target="_blank" rel="noreferrer"><ExternalLink size={16}/>{t('Open link')}</a>}</div>
           <div className="row-between"><time>{asDate(row.published_at,i18n.language)}</time>
             {row.acknowledged?<Status value="verified" label="Read"/>:<button className="text-button" onClick={()=>void mark('/announcements/'+row.id+'/read')}><Check size={16}/>{t('Mark as read')}</button>}</div>
         </article>
       })}
-      {data.next&&<button className="button outline" onClick={()=>setNoticeBefore(data.next??'')}>Older announcements</button>}
-      {noticeBefore&&<button className="text-button" onClick={()=>setNoticeBefore('')}>Newest announcements</button>}</div>:<Empty>{t('No announcements yet.')}</Empty>}</Load>
+      {data.next&&<button className="button outline" onClick={()=>setNoticeBefore(data.next??'')}>{t('Older announcements')}</button>}
+      {noticeBefore&&<button className="text-button" onClick={()=>setNoticeBefore('')}>{t('Newest announcements')}</button>}</div>:<Empty>{t('No announcements yet.')}</Empty>}</Load>
     </Panel>
     <Panel title="Notifications" icon={<Bell size={20}/>}>
       <Load query={alerts}>{data=>data.rows.length?<div className="notice-list">{data.rows.map(row=><article key={row.id} className="notice-item">
-        <div className="row-between"><h3>{row.title}</h3>{row.read_at===null&&<span className="unread-dot" aria-label="Unread"/>}</div><p>{row.body}</p>
+        <div className="row-between"><h3>{row.kind==='announcement'?row.title:t(row.title)}</h3>{row.read_at===null&&<><span className="unread-dot" aria-hidden="true"/><span className="sr-only">{t('Unread')}</span></>}</div><p>{row.body.split(' · ').map(part=>/^\d{4}-\d{2}-\d{2}$/u.test(part)?asDate(part,i18n.language):t(part)).join(' · ')}</p>
         <div className="row-between"><time>{asDate(row.created_at,i18n.language)}</time>
-          {row.read_at===null?<button className="text-button" onClick={()=>void mark('/notifications/'+row.id+'/read')}>{t('Mark as read')}</button>:<Status value="verified" label="Read"/>}</div>
-      </article>)}{data.next&&<button className="button outline" onClick={()=>setAlertBefore(data.next??'')}>Older notifications</button>}
-      {alertBefore&&<button className="text-button" onClick={()=>setAlertBefore('')}>Newest notifications</button>}</div>:<Empty>{t('You’re all caught up.')}</Empty>}</Load>
+          {/^\/portal(?:\/(?:fees|learning|tests|profile))?$/u.test(row.path)&&<button className="text-button" onClick={()=>{
+            void mark('/notifications/'+row.id+'/read')
+            navigate(row.path+(row.student_id?'?child='+encodeURIComponent(row.student_id):''))
+          }}>{t('Open record')}</button>}
+          {row.read_at===null?<button className="text-button"  onClick={()=>void mark('/notifications/'+row.id+'/read')}>{t('Mark as read')}</button>:<Status value="verified" label="Read"/>}</div>
+      </article>)}{data.next&&<button className="button outline" onClick={()=>setAlertBefore(data.next??'')}>{t('Older notifications')}</button>}
+      {alertBefore&&<button className="text-button" onClick={()=>setAlertBefore('')}>{t('Newest notifications')}</button>}</div>:<Empty>{t('You’re all caught up.')}</Empty>}</Load>
     </Panel></div>
   </div>
 }

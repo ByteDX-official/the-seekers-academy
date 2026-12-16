@@ -15,7 +15,9 @@ const lifetime = (owner: boolean) => owner ? { idle: 7 * dayMs, absolute: 30 * d
 const origin = (c: Ctx) => new URL(c.env.APP_ORIGIN)
 const sessionSelect = `SELECT u.id,u.role,u.name,u.language,u.promotional,d.id sessionId,d.reauth_at reauthAt,d.idle_until idleUntil,d.expires_at expiresAt
   FROM device_sessions d JOIN users u ON u.id=d.user_id WHERE d.digest=? AND d.revoked_at IS NULL AND d.idle_until>? AND d.expires_at>? AND u.status='active'
-  AND (u.role<>'student' OR EXISTS(SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active'))`
+  AND (u.role<>'student' OR EXISTS(SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active'))
+  AND (u.role<>'parent' OR EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id
+    WHERE g.guardian_id=u.id AND s.status='active'))`
 
 export async function loadSession(c: Ctx) {
   const raw = getCookie(c, cookieName(c))
@@ -25,8 +27,10 @@ export async function loadSession(c: Ctx) {
   if (!session) return
   c.set('session', session)
   const life = lifetime(session.role === 'owner')
-  if (session.idleUntil < time + life.idle - dayMs) {
-    await db(c).run('UPDATE device_sessions SET seen_at=?,idle_until=MIN(expires_at,?) WHERE id=? AND revoked_at IS NULL', time, time + life.idle, session.sessionId)
+  const renewal = Math.min(session.expiresAt, time + life.idle)
+  if (session.idleUntil < renewal - dayMs) {
+    await db(c).run('UPDATE device_sessions SET seen_at=?,idle_until=? WHERE id=? AND revoked_at IS NULL AND idle_until<?',
+      time, renewal, session.sessionId, renewal - dayMs)
   }
 }
 function writeCookie(c: Ctx, raw: string, owner: boolean) {
@@ -93,7 +97,7 @@ auth.post('/bootstrap', async c => {
   const sessionId = uid()
   await db(c).batch([
     db(c).stmt("INSERT INTO users(id,role,name,language,created_at) VALUES(?,'owner',?,'en',?)", userId, data.name, now()),
-    db(c).stmt('INSERT INTO passkeys VALUES(?,?,?,?,?)', credential.id, userId, b64(credential.publicKey), credential.counter, JSON.stringify(credential.transports ?? [])),
+    db(c).stmt('INSERT INTO passkeys(id,user_id,public_key,counter,transports) VALUES(?,?,?,?,?)', credential.id, userId, b64(credential.publicKey), credential.counter, JSON.stringify(credential.transports ?? [])),
     db(c).stmt('INSERT INTO owner_recovery VALUES(?,?)', await digest(recovery), userId),
     newSession(c, sessionId, await digest(raw), userId, true),
     audit(c, 'bootstrap', 'user', userId, userId),
@@ -130,15 +134,32 @@ auth.post('/owner', async c => {
     if (!verification.verified) return fail(401, 'Passkey verification failed')
     counter = verification.authenticationInfo.newCounter
   } catch { return fail(401, 'Passkey verification failed') }
-  const change = await db(c).run('UPDATE passkeys SET counter=? WHERE id=? AND counter=?', counter, saved.id, saved.counter)
-  if (!change.meta.changes) fail(409, 'Passkey changed. Try again.')
+  const database=db(c), operation=uid(), at=now()
+  const authGuard='EXISTS(SELECT 1 FROM passkeys WHERE id=? AND user_id=? AND auth_operation=?)'
+  const guard=[saved.id,saved.user_id,operation]
+  const writes=[database.stmt(`UPDATE passkeys SET counter=?,auth_operation=? WHERE id=? AND counter=? AND user_id=?
+    AND EXISTS(SELECT 1 FROM users WHERE id=? AND status='active')`,counter,operation,saved.id,saved.counter,saved.user_id,saved.user_id)]
+  let credentialToken:string|undefined
   if (ownerSession) {
-    await db(c).run('UPDATE device_sessions SET reauth_at=? WHERE id=?', now(), ownerSession.sessionId)
+    writes.push(database.stmt(`UPDATE device_sessions SET reauth_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL
+      AND idle_until>? AND expires_at>? AND ${authGuard}`,at,ownerSession.sessionId,saved.user_id,at,at,...guard))
   } else {
-    const raw = token()
-    await db(c).batch([newSession(c, uid(), await digest(raw), saved.user_id, true), audit(c,'login','user',saved.user_id,saved.user_id)])
-    writeCookie(c, raw, true)
+    credentialToken=token()
+    const sessionId=uid()
+    const life=lifetime(true)
+    writes.push(database.stmt(`INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at,reauth_at)
+      SELECT ?,?,?,?,?,?,?,?,? WHERE ${authGuard}`,sessionId,await digest(credentialToken),saved.user_id,
+      c.req.header('User-Agent')?.slice(0,160)??'Unknown device',at,at,at+life.idle,at+life.absolute,at,...guard))
+    const previous=c.get('session')?.sessionId
+    if(previous) {
+      writes.push(database.stmt(`UPDATE device_sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL AND ${authGuard}`,at,previous,...guard),
+        database.stmt(`DELETE FROM push_subscriptions WHERE session_id=? AND ${authGuard}`,previous,...guard))
+    }
+    writes.push(database.stmt(`INSERT INTO audit_logs SELECT ?,?,'login','user',?,? WHERE ${authGuard}`,uid(),saved.user_id,saved.user_id,at,...guard))
   }
+  const changes=await database.batch(writes)
+  if(!changes[0].meta.changes || !changes[1].meta.changes) fail(409,'Passkey or device changed. Try again.')
+  if(credentialToken) writeCookie(c,credentialToken,true)
   return c.json({ ok: true })
 })
 async function recoveryOwner(c: Ctx, secret: string) {
@@ -166,7 +187,7 @@ auth.post('/recovery', async c => {
   const result = await db(c).batch([
     db(c).stmt('UPDATE owner_recovery SET digest=? WHERE digest=? AND user_id=?', replacementDigest, owner.hashed, owner.id),
     db(c).stmt('DELETE FROM passkeys WHERE user_id=? AND '+guard, owner.id, replacementDigest, owner.id),
-    db(c).stmt('INSERT INTO passkeys SELECT ?,?,?,?,? WHERE '+guard, credential.id, owner.id, b64(credential.publicKey), credential.counter, JSON.stringify(credential.transports ?? []), replacementDigest, owner.id),
+    db(c).stmt('INSERT INTO passkeys(id,user_id,public_key,counter,transports) SELECT ?,?,?,?,? WHERE '+guard, credential.id, owner.id, b64(credential.publicKey), credential.counter, JSON.stringify(credential.transports ?? []), replacementDigest, owner.id),
     db(c).stmt('UPDATE device_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND '+guard, now(), owner.id, replacementDigest, owner.id),
     db(c).stmt('DELETE FROM push_subscriptions WHERE session_id IN (SELECT id FROM device_sessions WHERE user_id=?) AND '+guard, owner.id, replacementDigest, owner.id),
     db(c).stmt('INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at,reauth_at) SELECT ?,?,?,?,?,?,?,?,? WHERE '+guard,
@@ -184,6 +205,7 @@ auth.post('/activate', async c => {
   const raw = token()
   const sessionId = uid()
   const time = now()
+  const previous = c.get('session')?.sessionId ?? null
   const result = await db(c).batch([
     db(c).stmt(`INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at)
       SELECT ?,?,u.id,?,?,?,?,? FROM activation_invites i JOIN users u ON u.id=i.user_id
@@ -192,9 +214,12 @@ auth.post('/activate', async c => {
       OR (u.role='student' AND EXISTS(SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active')))`,
       sessionId, await digest(raw), data.label, time, time, time + lifetime(false).idle, time + lifetime(false).absolute, hash, time),
     db(c).stmt('UPDATE activation_invites SET consumed_by=? WHERE digest=? AND EXISTS(SELECT 1 FROM device_sessions WHERE id=?)', sessionId, hash, sessionId),
+    ...previous ? [
+      db(c).stmt('UPDATE device_sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM device_sessions WHERE id=?)', time, previous, sessionId),
+      db(c).stmt('DELETE FROM push_subscriptions WHERE session_id=? AND EXISTS(SELECT 1 FROM device_sessions WHERE id=?)', previous, sessionId),
+    ] : [],
   ])
   if (!result[0].meta.changes) fail(401, 'Invitation expired, was revoked, or has already been used')
-  if (c.get('session')) await revokeDevice(c,c.get('session').sessionId,c.get('session').id)
   writeCookie(c, raw, false)
   return c.json({ ok: true })
 })

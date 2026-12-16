@@ -5,6 +5,7 @@ import { audit, client, cursor, db, fail, json, now, placeholders, requireRole, 
 import type { AppContext } from './core'
 import { alert, runOutbox } from './alerts'
 import { ownerAttachment } from './academics'
+import { serveAttachment } from './files'
 
 export const notices=new Hono<AppContext>()
 notices.use('*',async(c,next)=>{requireRole(c,'owner','parent','student');await next()})
@@ -77,13 +78,23 @@ ownerContent.post('/notices',async c=>{
 })
 export const publicApi=new Hono<AppContext>()
 publicApi.get('/profile',async c=>{
-  const [profile,classes,achievements,courses]=await Promise.all([
+  const [profile,classes,achievements,courses,promotions]=await Promise.all([
     db(c).one('SELECT name,director,introduction,whatsapp,address FROM academy_settings WHERE id=1'),
     db(c).all('SELECT name FROM classes WHERE listed=1 ORDER BY name LIMIT 100'),
-    db(c).all('SELECT id,title,description FROM achievements WHERE published=1 AND (identifiable=0 OR consent_on IS NOT NULL) ORDER BY rowid DESC LIMIT 50'),
+    db(c).all('SELECT id,title,description,(photo_id IS NOT NULL AND photo_consent=1) photo FROM achievements WHERE published=1 AND (identifiable=0 OR consent_on IS NOT NULL) ORDER BY rowid DESC LIMIT 50'),
     db(c).all('SELECT id,title,description,duration,fee,start_on,end_on,availability FROM course_offerings WHERE published=1 ORDER BY start_on LIMIT 80'),
+    db(c).all('SELECT id,title,description,link FROM public_promotions WHERE published=1 ORDER BY updated_at DESC,id LIMIT 30'),
   ])
-  return c.json({profile,classes,achievements,courses})
+  return c.json({profile,classes,achievements,courses,promotions})
+})
+publicApi.get('/achievements/:id/photo',async c=>{
+  const id=key.parse(c.req.param('id'))
+  const file=await db(c).one<{id:string;uploader:string;name:string;mime:string;bytes:number;chunks:number;purpose:string}>(`
+    SELECT a.id,a.uploader,a.name,a.mime,a.bytes,a.chunks,a.purpose FROM achievements ac JOIN attachments a ON a.id=ac.photo_id
+    WHERE ac.id=? AND ac.published=1 AND ac.identifiable=1 AND ac.photo_consent=1 AND ac.consent_on<=?
+    AND a.purpose='achievement_photo' AND a.mime='image/webp'`,id,pkDate())
+  if(!file) return fail(404,'Attachment unavailable')
+  return serveAttachment(c,file.id,file,true)
 })
 publicApi.post('/inquiries',async c=>{
   await throttle(c,'inquiry:'+client(c),8,3_600_000)
@@ -93,25 +104,40 @@ publicApi.post('/inquiries',async c=>{
   return c.json({ok:true},201)
 })
 ownerContent.get('/marketing',async c=>{
-  const [achievements,courses,inquiries]=await Promise.all([
-    db(c).all('SELECT id,title,description,identifiable,consent_on,published FROM achievements ORDER BY rowid DESC LIMIT 80'),
+  const [achievements,courses,inquiries,promotions]=await Promise.all([
+    db(c).all('SELECT id,title,description,identifiable,consent_on,published,photo_id,photo_consent FROM achievements ORDER BY rowid DESC LIMIT 80'),
     db(c).all('SELECT id,title,description,duration,fee,start_on,end_on,availability,published FROM course_offerings ORDER BY rowid DESC LIMIT 80'),
     db(c).all(`SELECT i.id,i.name,i.contact,i.message,i.created_at,i.closed_at,o.title course FROM inquiries i
       LEFT JOIN course_offerings o ON o.id=i.course_id ORDER BY i.created_at DESC LIMIT 80`),
+    db(c).all('SELECT id,title,description,link,published FROM public_promotions ORDER BY updated_at DESC,id LIMIT 60'),
   ])
-  return c.json({achievements,courses,inquiries})
+  return c.json({achievements,courses,inquiries,promotions})
 })
-const story=z.object({kind:z.literal('achievement'),id:key.optional(),title:name,description:note,identifiable:z.boolean(),consentOn:dateOnly.nullable(),published:z.boolean()})
+const story=z.object({kind:z.literal('achievement'),id:key.optional(),title:name,description:note,identifiable:z.boolean(),consentOn:dateOnly.nullable(),published:z.boolean(),photoId:key.nullable().default(null),photoConsent:z.boolean().default(false)})
 const course=z.object({kind:z.literal('course'),id:key.optional(),title:name,description:note,duration:name,fee:money,start:dateOnly.nullable(),end:dateOnly.nullable(),availability:name,published:z.boolean()})
+const promotion=z.object({kind:z.literal('promotion'),id:key.optional(),title:name,description:note.min(1),
+  link:z.string().max(1500).refine(safeLink,'Enter a vetted HTTPS URL').nullable(),published:z.boolean(),confirmed:z.boolean().default(false)})
 ownerContent.post('/marketing',async c=>{
-  const data=await json(c,z.discriminatedUnion('kind',[story,course]))
+  const data=await json(c,z.discriminatedUnion('kind',[story,course,promotion]))
   const id=data.id??uid()
   const database=db(c)
   let write:D1PreparedStatement
   if(data.kind==='achievement') {
     if(data.published && data.identifiable && (!data.consentOn || data.consentOn>pkDate())) fail(422,'Record prior consent for an identifiable public achievement')
-    write=database.stmt(`INSERT INTO achievements VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
-      identifiable=excluded.identifiable,consent_on=excluded.consent_on,published=excluded.published`,id,data.title,data.description,Number(data.identifiable),data.consentOn,Number(data.published))
+    if(data.photoId) {
+      if(data.published && (!data.identifiable || !data.photoConsent)) fail(422,'Confirm owner and guardian consent before publishing a photo')
+      if(!await database.one(`SELECT id FROM attachments WHERE id=? AND uploader=? AND purpose='achievement_photo'`,data.photoId,c.get('session').id)) fail(422,'Upload a dedicated public achievement photo')
+    }
+    write=database.stmt(`INSERT INTO achievements(id,title,description,identifiable,consent_on,published,photo_id,photo_consent)
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
+      identifiable=excluded.identifiable,consent_on=excluded.consent_on,published=excluded.published,photo_id=excluded.photo_id,photo_consent=excluded.photo_consent`,
+      id,data.title,data.description,Number(data.identifiable),data.consentOn,Number(data.published),data.photoId,Number(data.photoConsent))
+
+  } else if(data.kind==='promotion') {
+    if(data.published&&!data.confirmed) fail(422,'Confirm the post contains only public academy information')
+    write=database.stmt(`INSERT INTO public_promotions VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+      title=excluded.title,description=excluded.description,link=excluded.link,published=excluded.published,
+      updated_at=excluded.updated_at,actor=excluded.actor`,id,data.title,data.description,data.link,Number(data.published),now(),c.get('session').id)
   } else {
     write=database.stmt(`INSERT INTO course_offerings VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
       duration=excluded.duration,fee=excluded.fee,start_on=excluded.start_on,end_on=excluded.end_on,availability=excluded.availability,published=excluded.published`,

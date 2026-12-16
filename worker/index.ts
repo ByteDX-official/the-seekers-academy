@@ -62,10 +62,10 @@ app.route('/api/files',files)
 app.route('/api/public',publicApi)
 const backupTables=['academy_settings','holidays','classes','batches','users','families','guardians','students','guardian_student_links',
   'diary_templates','student_enrollments','subjects','curriculum_versions','curriculum_units','student_subjects','syllabus_progress','progress_units',
-  'progress_events','revision_events','exams','teaching_plans','attendance_sessions','attendance_records','leave_requests','learning_activities',
+  'progress_events','revision_events','revision_reminders','exams','teaching_plans','attendance_sessions','attendance_records','leave_requests','learning_activities',
   'activity_recipients','homework_assignments','homework_recipients','homework_checks','daily_reports','report_files','physical_tests','test_results',
   'fee_plans','fee_invoices','payments','payment_allocations','ledger_adjustments','payment_proofs','announcements','announcement_targets',
-  'announcement_reads','notifications','notification_recipients','fee_reminders','attachments','achievements','course_offerings','inquiries','audit_logs']
+  'announcement_reads','notifications','notification_recipients','fee_reminders','attachments','achievements','public_promotions','course_offerings','inquiries','audit_logs']
 app.get('/api/owner/backup',async c=>{
   requireRecent(c)
   const table=c.req.query('table')??'academy_settings'
@@ -85,7 +85,7 @@ app.notFound(c=>c.json({error:{code:404,message:'API route not found'}},404,{'Ca
 app.onError((error,c)=>{
   const status=error instanceof HTTPException?error.status:error instanceof ZodError?422:
     /(?:CONSTRAINT|already reviewed|allocation exceeds)/iu.test(error.message)?409:500
-  const message=status===500?'The request could not be completed':error instanceof HTTPException?error.message:
+  const message=/satisfied=1/iu.test(error.message)?'Records changed while saving. Refresh and try again.':status===500?'The request could not be completed':error instanceof HTTPException?error.message:
     status===422?'A route parameter is invalid':'The record conflicts with an existing entry or limit'
   if(status===500) console.error('Unexpected API failure',c.req.method,c.req.path.replace(/[a-f0-9-]{24,}/giu,'[id]'))
   return c.json({error:{code:status,message}},status,{'Cache-Control':'private, no-store'})
@@ -93,7 +93,6 @@ app.onError((error,c)=>{
 export default {
   fetch(request:Request,env:Env,context:ExecutionContext) { return app.fetch(request,env,context) },
   scheduled(controller:ScheduledController,env:Env,context:ExecutionContext) {
-    context.waitUntil(runScheduled(env))
-    void controller
+    context.waitUntil(runScheduled(env,controller.scheduledTime))
   },
 }

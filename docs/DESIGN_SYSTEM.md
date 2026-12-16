@@ -12,3 +12,5 @@
 | Motion | Short visual transitions and on-demand procedural 3D cap and books. Reduced motion and Lite mode use the static design. |
 
 Artwork and font provenance is in [assets/licenses](../assets/licenses).
+
+On compact screens the same keyboard-accessible Radix dialog presents as a bottom sheet. The brand mark appears in the application loading state without an artificial delay.

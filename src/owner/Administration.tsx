@@ -15,9 +15,9 @@ function SettingsForm({settings,onSave}:{settings:AcademySettings;onSave?:()=>vo
     return api('/owner/settings','PUT',{
       name:val(f,'name'),director:val(f,'director'),introduction:val(f,'introduction'),whatsapp:val(f,'whatsapp'),address:val(f,'address'),
       working_days:many(f,'days').map(Number),session_start:val(f,'sessionStart'),session_end:val(f,'sessionEnd'),
-      late_at:val(f,'lateAt'),absent_review:val(f,'absentReview'),checkout:check(f,'checkout'),payment_details:val(f,'paymentDetails'),
+      late_at:val(f,'lateAt'),absent_review:val(f,'absentReview'),checkout:check(f,'checkout'),notify_checkout:check(f,'notifyCheckout'),notify_leave:check(f,'notifyLeave'),payment_details:val(f,'paymentDetails'),
       payment_qr:qr?(await upload(qr)).id:check(f,'removeQr')?null:settings.payment_qr,
-      reminder_days:val(f,'reminders').split(',').map(x=>x.trim()).filter(Boolean).map(Number),
+      reminder_days:val(f,'reminders').split(',').map(x=>x.trim()).filter(Boolean).map(Number),overdue_reminder:check(f,'overdue'),
     })
   }}>
     <div className="form-grid"><Input label="Academy name" name="name" initial={settings.name} required/><Input label="Managing director" name="director" initial={settings.director} required/>
@@ -27,9 +27,12 @@ function SettingsForm({settings,onSave}:{settings:AcademySettings;onSave?:()=>vo
     <div className="form-grid"><Input label="Session start (PKT)" name="sessionStart" type="time" initial={settings.session_start} required/><Input label="Session end (PKT)" name="sessionEnd" type="time" initial={settings.session_end} required/>
       <Input label="Late threshold" name="lateAt" type="time" initial={settings.late_at} required/><Input label="Absence review time" name="absentReview" type="time" initial={settings.absent_review} required/></div>
     <Check name="checkout" label="Enable check-out" initial={settings.checkout}/>
-    <Textarea label="Verified bank / Raast instructions" name="paymentDetails" initial={settings.payment_details}/><FileField label="Official bank QR image"/>
+    <Check name="notifyCheckout" label="Send check-out alerts to guardians" initial={settings.notify_checkout}/>
+    <Check name="notifyLeave" label="Send leave decision alerts to guardians" initial={settings.notify_leave}/>
+    <Textarea label="Verified bank / Raast instructions"  name="paymentDetails" initial={settings.payment_details}/><FileField label="Official bank QR image"/>
     {settings.payment_qr&&<><Attachment id={settings.payment_qr}/><Check name="removeQr" label="Remove current QR"/></>}
     <Input label="Reminder offsets from cycle start (comma separated)" name="reminders" initial={settings.reminder_days.join(', ')}/>
+    <Check name="overdue" label="Remind one day after the invoice due date" initial={settings.overdue_reminder}/>
   </ActionForm>
 }
 const catalogueTypes=[['class','Class'],['batch','Batch'],['subject','Subject'],['version','Curriculum version'],['unit','Curriculum unit'],['exam','Exam date'],['holiday','Holiday'],['plan','Private teaching plan']] as const
@@ -144,27 +147,47 @@ function NoticesPage() {
   </div>}</Load>
 }
 type Course={id:string;title:string;description:string;duration:string;fee:number;start_on:string|null;end_on:string|null;availability:string;published:number}
-type Achievement={id:string;title:string;description:string;identifiable:number;consent_on:string|null;published:number}
+type Achievement={id:string;title:string;description:string;identifiable:number;consent_on:string|null;published:number;photo_id:string|null;photo_consent:number}
 function MarketingEditor({kind,item}:{kind:'course'|'achievement';item?:Course|Achievement}) {
   const course=kind==='course'?item as Course|undefined:undefined
   const story=kind==='achievement'?item as Achievement|undefined:undefined
-  return <FormDialog title={item?'Edit '+kind:'Add '+kind} label={item?'Edit':'Add '+kind} outline={Boolean(item)} save={f=>api('/owner/marketing','POST',{
-    kind,id:item?.id,title:val(f,'title'),description:val(f,'description'),published:check(f,'published'),
-    ...(kind==='course'?{duration:val(f,'duration'),fee:toPaisa(f,'fee'),start:nullable(f,'start'),end:nullable(f,'end'),availability:val(f,'availability')}:
-      {identifiable:check(f,'identifiable'),consentOn:nullable(f,'consentOn')}),
-  })}>
+  return <FormDialog title={item?'Edit '+kind:'Add '+kind} label={item?'Edit':'Add '+kind} outline={Boolean(item)} save={async f=>{
+    const photo=file(f,'photo')
+    return api('/owner/marketing','POST',{
+      kind,id:item?.id,title:val(f,'title'),description:val(f,'description'),published:check(f,'published'),
+      ...(kind==='course'?{duration:val(f,'duration'),fee:toPaisa(f,'fee'),start:nullable(f,'start'),end:nullable(f,'end'),availability:val(f,'availability')}:
+        {identifiable:check(f,'identifiable'),consentOn:nullable(f,'consentOn'),photoConsent:check(f,'photoConsent'),
+          photoId:photo?(await upload(photo,'achievement_photo')).id:check(f,'removePhoto')?null:story?.photo_id??null}),
+    })
+  }}>
     <Input label="Title" name="title" initial={item?.title} required/><Textarea label="Description" name="description" initial={item?.description} required/>
     {kind==='course'?<div className="form-grid"><Input label="Duration" name="duration" initial={course?.duration} required/>
       <Input label="Fee (PKR)" name="fee" type="number" min={0} initial={(course?.fee??0)/100} required/>
       <Input label="Start date" name="start" type="date" initial={course?.start_on??''}/><Input label="End date" name="end" type="date" initial={course?.end_on??''}/>
       <Input label="Availability" name="availability" initial={course?.availability} required/></div>:
       <><Check name="identifiable" label="Includes identifiable information" initial={Boolean(story?.identifiable)}/>
-      <Input label="Owner and guardian consent recorded on" name="consentOn" type="date" max={pkDate()} initial={story?.consent_on??''}/></>}
+      <Input label="Owner and guardian consent recorded on" name="consentOn" type="date" max={pkDate()} initial={story?.consent_on??''}/>
+      <FileField label="Public achievement photo" name="photo" imagesOnly/>
+      {story?.photo_id&&<><Attachment id={story.photo_id}/><Check label="Remove the current photo" name="removePhoto"/></>}
+      <Check label="The owner and guardian explicitly consented to publishing this photo" name="photoConsent" initial={Boolean(story?.photo_consent)}/></>}
     <Check name="published" label="Publish publicly" initial={Boolean(item?.published)}/>
   </FormDialog>
 }
+type Promotion={id:string;title:string;description:string;link:string|null;published:number}
+function PromotionEditor({item}:{item?:Promotion}) {
+  return <FormDialog title={item?'Edit promotion':'Add promotion'} label={item?'Edit':'Add promotion'} outline={Boolean(item)} save={f=>api('/owner/marketing','POST',{
+    kind:'promotion',id:item?.id,title:val(f,'title'),description:val(f,'description'),link:nullable(f,'link'),
+    published:check(f,'published'),confirmed:check(f,'confirmed'),
+  })}>
+    <Input label="Title" name="title" initial={item?.title} required/>
+    <Textarea label="Description" name="description" initial={item?.description} required/>
+    <Input label="Vetted HTTPS link" name="link" type="url" initial={item?.link??''}/>
+    <Check name="published" label="Publish publicly" initial={Boolean(item?.published)}/>
+    <Check name="confirmed" label="I confirm this post contains only public academy information"/>
+  </FormDialog>
+}
 function MarketingPage() {
-  const query=useApi<{achievements:Achievement[];courses:Course[];inquiries:{id:string;name:string;contact:string;message:string;course:string|null;closed_at:number|null}[]}>('/owner/marketing')
+  const query=useApi<{achievements:Achievement[];courses:Course[];promotions:Promotion[];inquiries:{id:string;name:string;contact:string;message:string;course:string|null;closed_at:number|null}[]}>('/owner/marketing')
   return <Load query={query}>{data=><div className="stack"><PageTitle title="Public profile & Code Minor">
     <Link className="button outline" to="/academy">Academy profile <ExternalLink size={16}/></Link><Link className="button outline" to="/code-minor">Code Minor <ExternalLink size={16}/></Link></PageTitle>
     <div className="two-column"><Panel title="Verified achievements" action={<MarketingEditor kind="achievement"/>}>
@@ -174,6 +197,10 @@ function MarketingPage() {
       {data.courses.length?<div className="list">{data.courses.map(row=><div key={row.id} className="list-row"><div className="grow"><strong>{row.title}</strong><small>{row.duration} · {asMoney(row.fee)}</small></div>
         <Status value={row.published?'published':'pending'} label={row.published?'Published':'Draft'}/><MarketingEditor kind="course" item={row}/></div>)}</div>:<Empty/>}
     </Panel></div>
+    <Panel title="Public promotions" action={<PromotionEditor/>}>{data.promotions.length?<div className="list">{data.promotions.map(row=><div className="list-row" key={row.id}>
+      <div className="grow"><strong>{row.title}</strong><p>{row.description}</p></div>
+      <Status value={row.published?'published':'pending'} label={row.published?'Published':'Draft'}/><PromotionEditor item={row}/>
+    </div>)}</div>:<Empty/>}</Panel>
     <Panel title="Admissions and course inquiries">{data.inquiries.length?<div className="list">{data.inquiries.map(row=><div className="list-row" key={row.id}>
       <div className="grow"><strong>{row.name}</strong><small>{row.contact} · {row.course??'Academy admissions'}</small><p>{row.message}</p></div>
       {row.closed_at?<Status value="archived" label="Closed"/>:<FormDialog title="Close inquiry" label="Close" outline save={()=>api('/owner/marketing/inquiries/'+row.id+'/close','POST')}><p>Confirm the inquiry has been handled.</p></FormDialog>}

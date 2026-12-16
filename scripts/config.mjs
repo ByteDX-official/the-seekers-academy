@@ -7,7 +7,7 @@ const action = process.argv[2]
 if (action === 'setup') {
   const vars = existsSync(path) ? readVars(path) : {}
   const additions = Object.fromEntries(Object.entries(readVars('.dev.vars.example')).filter(([key,value]) => value && !vars[key]))
-  if (!vars.OWNER_SETUP_TOKEN && !existsSync(path)) additions.OWNER_SETUP_TOKEN = randomBytes(32).toString('base64url')
+  if (!existsSync(path) || vars.OWNER_SETUP_TOKEN==='') additions.OWNER_SETUP_TOKEN = randomBytes(32).toString('base64url')
   if (!vars.VAPID_PUBLIC_KEY && !vars.VAPID_PRIVATE_KEY) {
     const ecdh = createECDH('prime256v1')
     ecdh.generateKeys()

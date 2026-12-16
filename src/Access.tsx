@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { api, queryClient, useAccount } from './api'
+import { api, sessionChanged, useAccount } from './api'
 import { Alert, Brand, Field, poster } from './ui'
 import { useInstall } from './device'
 
@@ -56,7 +56,7 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
         const result=await api<{recovery:string}>(route,'POST',{...payload,challengeId,credential})
         setRecovery(result.recovery)
       }
-      queryClient.clear()
+      sessionChanged()
       if(mode==='activate'||mode==='access') navigate('/portal',{replace:true})
     } catch(error) { setError(error instanceof Error?error.message:'Unable to continue') }
     finally { setBusy(false) }
@@ -65,15 +65,15 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
     <div className="access-main"><Brand/><main className="access-card">
       <span className="feature-icon gold">{mode==='activate'?<Smartphone size={25}/>:<Fingerprint size={25}/>}</span>
       <h1>{t(heading)}</h1>
-      {recovery?<div className="stack"><Alert>Save this one-time recovery code securely offline. It replaces access if you lose your owner passkey.</Alert>
+      {recovery?<div className="stack"><Alert>{t('Save this one-time recovery code securely offline. It replaces access if you lose your owner passkey.')}</Alert>
         <Field label="Recovery code"><input dir="ltr" readOnly value={recovery} onFocus={event=>event.target.select()}/></Field>
-        <button className="button primary" onClick={()=>{setRecovery('');navigate('/portal',{replace:true})}}>I saved my recovery code <ArrowRight size={18}/></button>
+        <button className="button primary" onClick={()=>{setRecovery('');navigate('/portal',{replace:true})}}>{t('I saved my recovery code')} <ArrowRight size={18}/></button>
       </div>:<div className="stack">
         {mode==='access'&&<><p>{t('Use an invitation from the academy to open your portal.')}</p>{session.data?.user&&<Link className="button primary" to="/portal">{t('Continue')} <ArrowRight size={18}/></Link>}</>}
-        {mode==='activate'&&<><p>Install the app before activation if you plan to use it on your Home Screen. If the installed app uses separate storage, copy your invitation and paste it here from inside the app.</p>
+        {mode==='activate'&&<><p>{t('Install the app before activation if you plan to use it on your Home Screen. If the installed app uses separate storage, copy your invitation and paste it here from inside the app.')}</p>
           {install.ready&&<button className="button outline" onClick={()=>void install.install()}>{t('Install the app')}</button>}
 </>}
-        {mode==='setup'&&<p>Use the local setup token and create an owner passkey on this device.</p>}
+        {mode==='setup'&&<p>{t('Use the local setup token and create an owner passkey on this device.')}</p>}
         <form className="stack form" onSubmit={event=>void handleSubmit(submit)(event)}>
           {mode==='setup'&&<Field label="Owner name"><input {...register('name')} autoComplete="name" required placeholder="Sir Hamza"/></Field>}
           {(mode==='setup'||mode==='recover')&&<Field label={mode==='setup'?'Setup token':'Recovery code'}><input {...register('secret')} required type="password" autoComplete="off"/></Field>}
@@ -85,9 +85,9 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
             {t(busy?'Loading…':mode==='activate'?'Activate and continue':mode==='access'?'Sign in with owner passkey':'Create owner passkey')}
           </button>
         </form>
-        {mode==='access'&&<div className="access-links"><Link to="/activate">Enter invitation link</Link>{session.data?.needsSetup&&<Link to="/setup">Set up the academy</Link>}<Link to="/recover">Recover owner access</Link></div>}
+        {mode==='access'&&<div className="access-links"><Link to="/activate">{t('Enter invitation link')}</Link>{session.data?.needsSetup&&<Link to="/setup">{t('Set up the academy')}</Link>}<Link to="/recover">{t('Recover owner access')}</Link></div>}
       </div>}
     </main><Link to="/academy" className="access-footer">{t('Public profile')} <ArrowRight size={16}/></Link></div>
-    <aside className="access-art"><img src={poster} alt="The Seeker’s Academy original admissions poster"/></aside>
+    <aside className="access-art"><img src={poster} alt={t('Original The Seeker’s Academy admissions poster')}/></aside>
   </div>
 }

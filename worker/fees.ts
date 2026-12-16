@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { addDays, cycleFor, dateOnly, daysBetween, key, money, note, pkDate } from '../shared/domain'
+import { addDays, cycleFor, dateOnly, key, money, note, pkDate } from '../shared/domain'
 import { audit, cursor, db, digest, fail, json, now, placeholders, requireRecent, requireRole, studentScope, uid } from './core'
 import type { AppContext, Env } from './core'
 import { alert, runOutbox } from './alerts'
@@ -28,23 +28,31 @@ export async function reconcile(env:Env,day=pkDate(),months=1,student?:string,af
   if(writes.length) await database.batch(writes)
   return plans.length>pageSize?plans[pageSize-1].student_id:null
 }
+// The distinct ledger key keeps the due-date reminder independent of cycle offsets.
+const overdueCadence=1000
 export async function feeReminders(env:Env,day=pkDate()) {
   const database=db(env)
-  const settings=await database.one<{reminder_days:string}>('SELECT reminder_days FROM academy_settings WHERE id=1')
+  const settings=await database.one<{reminder_days:string;overdue_reminder:number}>('SELECT reminder_days,overdue_reminder FROM academy_settings WHERE id=1')
   const cadence:number[]=JSON.parse(settings?.reminder_days??'[]')
-  if(!cadence.length) return
   const dates=cadence.map(offset=>addDays(day,-offset))
-  const invoices=await database.all<{id:string;student_id:string;cycle_start:string}>(`
-    SELECT i.id,i.student_id,i.cycle_start FROM fee_invoices i JOIN students s ON s.id=i.student_id
-    WHERE i.paid<i.amount AND s.status='active' AND i.kind='cycle' AND i.cycle_start IN (${placeholders(dates)})
-      AND NOT EXISTS(SELECT 1 FROM fee_reminders f WHERE f.invoice_id=i.id AND f.cadence=CAST(julianday(?) - julianday(i.cycle_start) AS INTEGER))
-    ORDER BY i.cycle_start,i.id LIMIT 3`,...dates,day)
+  if(!dates.length && !settings?.overdue_reminder) return
+  const invoices=await database.all<{id:string;student_id:string;cadence:number}>(`
+    WITH due AS (
+      SELECT i.id,i.student_id,i.cycle_start,
+        CASE WHEN ? AND i.due_on=? THEN ${overdueCadence} ELSE CAST(julianday(?) - julianday(i.cycle_start) AS INTEGER) END cadence
+      FROM fee_invoices i JOIN students s ON s.id=i.student_id
+      WHERE i.paid<i.amount AND s.status='active' AND i.kind='cycle'
+        AND ((? AND i.due_on=?) OR i.cycle_start IN (${placeholders(dates.length?dates:[null])}))
+    )
+    SELECT id,student_id,cadence FROM due
+    WHERE NOT EXISTS(SELECT 1 FROM fee_reminders f WHERE f.invoice_id=due.id AND f.cadence=due.cadence)
+    ORDER BY cycle_start,id LIMIT 3`,Number(settings?.overdue_reminder??0),addDays(day,-1),day,
+    Number(settings?.overdue_reminder??0),addDays(day,-1),...(dates.length?dates:[null]))
   for(const invoice of invoices) {
-    const age=daysBetween(invoice.cycle_start,day)
     await database.batch([
-      database.stmt('INSERT OR IGNORE INTO fee_reminders SELECT id,? FROM fee_invoices WHERE id=? AND paid<amount',age,invoice.id),
-      ...alert(env,{eventKey:'fee:'+invoice.id+':'+age,kind:'fee',title:'Academy fee reminder',body:'Review your current balance in the fee statement.',
-        path:'/portal/fees',audience:'family',studentId:invoice.student_id,reference:invoice.id,
+      database.stmt('INSERT OR IGNORE INTO fee_reminders SELECT id,? FROM fee_invoices WHERE id=? AND paid<amount',invoice.cadence,invoice.id),
+      ...alert(env,{eventKey:'fee:'+invoice.id+':'+invoice.cadence,kind:'fee',title:invoice.cadence===overdueCadence?'Academy fee overdue':'Academy fee reminder',
+        body:'Review your current balance in the fee statement.',path:'/portal/fees',audience:'family',studentId:invoice.student_id,reference:invoice.id,
         guard:{sql:'EXISTS(SELECT 1 FROM fee_invoices WHERE id=? AND paid<amount)',params:[invoice.id]}}),
     ])
   }
@@ -184,8 +192,16 @@ parentFees.post('/proofs',async c=>{
   await studentScope(c,data.studentId)
   if(!await db(c).one('SELECT id FROM attachments WHERE id=? AND uploader=?',data.attachmentId,session.id)) fail(404,'Attachment unavailable')
   const id=uid()
-  await db(c).batch([db(c).stmt(`INSERT INTO payment_proofs(id,student_id,guardian_id,attachment_id,reference,created_at)
-    VALUES(?,?,?,?,?,?)`,id,data.studentId,session.id,data.attachmentId,data.reference,now()),audit(c,'submit','proof',id)])
+  const database=db(c)
+  const saved=await database.batch([
+    database.stmt(`INSERT INTO payment_proofs(id,student_id,guardian_id,attachment_id,reference,created_at)
+      SELECT ?,g.student_id,g.guardian_id,a.id,?,? FROM guardian_student_links g JOIN students s ON s.id=g.student_id
+      JOIN attachments a ON a.id=? AND a.uploader=g.guardian_id AND a.purpose='private'
+      WHERE g.student_id=? AND g.guardian_id=? AND s.status='active'`,id,data.reference,now(),data.attachmentId,data.studentId,session.id),
+    database.stmt(`INSERT INTO audit_logs SELECT ?,?,'submit','proof',?,? WHERE EXISTS(SELECT 1 FROM payment_proofs WHERE id=?)`,
+      uid(),session.id,id,now(),id),
+  ])
+  if(!saved[0].meta.changes) fail(404,'Student or attachment unavailable')
   return c.json({id},201)
 })
 export const receipts=new Hono<AppContext>()
@@ -201,9 +217,9 @@ receipts.get('/:id',async c=>{
   if(!receipts.length) fail(404,'Receipt unavailable')
   return c.json({rows:receipts,total:receipts.reduce((sum,row)=>sum+row.amount,0)})
 })
-export async function runScheduled(env:Env) {
+export async function runScheduled(env:Env,scheduledTime=Date.now()) {
   const database=db(env)
-  const day=pkDate()
+  const day=pkDate(scheduledTime)
   const stateKey='fees:'+day
   const state=await database.one<{cursor:string|null}>('SELECT cursor FROM maintenance_state WHERE key=?',stateKey)
   if(!state || state.cursor!==null) {
@@ -222,6 +238,14 @@ export async function runScheduled(env:Env) {
       eventKey:'test-reminder:'+test.id+':'+test.student_id,kind:'test',title:'Physical test tomorrow',body:test.topic,
       path:'/portal/tests',audience:'learning',studentId:test.student_id,
     }))
+    const revisions=await database.all<{id:string;student_id:string;title:string}>(`SELECT r.id,r.student_id,r.title
+      FROM revision_reminders r JOIN students s ON s.id=r.student_id WHERE r.day=? AND s.status='active'
+      AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.event_key='revision-reminder:'||r.id)
+      ORDER BY r.id LIMIT 2`,day)
+    for(const revision of revisions) await database.batch(alert(env,{
+      eventKey:'revision-reminder:'+revision.id,kind:'learning',title:'Revision reminder',body:revision.title,
+      path:'/portal/learning',audience:'learning',studentId:revision.student_id,
+    }))
   }
   await runOutbox(env)
   const at=now()
@@ -235,6 +259,7 @@ export async function runScheduled(env:Env) {
       AND NOT EXISTS(SELECT 1 FROM homework_assignments h WHERE h.attachment_id=a.id)
       AND NOT EXISTS(SELECT 1 FROM announcements n WHERE n.attachment_id=a.id)
       AND NOT EXISTS(SELECT 1 FROM payment_proofs p WHERE p.attachment_id=a.id)
-      AND NOT EXISTS(SELECT 1 FROM academy_settings s WHERE s.payment_qr=a.id) LIMIT 8)`,at-86_400_000),
+      AND NOT EXISTS(SELECT 1 FROM academy_settings s WHERE s.payment_qr=a.id)
+      AND NOT EXISTS(SELECT 1 FROM achievements ac WHERE ac.photo_id=a.id) LIMIT 8)`,at-86_400_000),
   ])
 }

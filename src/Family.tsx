@@ -1,6 +1,6 @@
 import { Bell, BookOpen, CalendarDays, ChevronDown, ClipboardCheck, Clock3, Download, GraduationCap, MessageCircle, ReceiptText, Share2, Smartphone, Wallet } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
-import { Link, Route, Routes } from 'react-router-dom'
+import { Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { Account } from '../shared/domain'
 import { pkDate } from '../shared/calendar'
@@ -15,12 +15,13 @@ type Child={id:string;name:string;class_name:string;joined_on:string;baseline_on
 type Attendance={day:string;status:string;arrival_at:number|null;checkout_at:number|null}
 type Subject={id:string;subject:string;percent:number|null;phase:string|null;mode:string|null;baseline_on:string|null;updated_at:number|null;version:string|null}
 type Coverage={overall:{percent:number|null;known:number;total:number;knownWeight:number;totalWeight:number};subjects:Subject[];revision:{day:string;subject:string;remarks:string}[]}
-type Report={day:string;version:number;data:{
+type Report={day:string;version:number;published_at:number;data:{
+  coverage?:Coverage|null;
   activities:{id:string;subject:string|null;types:string[];topic:string;remarks:string;attachment_id:string|null}[];
   homework:{id:string;subject:string|null;title:string;description:string;due_on:string|null;status:string;remarks:string;attachment_id:string|null}[];
 }}
-export type Assessment={id:string;topic:string;subject:string;day:string;marks:number|null;total:number;status:string|null;remarks:string|null}
-type Records={attendance:{attended:number;total:number;records:Attendance[]};coverage:Coverage;reports:Report[];next:string|null;tests:Assessment[];
+export type Assessment={id:string;topic:string;subject:string;day:string;is_baseline:number;marks:number|null;total:number;status:string|null;remarks:string|null}
+type Records={attendance:{attended:number;total:number;records:Attendance[];next:string|null};coverage:Coverage;reports:Report[];next:string|null;testNext:string|null;tests:Assessment[];
   examSchedule:{id:string;title:string;day:string}[];testAggregate:{marks:number;total:number};fees?:{balance:number;due_on:string|null}}
 type Invoice={id:string;cycle_start:string;cycle_end:string;due_on:string;amount:number;paid:number;discount:number;kind:string}
 type FeeData={invoices:Invoice[];payments:{id:string;receipt:string;received_on:string;amount:number;reversed:number}[];
@@ -49,7 +50,7 @@ function SubjectRows({coverage}:{coverage:Coverage}) {
       {row.updated_at?' · '+asDate(row.updated_at,i18n.language):''}{row.baseline_on?' · '+t('Baseline')+' '+asDate(row.baseline_on,i18n.language):''}</small>
   </div>)}</div>:<Empty/>
 }
-function Reports({reports}:{reports:Report[]}) {
+function Reports({reports,snapshots=false}:{reports:Report[];snapshots?:boolean}) {
   const {t,i18n}=useTranslation()
   const visible=reports.filter(row=>row.data.activities.length||row.data.homework.length)
   return visible.length?<div className="timeline">{visible.map(row=><article key={row.day}>
@@ -60,19 +61,25 @@ function Reports({reports}:{reports:Report[]}) {
     {row.data.homework.map(item=><div className="timeline-item" key={item.id}><span className="feature-icon blue"><ClipboardCheck size={17}/></span>
       <div><strong>{item.title}</strong><small>{t('Homework')}{item.due_on?' · '+t('Due')+' '+asDate(item.due_on,i18n.language):''}</small><p>{item.description}</p>
         <Status value={item.status}/>{item.remarks&&<p>{item.remarks}</p>}<Attachment id={item.attachment_id}/></div></div>)}
+    {snapshots&&row.data.coverage&&<details>
+      <summary>{t('Syllabus snapshot')} · {asDate(row.published_at,i18n.language)}</summary>
+      <SubjectRows coverage={row.data.coverage}/>
+    </details>}
   </article>)}</div>:<Empty icon={<BookOpen size={26}/>}>{t('No learning update published yet.')}</Empty>
 }
-function Tests({records}:{records:Records}) {
+function Tests({records,before,changePage}:{records:Records;before:string;changePage:(value:string)=>void}) {
   const {t,i18n}=useTranslation()
   return <div className="stack">
     <Panel title="Assessment history" icon={<ClipboardCheck size={20}/>}>
       {records.testAggregate.total>0&&<div className="test-summary"><div><small>{t('Marked assessments')}</small><strong dir="ltr">{records.testAggregate.marks} / {records.testAggregate.total}</strong></div>
         <Suspense fallback={null}><MarksChart tests={records.tests}/></Suspense></div>}
       {records.tests.length?<div className="list">{records.tests.map(row=><div key={row.id} className="list-row"><span className="feature-icon blue"><ClipboardCheck size={19}/></span>
-        <div className="grow"><strong>{row.topic}</strong><small>{row.subject} · {asDate(row.day,i18n.language)}</small>{row.remarks&&<p>{row.remarks}</p>}</div>
+        <div className="grow"><strong>{row.topic}</strong><small>{row.subject} · {asDate(row.day,i18n.language)}{Boolean(row.is_baseline)&&' · '+t('Baseline')}</small>{row.remarks&&<p>{row.remarks}</p>}</div>
         {row.status==='scored'?<strong className="score" dir="ltr">{row.marks} / {row.total}</strong>:<Status value={row.status??'pending'} label={row.status?undefined:'Scheduled'}/>}</div>)}</div>:<Empty>{t('No results published yet.')}</Empty>}
+      {records.testNext&&<button className="button outline" onClick={()=>changePage(records.testNext??'')}>{t('Older tests')}</button>}
+      {before&&<button className="text-button" onClick={()=>changePage('')}>{t('Newest tests')}</button>}
     </Panel>
-    <Panel title="Upcoming exams" icon={<GraduationCap size={20}/>}>{records.examSchedule.length?<div className="list">{records.examSchedule.map(row=><div className="list-row" key={row.id}>
+    <Panel title="Upcoming exams"  icon={<GraduationCap size={20}/>}>{records.examSchedule.length?<div className="list">{records.examSchedule.map(row=><div className="list-row" key={row.id}>
       <strong className="grow">{row.title}</strong><time>{asDate(row.day,i18n.language)}</time></div>)}</div>:<Empty>{t('No exams scheduled.')}</Empty>}</Panel>
   </div>
 }
@@ -83,8 +90,8 @@ function Fees({child}:{child:Child}) {
     <Panel title="Fee statement" icon={<Wallet size={20}/>}>
       {data.invoices.length?<div className="list">{data.invoices.map(row=><div className="list-row" key={row.id}>
         <div className="grow"><strong>{asDate(row.cycle_start,i18n.language)} – {asDate(row.cycle_end,i18n.language)}</strong>
-          <small>{t('Due')} {asDate(row.due_on,i18n.language)} · {asMoney(row.paid)} / {asMoney(row.amount)}</small></div>
-        <Status value={row.paid===row.amount?'verified':'pending'} label={row.paid===row.amount?'Paid':'Outstanding'}/></div>)}</div>:<Empty/>}
+          <small>{t('Due')} {asDate(row.due_on,i18n.language)} · <bdi>{asMoney(row.amount-row.paid)}</bdi> {t('Outstanding')}</small></div>
+        <Status value={row.paid===row.amount?'verified':'pending'} label={row.paid===row.amount?'Paid':row.due_on<pkDate()?'Overdue':row.cycle_start>pkDate()?'Advance invoice':'Outstanding'}/></div>)}</div>:<Empty/>}
     </Panel>
     <div className="two-column"><Panel title="Bank transfer details"><p className="panel-copy pre-wrap">{data.details.payment_details||t('Contact the academy')}</p><Attachment id={data.details.payment_qr}/></Panel>
     <Panel title="Payment proofs" action={<FormDialog title="Submit payment proof" save={async f=>{
@@ -133,7 +140,7 @@ export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
       <Check name="promotional" label="Promotional alerts" initial={user.promotional}/>
     </ActionForm>
   </Panel><Panel title="Install the app" icon={<Smartphone size={19}/>}>
-    <div className="stack inner"><p>{t('On iPhone, use Share → Add to Home Screen in Safari.')}</p>
+    <div className="stack inner"><p>{t('Protect your device with a screen lock if it is shared.')}</p><p>{t('On iPhone, use Share → Add to Home Screen in Safari.')}</p>
       {install.ready&&<button className="button outline" onClick={()=>void install.install()}><Download size={18}/>{t('Install')}</button>}
       <label className="check"><input type="checkbox" checked={lite} onChange={event=>setLite(event.target.checked)}/>{t('Lite mode')}</label>
       {contact&&<a className="button outline" href={'https://wa.me/'+contact.replace(/^\+/u,'')} target="_blank" rel="noreferrer"><MessageCircle size={18}/>{t('Official WhatsApp')}</a>}
@@ -183,7 +190,7 @@ function HomeDashboard({child,records,user}:{child:Child;records:Records;user:Ac
     <div className="metric-grid family-metrics">
       <Panel className="metric"><span className="feature-icon green"><CalendarDays size={22}/></span><small>{t('Attendance today')}</small><Status value={today?.status??'unmarked'}/><LineLink to="/portal/attendance">{t('View attendance')}</LineLink></Panel>
       <Panel className="metric"><span className="feature-icon purple"><BookOpen size={22}/></span><small>{t('Syllabus coverage')}</small><strong>{records.coverage.overall.percent===null?t('Unknown'):records.coverage.overall.percent+'%'}</strong><LineLink to="/portal/learning">{t('View learning')}</LineLink></Panel>
-      <Panel className="metric"><span className="feature-icon blue"><ClipboardCheck size={22}/></span><small>{t('Tests')}</small><strong dir="ltr">{latestTest?.status==='scored'?latestTest.marks+' / '+latestTest.total:latestTest?t('Not assessed'):'—'}</strong><LineLink to="/portal/tests">{t('View tests')}</LineLink></Panel>
+      <Panel className="metric"><span className="feature-icon blue"><ClipboardCheck size={22}/></span><small>{t('Tests')}</small><strong dir="ltr">{latestTest?.status==='scored'?latestTest.marks+' / '+latestTest.total:latestTest?t(latestTest.status==='absent'?'Absent':'Not assessed'):'—'}</strong><LineLink to="/portal/tests">{t('View tests')}</LineLink></Panel>
       {records.fees&&<Panel className="metric"><span className="feature-icon gold"><Wallet size={22}/></span><small>{t('Fee balance')}</small><strong dir="ltr">{asMoney(records.fees.balance)}</strong><LineLink to="/portal/fees">{t('View fees')}</LineLink></Panel>}
     </div>
     <div className="two-column"><Panel title="Latest learning" icon={<BookOpen size={19}/>} action={<LineLink to="/portal/learning">{t('View all')}</LineLink>}>
@@ -200,29 +207,40 @@ export default function Family({user}:{user:Account}) {
   const prefix=user.role==='parent'?'/parent':'/student'
   const query=useApi<{children:Child[];contact:{whatsapp:string}}> (prefix+'/children')
   const [preferred,setPreferred]=useState(sessionStorage.getItem('academy-child')??'')
-  const child=query.data?.children.find(row=>row.id===preferred)??query.data?.children[0]
+  const location=useLocation()
+  const navigate=useNavigate()
+  const requested=new URLSearchParams(location.search).get('child')
+  const child=query.data?.children.find(row=>row.id===(requested??preferred))??query.data?.children[0]
   const [before,setBefore]=useState('')
-  const data=useApi<Records>(prefix+'/children/'+(child?.id??'')+(before?'?before='+before:''),Boolean(child))
+  const [attendanceBefore,setAttendanceBefore]=useState('')
+  const [testBefore,setTestBefore]=useState('')
+  const params=new URLSearchParams()
+  if(before&&location.pathname.endsWith('/learning')) params.set('before',before)
+  if(attendanceBefore&&location.pathname.endsWith('/attendance')) params.set('attendanceBefore',attendanceBefore)
+  if(testBefore&&location.pathname.endsWith('/tests')) params.set('testBefore',testBefore)
+  const data=useApi<Records>(prefix+'/children/'+(child?.id??'')+(params.size?'?'+params:''),Boolean(child))
   return <Routes>
     <Route path="updates" element={<Updates/>}/>
     <Route path="profile" element={<Profile user={user} children={query.data?.children??[]} contact={query.data?.contact.whatsapp}/>}/>
     <Route path="*" element={<Load query={query}>{information=>child?<div className="stack">
-      <StudentPicker child={child} children={information.children} onChange={id=>{setPreferred(id);setBefore('');sessionStorage.setItem('academy-child',id)}}/>
+      <StudentPicker child={child} children={information.children} onChange={id=>{setPreferred(id);setBefore('');setAttendanceBefore('');setTestBefore('');sessionStorage.setItem('academy-child',id);if(requested) navigate(location.pathname,{replace:true})}}/>
       <Load query={data}>{records=><Routes>
         <Route index element={<HomeDashboard child={child} records={records} user={user}/>}/>
         <Route path="attendance" element={<><PageTitle title="Attendance history"/><Panel title="Attendance rate" icon={<Clock3 size={20}/>}>
           <div className="coverage-summary"><Ring value={records.attendance.total?Math.round(records.attendance.attended/records.attendance.total*100):null} label={t('Attendance')}/>
-            <span>{records.attendance.attended} / {records.attendance.total} {t('marked working sessions attended')}</span></div><AttendanceList records={records.attendance.records}/></Panel></>}/>
+            <span>{records.attendance.attended} / {records.attendance.total} {t('marked working sessions attended')}</span></div><AttendanceList records={records.attendance.records}/>
+          {records.attendance.next&&<button className="button outline" onClick={()=>setAttendanceBefore(records.attendance.next??'')}>{t('Older attendance')}</button>}
+          {attendanceBefore&&<button className="text-button" onClick={()=>setAttendanceBefore('')}>{t('Newest attendance')}</button>}</Panel></>}/>
         <Route path="learning" element={<div className="stack"><PageTitle title={user.role==='parent'?'Learning':'Study'}/><Panel title="Syllabus coverage"><div className="coverage-summary">
           <Ring value={records.coverage.overall.percent} label={t('Coverage')}/><div><strong>{records.coverage.overall.known}/{records.coverage.overall.total} {t('subjects with known coverage')}</strong>
             <p>{t('Coverage measures what has been taught.')}</p><small>{t('Known weight')} {records.coverage.overall.knownWeight}/{records.coverage.overall.totalWeight}</small></div>
         </div><SubjectRows coverage={records.coverage}/></Panel>
           {records.coverage.revision.length>0&&<Panel title="Revision and practice"><div className="list">{records.coverage.revision.map((row,index)=><div className="list-row" key={row.day+index}>
             <div><strong>{row.subject}</strong><p>{row.remarks}</p></div><time>{asDate(row.day,i18n.language)}</time></div>)}</div></Panel>}
-          <Panel title="Learning reports"><Reports reports={records.reports}/>
-            {records.next&&<button className="button outline" onClick={()=>setBefore(records.next??'')}>Older reports</button>}
-            {before&&<button className="text-button" onClick={()=>setBefore('')}>Newest reports</button>}</Panel></div>}/>
-        <Route path="tests" element={<><PageTitle title="Tests"/><Tests records={records}/></>}/>
+          <Panel title="Learning reports"><Reports reports={records.reports} snapshots/>
+            {records.next&&<button className="button outline" onClick={()=>setBefore(records.next??'')}>{t('Older reports')}</button>}
+            {before&&<button className="text-button" onClick={()=>setBefore('')}>{t('Newest reports')}</button>}</Panel></div>}/>
+        <Route path="tests" element={<><PageTitle title="Tests"/><Tests records={records} before={testBefore} changePage={setTestBefore}/></>}/>
         {user.role==='parent'&&<Route path="fees" element={<><PageTitle title="Fees"/><Fees child={child}/></>}/>}
         <Route path="*" element={<Empty>Screen unavailable.</Empty>}/>
       </Routes>}</Load></div>:<Empty>{t('No linked students yet.')}</Empty>}</Load>}/>

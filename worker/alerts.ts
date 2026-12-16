@@ -2,13 +2,13 @@ import { buildPushPayload } from '@block65/webcrypto-web-push'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { key } from '../shared/domain'
-import { cursor, db, fail, from64, json, now, requireRole, uid } from './core'
+import { cursor, db, fail, from64, digest, json, now, requireRole, uid } from './core'
 import type { AppContext, Ctx, Env } from './core'
 
 type Audience = 'family' | 'learning' | 'announcement' | 'self'
 type Event = {
   eventKey: string; kind: string; title: string; body: string; path: string; audience: Audience;
-  studentId?: string; reference?: string; userId?: string; guard?: { sql: string; params: unknown[] };
+  studentId?: string; reference?: string; userId?: string; sessionId?:string; guard?: { sql: string; params: unknown[] };
 }
 export function alert(c: Ctx | Env, event: Event) {
   const database=db(c)
@@ -45,7 +45,8 @@ export function alert(c: Ctx | Env, event: Event) {
   if(env.PUSH_ENABLED==='true') statements.push(database.stmt(`INSERT INTO outbox_jobs(id,notification_id,subscription_id,available_at)
     SELECT lower(hex(randomblob(16))),r.notification_id,p.id,? FROM notification_recipients r
     JOIN device_sessions d ON d.user_id=r.user_id JOIN push_subscriptions p ON p.session_id=d.id
-    WHERE r.notification_id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>?`,time,noticeId,time,time))
+    WHERE r.notification_id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>? AND (? IS NULL OR d.id=?)`,
+    time,noticeId,time,time,event.sessionId??null,event.sessionId??null))
   return statements
 }
 
@@ -58,11 +59,11 @@ export function trustedEndpoint(value: string) {
         || /^(?:[a-z0-9-]+\.)+notify\.windows\.com$/u.test(url.hostname))
   } catch { return false }
 }
-export function makePush(env:Env, endpoint:string, p256dh:string, auth:string) {
+export function makePush(env:Env, endpoint:string, p256dh:string, auth:string, topic?:string) {
   if(!trustedEndpoint(endpoint) || !env.VAPID_SUBJECT || !env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) throw new Error('Push configuration unavailable')
   return buildPushPayload({
     data: JSON.stringify({ title:'The Seeker’s Academy', body:'You have a new academy update.', path:'/portal/updates' }),
-    options: { ttl: 3600, urgency: 'normal' },
+    options: { ttl: 3600, urgency: 'normal', ...(topic?{topic}:{}) },
   }, { endpoint, expirationTime:null, keys:{p256dh,auth} }, {
     subject:env.VAPID_SUBJECT, publicKey:env.VAPID_PUBLIC_KEY, privateKey:env.VAPID_PRIVATE_KEY,
   })
@@ -86,13 +87,20 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
       AND (n.student_id IS NULL OR EXISTS(SELECT 1 FROM students s WHERE s.id=n.student_id AND s.status='active'
         AND (s.user_id=u.id OR EXISTS(SELECT 1 FROM guardian_student_links g WHERE g.student_id=s.id AND g.guardian_id=u.id))))
       AND (n.kind<>'fee' OR EXISTS(SELECT 1 FROM fee_invoices i WHERE i.id=n.reference_id AND i.paid<i.amount))
-      AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published' AND (a.promotional=0 OR u.promotional=1)))`,
+      AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published'
+        AND n.event_key='announcement:'||a.id||':'||a.version AND (a.promotional=0 OR u.promotional=1)
+        AND (NOT EXISTS(SELECT 1 FROM announcement_targets t WHERE t.announcement_id=a.id) OR EXISTS(
+          SELECT 1 FROM announcement_targets t JOIN student_enrollments e ON e.class_id=t.class_id AND e.ended_on IS NULL
+          JOIN students s ON s.id=e.student_id AND s.status='active' WHERE t.announcement_id=a.id
+            AND (s.user_id=u.id OR EXISTS(SELECT 1 FROM guardian_student_links g WHERE g.student_id=s.id AND g.guardian_id=u.id))
+        ))))`,
       job.subscription_id,job.notification_id,time,time)
     let state='skipped'
     let status:number|null=null
     if (sub && trustedEndpoint(sub.endpoint) && job.attempts<=5) {
       try {
-        const request=await makePush(env,sub.endpoint,sub.p256dh,sub.auth)
+        const topic=(await digest(job.notification_id)).slice(0,32)
+        const request=await makePush(env,sub.endpoint,sub.p256dh,sub.auth,topic)
         const result=await send(sub.endpoint,{...request,redirect:'manual',signal:AbortSignal.timeout(8000)})
         status=result.status
         state=result.ok?'accepted':(status===429 || status>=500)?'queued':'failed'
@@ -109,10 +117,11 @@ export const alerts=new Hono<AppContext>()
 alerts.use('*',async(c,next)=>{requireRole(c,'owner','parent','student');await next()})
 const scope=`AND (n.student_id IS NULL OR EXISTS(SELECT 1 FROM students s WHERE s.id=n.student_id AND s.status='active'
   AND (s.user_id=r.user_id OR EXISTS(SELECT 1 FROM guardian_student_links g WHERE g.student_id=s.id AND g.guardian_id=r.user_id))))
-  AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published'))`
+  AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published' AND n.event_key='announcement:'||a.id||':'||a.version
+    AND (a.promotional=0 OR EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.promotional=1))))`
 alerts.get('/',async c=>{
   const before=cursor(c)
-  const rows=await db(c).all<{page:string}>(`SELECT n.id,n.kind,n.title,n.body,n.path,n.created_at,r.read_at,printf('%015d',n.created_at)||n.id page
+  const rows=await db(c).all<{page:string}>(`SELECT n.id,n.kind,n.title,n.body,n.path,n.student_id,n.created_at,r.read_at,printf('%015d',n.created_at)||n.id page
     FROM notification_recipients r JOIN notifications n ON n.id=r.notification_id
     WHERE r.user_id=? ${scope} AND (?='' OR printf('%015d',n.created_at)||n.id<?)
     ORDER BY n.created_at DESC,n.id DESC LIMIT 41`,c.get('session').id,before,before)
@@ -152,7 +161,7 @@ push.delete('/subscription',async c=>{
 push.post('/test',async c=>{
   const id=uid()
   await db(c).batch(alert(c,{eventKey:'test:'+id,kind:'test',title:'Notification test',body:'Your in-app notification feed is working.',
-    path:'/portal/updates',audience:'self',userId:c.get('session').id}))
+    path:'/portal/updates',audience:'self',userId:c.get('session').id,sessionId:c.get('session').sessionId}))
   c.executionCtx.waitUntil(runOutbox(c.env))
   return c.json({ok:true})
 })

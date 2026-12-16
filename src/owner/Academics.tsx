@@ -7,7 +7,7 @@ import { api, upload, useApi } from '../api'
 import { Alert, asDate, Attachment, Check, check, Checklist, DayChooser, DialogBox, Empty, Field, file, FileField, FormDialog, Input, Load, many, nullable, num, PageTitle, Panel, Select, Status, Textarea, val, ActionForm } from '../ui'
 import type { Catalogue, StudentsData, Subject } from './model'
 
-type Roster={id:string;name:string;class_id:string;class_name:string;status:string|null}
+type Roster={id:string;name:string;class_id:string;class_name:string;status:string|null;subject_ids:string}
 type Activity={id:string;subject_id:string|null;topic:string;remarks:string;internal_notes:string;types:string;selected:string;attachment_id:string|null}
 type Homework={id:string;subject_id:string|null;title:string;description:string;due_on:string|null;selected:string;attachment_id:string|null}
 type CheckRow={id:string;name:string;status:string;remarks:string}
@@ -21,7 +21,7 @@ function DiaryFields({desk,activity,homework,day,kind}:{desk:Desk;activity?:Acti
   const [group,setGroup]=useState('')
   const [subject,setSubject]=useState(activity?.subject_id??homework?.subject_id??'')
   const classes=[...new Map(desk.roster.map(row=>[row.class_id,row.class_name]))]
-  const matching=desk.roster.filter(row=>(!group||row.class_id===group)&&(!subject||row.class_id===desk.subjects.find(s=>s.id===subject)?.class_id))
+  const matching=desk.roster.filter(row=>(!group||row.class_id===group)&&(!subject||(JSON.parse(row.subject_ids) as string[]).includes(subject)))
   const prior=activity?JSON.parse(activity.selected) as string[]:homework?(JSON.parse(homework.selected) as CheckRow[]).map(row=>row.id):null
   const selected=prior??matching.filter(row=>['present','late'].includes(row.status??'')).map(row=>row.id)
   return <>
@@ -75,7 +75,7 @@ function NewTest({desk}:{desk:Desk}) {
       <option value="">Choose…</option>{desk.subjects.map(row=><option key={row.id} value={row.id}>{row.name} · {desk.roster.find(s=>s.class_id===row.class_id)?.class_name??'Class'}</option>)}</select></Field>
     <div className="form-grid"><Input label="Test date" name="day" type="date" initial={pkDate()} required/><Input label="Total marks" name="total" type="number" min={1} required/></div>
     <Check name="reminder" label="Send a reminder the day before the physical test"/>
-    <fieldset className="fieldset"><legend>Selected students</legend><Checklist name="students" items={desk.roster.filter(row=>row.class_id===desk.subjects.find(s=>s.id===subject)?.class_id)}/></fieldset>
+    <fieldset className="fieldset"><legend>Selected students</legend><Checklist name="students" items={desk.roster.filter(row=>(JSON.parse(row.subject_ids) as string[]).includes(subject))}/></fieldset>
   </FormDialog>
 }
 function DeskPage() {
@@ -133,7 +133,12 @@ type StudentProgress={subjects:{id:string;subject:string;percent:number|null;mod
 function ProgressDetails() {
   const {id}=useParams()
   const query=useApi<StudentProgress>('/owner/progress/'+id)
-  return <Load query={query}>{data=><div className="stack"><PageTitle title="Syllabus & revision"><Link className="button outline" to="/portal/academics/progress">Select student</Link></PageTitle>
+  return <Load query={query}>{data=><div className="stack"><PageTitle title="Syllabus & revision"><Link className="button outline" to="/portal/academics/progress">Select student</Link>
+      <FormDialog title="Schedule revision reminder" save={f=>api('/owner/revision-reminders','POST',{studentId:id,day:val(f,'day'),title:val(f,'title')})}>
+        <Input label="Reminder date" name="day" type="date" initial={pkDate()} min={pkDate()} required/>
+        <Input label="Reminder title" name="title" required/>
+      </FormDialog>
+    </PageTitle>
     <Panel title="Current coverage"><p className="panel-copy">{data.overall.percent===null?'Unknown':data.overall.percent+'%'} weighted average · {data.overall.known}/{data.overall.total} subjects with known coverage</p>
       {data.subjects.length?<div className="list">{data.subjects.map(row=><div key={row.id} className="list-row">
         <div className="grow"><strong>{row.subject}{row.ended_on?' · Prior enrollment':''}</strong><small>{row.mode??'Unknown'}{row.version?' · '+row.version:''}{row.baseline_on?' · Baseline '+row.baseline_on:''}</small></div>
@@ -159,21 +164,38 @@ function ProgressDetails() {
 }
 function BulkProgress({students}:{students:StudentsData['students']}) {
   const [selected,setSelected]=useState('')
+  const [subject,setSubject]=useState('')
+  const [version,setVersion]=useState('')
+  const [mode,setMode]=useState('estimated')
   const catalogue=useApi<Catalogue>('/owner/settings')
   const roster=students.filter(row=>row.class_id===selected&&row.status==='active')
-  return <FormDialog title="Bulk estimated coverage" save={async f=>{
-    const ids=many(f,'students')
-    const subject=val(f,'subject')
-    const assignments=await Promise.all(ids.map(id=>api<{subjects:{id:string;subject_id:string}[]}>('/owner/students/'+id)))
-    const keys=assignments.map(row=>row.subjects.find(entry=>entry.subject_id===subject)?.id)
-    if(keys.some(id=>!id)) throw new Error('Assign the subject to each selected student first')
-    return api('/owner/progress','POST',{assignments:keys,mode:'estimated',percent:num(f,'percent'),phase:val(f,'phase'),correct:check(f,'correct')})
+  const subjects=catalogue.data?.subjects.filter(row=>row.class_id===selected)??[]
+  const versions=catalogue.data?.versions.filter(row=>row.subject_id===subject)??[]
+  const units=catalogue.data?.units.filter(row=>row.version_id===version)??[]
+  return <FormDialog title="Bulk syllabus coverage" save={async f=>{
+    const selectedStudents=many(f,'students')
+    if(!selectedStudents.length) throw new Error('Select one or more students')
+    const enrolled=await Promise.all(selectedStudents.map(id=>api<{subjects:{id:string;subject_id:string;version_id:string|null}[]}>('/owner/students/'+id)))
+    const assignments=enrolled.map(row=>row.subjects.find(entry=>entry.subject_id===subject))
+    if(assignments.some(row=>!row || (mode==='weighted' && row.version_id!==version))) throw new Error('Check that students share the selected subject and curriculum')
+    const keys=assignments.map(row=>row!.id)
+    for(let index=0;index<keys.length;index+=6) {
+      await api('/owner/progress','POST',{assignments:keys.slice(index,index+6),mode,completed:many(f,'units'),
+        percent:mode==='estimated'?num(f,'percent'):null,phase:val(f,'phase'),correct:check(f,'correct')})
+    }
   }}>
-    <Field label="Class filter"><select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose…</option>
-      {catalogue.data?.classes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
-    <Select label="Subject" name="subject" items={catalogue.data?.subjects.filter(row=>row.class_id===selected)??[]}/>
+    <Field label="Class filter"><select value={selected} onChange={e=>{setSelected(e.target.value);setSubject('');setVersion('')}}>
+      <option value="">Choose…</option>{catalogue.data?.classes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+    <Field label="Subject"><select value={subject} onChange={e=>{setSubject(e.target.value);setVersion('')}} required>
+      <option value="">Choose…</option>{subjects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
     <Checklist key={selected} name="students" items={roster}/>
-    <Input label="Verified estimated coverage %" name="percent" type="number" min={0} max={100} required/>
+    <Field label="Coverage mode"><select value={mode} onChange={e=>setMode(e.target.value)}><option value="estimated">Owner estimate</option><option value="weighted">Weighted units</option></select></Field>
+    {mode==='estimated'?<Input label="Verified estimated coverage %" name="percent" type="number" min={0} max={100} required/>:<>
+      <Field label="Curriculum version"><select value={version} onChange={e=>setVersion(e.target.value)} required><option value="">Choose…</option>
+        {versions.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+      <fieldset className="fieldset"><legend>Completed units for all selected learners</legend><Checklist key={version} name="units"
+        items={units.map(row=>({id:row.id,name:row.title}))}/></fieldset>
+    </>}
     <Select label="Preparation phase" name="phase" initial="coverage" items={[{id:'coverage',name:'Coverage'},{id:'revision',name:'Revision'},{id:'exam',name:'Exam preparation'}]}/>
     <Check name="correct" label="Confirm corrections or coverage mode changes"/>
   </FormDialog>

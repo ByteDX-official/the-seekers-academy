@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readVars } from './config.mjs'
 const config=JSON.parse(readFileSync('wrangler.jsonc','utf8'))
-const vars=readVars('.dev.vars')
+const vars=readVars(process.env.ACADEMY_TEST_STATE?join(process.env.ACADEMY_TEST_STATE,'.dev.vars'):'.dev.vars')
 if(vars.APP_ENV!=='development'||vars.APP_ORIGIN!=='http://localhost:5173'||config.vars.APP_ENV!=='development') throw new Error('Demo seeding requires the local development configuration')
 const persist=process.env.ACADEMY_TEST_STATE??'.wrangler/state'
 function wrangler(...args) {
@@ -53,7 +53,7 @@ for(const [index,[name,classId,family,status]] of people.entries()){
     "INSERT OR IGNORE INTO students VALUES("+[escape(s),escape(u),escape('demo-family-'+family),escape('DEMO-'+(index+1)),escape(date(-96-index)),escape(date(-45)),"'active'"].join(',')+")",
     "INSERT OR IGNORE INTO student_enrollments VALUES("+[escape(enrollment),escape(s),escape(classId),'NULL',escape(date(-96-index)),'NULL'].join(',')+")",
     "INSERT OR IGNORE INTO student_subjects VALUES("+[escape(s+'-subject'),escape(enrollment),escape(subject),subject==='demo-math'?"'demo-math-v1'":'NULL',2].join(',')+")",
-    "INSERT OR IGNORE INTO syllabus_progress VALUES("+[escape(s+'-subject'),"'estimated'",index===0?84:62+index,"'coverage'",escape(date(-45)),now].join(',')+")",
+    "INSERT OR IGNORE INTO syllabus_progress(student_subject_id,mode,percent,phase,baseline_on,updated_at) VALUES("+[escape(s+'-subject'),"'estimated'",index===0?84:62+index,"'coverage'",escape(date(-45)),now].join(',')+")",
     "INSERT OR IGNORE INTO fee_plans VALUES("+[escape(s),day.endsWith('-01')?1:Number(day.slice(-2)),10,600000,family===1?50000:0,escape(date(-30)),'NULL'].join(',')+")",
   )
   if(status) statements.push("INSERT OR IGNORE INTO attendance_records(day,student_id,status,arrival_at,marked_at,actor) VALUES("+
@@ -67,7 +67,7 @@ for(const [index,[name,classId,family,status]] of people.entries()){
 }
 statements.push(
   "INSERT OR IGNORE INTO student_subjects VALUES('demo-s1-eng','demo-s1-enrollment','demo-eng',NULL,1)",
-  "INSERT OR IGNORE INTO syllabus_progress VALUES('demo-s1-eng','estimated',100,'revision',"+escape(date(-45))+","+now+")",
+  "INSERT OR IGNORE INTO syllabus_progress(student_subject_id,mode,percent,phase,baseline_on,updated_at) VALUES('demo-s1-eng','estimated',100,'revision',"+escape(date(-45))+","+now+")",
   "INSERT OR IGNORE INTO revision_events VALUES('demo-revision','demo-s1-eng','Practised past-paper comprehension questions.',"+escape(day)+")",
   "INSERT OR IGNORE INTO exams VALUES('demo-exam','grade-10','Mathematics practice examination',"+escape(date(7))+")",
   "INSERT OR IGNORE INTO physical_tests(id,subject_id,topic,day,total,published_at,actor) VALUES('demo-test','demo-math','Quadratic equations',"+escape(date(-2))+",30,"+now+","+owner+")",

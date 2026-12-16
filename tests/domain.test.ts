@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { addDays, anchorDay, cycleFor, daysBetween, overallCoverage, pkDate } from '../shared/domain'
 import { b64 } from '../worker/core'
 import { makePush, trustedEndpoint } from '../worker/alerts'
-import { fileSignature } from '../worker/files'
+import { fileSignature } from '../worker/file-format'
+import { examplePdf } from './fixtures'
 import type { Env } from '../worker/core'
 
 describe('Karachi billing calendar',()=>{
@@ -34,7 +35,8 @@ describe('Attachment signatures',()=>{
     const html=new TextEncoder().encode('<script>alert(1)</script>')
     expect(fileSignature(html,'application/pdf')).toBe(false)
     expect(fileSignature(html,'image/svg+xml')).toBe(false)
-    expect(fileSignature(new TextEncoder().encode('%PDF-1.7\n%%EOF\n'),'application/pdf')).toBe(true)
+    expect(fileSignature(new TextEncoder().encode('%PDF-1.7\n%%EOF\n'),'application/pdf')).toBe(false)
+    expect(fileSignature(new Uint8Array(examplePdf()),'application/pdf')).toBe(true)
   })
 })
 describe('RFC 8291 encrypted push and RFC 8292 VAPID',()=>{

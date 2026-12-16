@@ -3,11 +3,34 @@ import { readFileSync, mkdirSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import type { APIRequestContext, BrowserContext, Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { pkDate } from '../../shared/domain'
+import { addDays, pkDate } from '../../shared/domain'
+import { maxPdf } from '../fixtures'
 
 const origin='http://localhost:5173'
 const day=pkDate()
-const secret=()=>readFileSync('.dev.vars','utf8').match(/^OWNER_SETUP_TOKEN=(.+)$/mu)?.[1].trim()??''
+function fixtureSql(command:string) {
+  const state=process.env.ACADEMY_TEST_STATE
+  if(!state) throw new Error('Fixture SQL requires isolated test state')
+  const result=spawnSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','execute','DB','--local','--persist-to',state,'--json','--command',command],{encoding:'utf8',env:process.env})
+  expect(result.status,result.stderr).toBe(0)
+  return JSON.parse(result.stdout) as {results:Record<string,unknown>[]}[]
+}
+type Screen=[path:string,name:string,heading:string|RegExp]
+async function gallery(page:Page,screens:Screen[]) {
+  for(const [path,name,heading] of screens) {
+    await page.setViewportSize({width:1440,height:1000})
+    await page.goto(path)
+    await expect(page.getByRole('heading',{name:heading,level:1,exact:typeof heading==='string'})).toBeVisible()
+    await axe(page)
+    await shot(page,name+'-desktop')
+    for(const width of [320,430,390]) {
+      await page.setViewportSize({width,height:844})
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth),{message:name+' at '+width+' px'}).toBeLessThanOrEqual(width)
+    }
+    await shot(page,name+'-mobile')
+  }
+}
+const secret=()=>readFileSync((process.env.ACADEMY_TEST_STATE??'')+'/.dev.vars','utf8').match(/^OWNER_SETUP_TOKEN=(.+)$/mu)?.[1].trim()??''
 async function write(request:APIRequestContext,path:string,data:unknown={},method='POST') {
   return request.fetch('/api'+path,{method,headers:{Origin:origin},data})
 }
@@ -41,11 +64,11 @@ async function activate(page:Page,link:string) {
   await expect(page).toHaveURL(origin+'/portal')
 }
 async function axe(page:Page) {
-  const results=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()
-  expect(results.violations.map(row=>({id:row.id,impact:row.impact,targets:row.nodes.map(node=>node.target)}))).toEqual([])
+  const results=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()
+  expect(results.violations.map(row=>({id:row.id,impact:row.impact,targets:row.nodes.map(node=>({selector:node.target,reason:node.failureSummary}))})),page.url()).toEqual([])
 }
 test('owner, sibling guardians and student use isolated portals and complete the local pilot',async({page,context,browser})=>{
-  test.setTimeout(160_000)
+  test.setTimeout(260_000)
   await virtual(context,page)
   const errors:string[]=[]
   page.on('pageerror',error=>errors.push(error.message))
@@ -64,11 +87,17 @@ test('owner, sibling guardians and student use isolated portals and complete the
     }).observe({type:'layout-shift',buffered:true})
   })
   await page.goto('/setup')
+  await expect(page.getByRole('heading',{name:'Set up owner access'})).toBeVisible()
+  await shot(page,'owner-bootstrap-desktop')
+  await page.setViewportSize({width:390,height:844})
+  await shot(page,'owner-bootstrap-mobile')
+  await page.setViewportSize({width:1440,height:1000})
   await page.getByLabel('Owner name').fill('Sir Hamza')
   await page.getByLabel('Setup token').fill(secret())
   await page.getByRole('button',{name:'Create owner passkey'}).click()
   await expect(page.getByLabel('Recovery code')).toBeVisible()
-  expect((await page.getByLabel('Recovery code').inputValue()).length).toBeGreaterThanOrEqual(43)
+  const recoveryCode=await page.getByLabel('Recovery code').inputValue()
+  expect(recoveryCode.length).toBeGreaterThanOrEqual(43)
   await page.getByRole('button',{name:'I saved my recovery code'}).click()
   await expect(page.getByRole('heading',{name:'Academy dashboard'})).toBeVisible()
   await page.goto('/portal/settings')
@@ -93,7 +122,21 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await expect(page.getByRole('heading',{name:'Student roll'})).toBeVisible()
   await expect(page.getByText('Amina Awan',{exact:true})).toBeVisible()
   await page.setViewportSize({width:1440,height:1000})
+  await page.goto('/portal/students/demo-s1')
+  await page.getByRole('button',{name:'Invite',exact:true}).click()
+  await page.getByRole('button',{name:'Verify and create invitation'}).click()
+  await expect(page.getByRole('img',{name:'Single-use activation QR'})).toBeVisible()
+  await page.getByRole('button',{name:'Close',exact:true}).click()
   await post(request,'/owner/attendance',{day,students:['demo-s4'],status:'late',mode:'manual',confirmed:true})
+  await post(request,'/owner/attendance',{day,students:['demo-s6'],status:'present',mode:'bulk',confirmed:true})
+  const roll=await get<{records:{id:string;status:string;arrival_at:number|null;version:number}[]}>(request,'/owner/attendance?day='+day)
+  expect(roll.records.find(row=>row.id==='demo-s6')).toMatchObject({status:'present',arrival_at:null,version:1})
+  await post(request,'/owner/attendance',{day,students:['demo-s6'],status:'present',mode:'bulk',confirmed:true})
+  expect((await get<typeof roll>(request,'/owner/attendance?day='+day)).records.find(row=>row.id==='demo-s6')?.version).toBe(1)
+  await post(request,'/owner/attendance',{day,students:['demo-s7'],status:'holiday',mode:'manual',confirmed:true})
+  expect((await write(request,'/owner/diary',{kind:'activity',day,subjectId:'demo-math',students:['demo-s8'],types:['Revision'],topic:'Actual attendance required',remarks:''})).status()).toBe(201)
+  await post(request,'/owner/attendance',{day,students:['demo-s8'],status:'absent',mode:'manual',confirmed:true})
+  expect((await write(request,'/owner/diary',{kind:'activity',day,subjectId:'demo-math',students:['demo-s8'],types:['Revision'],topic:'Require exception confirmation',remarks:''})).status()).toBe(422)
   const png=readFileSync('public/icons/192.png')
   const file=await request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'exercise.png'},data:png})
   expect(file.status()).toBe(201)
@@ -102,11 +145,25 @@ test('owner, sibling guardians and student use isolated portals and complete the
     {type:'image/png',bytes:Buffer.from('<html>invalid</html>'),status:415},
     {type:'application/pdf',bytes:Buffer.alloc(1048577),status:413},
   ]) expect((await request.post('/api/files',{headers:{Origin:origin,'Content-Type':rejected.type},data:rejected.bytes})).status()).toBe(rejected.status)
-  const chunked=Buffer.concat([Buffer.from('%PDF-1.7\n'),Buffer.alloc(1048576-15,32),Buffer.from('%%EOF\n')])
+  const chunked=maxPdf()
   const chunkFile=await request.post('/api/files',{headers:{Origin:origin,'Content-Type':'application/pdf'},data:chunked})
   expect(chunkFile.status()).toBe(201)
   const chunkId=(await chunkFile.json() as {id:string}).id
-  expect((await(await request.get('/api/files/'+chunkId)).body()).equals(chunked)).toBe(true)
+  const downloaded=await request.get('/api/files/'+chunkId)
+  expect((await downloaded.body()).equals(chunked)).toBe(true)
+  expect(downloaded.headers()).toMatchObject({'cache-control':'private, no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox"})
+  expect(downloaded.headers()['content-disposition']).toMatch(/^attachment;/u)
+  const oldBudget=Number(fixtureSql('SELECT bytes FROM attachment_budget')[0].results[0].bytes)
+  fixtureSql('UPDATE attachment_budget SET bytes='+(104857600-png.length)+' WHERE id=1')
+  const quota=await Promise.all([1,2].map(index=>request.post('/api/files',{
+    headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'quota-'+index+'.png'},data:png,
+  })))
+  expect(quota.map(item=>item.status()).sort()).toEqual([201,409])
+  const quotaId=(await quota.find(item=>item.ok())!.json() as {id:string}).id
+  expect(Number(fixtureSql('SELECT bytes FROM attachment_budget')[0].results[0].bytes)).toBe(104857600)
+  fixtureSql("DELETE FROM attachments WHERE id='"+quotaId+"'; UPDATE attachment_budget SET bytes="+oldBudget+" WHERE id=1;")
+  fixtureSql("DELETE FROM attachment_chunks WHERE attachment_id='"+chunkId+"' AND seq=7;")
+  expect((await request.get('/api/files/'+chunkId)).status()).toBe(404)
   await post(request,'/owner/diary',{kind:'activity',day,subjectId:'demo-math',students:['demo-s1'],types:['Revision','Written practice'],
     topic:'Quadratic equations',remarks:'Reviewed factorisation.',internalNotes:'Owner-only planning',attachmentId:fileId})
   await post(request,'/owner/daily-close',{day,students:['demo-s1','demo-s2'],confirmed:true})
@@ -115,7 +172,19 @@ test('owner, sibling guardians and student use isolated portals and complete the
   const second=await get<{reports:{student_id:string;version:number}[]}>(request,'/owner/academics?day='+day)
   expect(second.reports).toEqual(first.reports)
   expect(second.reports.some(row=>row.student_id==='demo-s2')).toBe(false)
+  const assignment=await post<{id:string}>(request,'/owner/diary',{kind:'homework',day,subjectId:'demo-eng',students:['demo-s1'],
+    title:'Fictional reading assignment',description:'Read the marked paragraph.',due:addDays(day,1)})
+  expect((await write(request,'/owner/homework/'+assignment.id+'/check',{studentId:'demo-s1',status:'not_submitted',remarks:''})).status()).toBe(422)
+  await post(request,'/owner/homework/'+assignment.id+'/check',{studentId:'demo-s1',status:'completed',remarks:'Checked written answers.'})
+  await post(request,'/owner/diary',{kind:'activity',day,subjectId:'demo-eng',students:['demo-s1'],types:['Concept explanation'],
+    topic:'Fictional reading lesson',remarks:'Discussed the central idea.'})
+  const weighting={assignments:['demo-s1-subject'],mode:'weighted',percent:null,phase:'coverage',completed:['demo-unit-1']}
+  expect((await write(request,'/owner/progress',weighting)).status()).toBe(422)
+  await post(request,'/owner/progress',{...weighting,correct:true})
+  const progress=await get<{subjects:{subject:string;mode:string;percent:number|null}[]}>(request,'/owner/progress/demo-s1')
+  expect(progress.subjects.find(row=>row.subject==='Mathematics')).toMatchObject({mode:'weighted',percent:66.67})
   await post(request,'/owner/progress',{assignments:['demo-s1-eng'],mode:'preserve',percent:null,phase:'exam',revision:'Prepared a past paper'})
+  await post(request,'/owner/daily-close',{day,students:['demo-s1'],confirmed:true})
   const timetable=await post<{id:string}>(request,'/owner/tests',{day,topic:'Algebra practice',subjectId:'demo-math',total:20,students:['demo-s1','demo-s4']})
   await post(request,'/owner/tests/'+timetable.id+'/result',{studentId:'demo-s1',status:'scored',marks:0,remarks:''},'PUT')
   await post(request,'/owner/tests/'+timetable.id+'/result',{studentId:'demo-s4',status:'absent',marks:null,remarks:''},'PUT')
@@ -126,7 +195,17 @@ test('owner, sibling guardians and student use isolated portals and complete the
   ])
   const parentContext=await browser.newContext({baseURL:origin,viewport:{width:1440,height:1000}})
   const parent=await parentContext.newPage()
-  await activate(parent,parentInvite.link)
+  await parent.goto('/activate')
+  await parent.getByLabel('Invitation link').fill(parentInvite.link)
+  await parent.getByRole('button',{name:'Activate and continue'}).click()
+  await expect(parent).toHaveURL(origin+'/portal')
+  const cookies=await parentContext.cookies()
+  const cookie=cookies.find(item=>item.name==='academy-local')
+  expect(cookie).toMatchObject({httpOnly:true,sameSite:'Strict',path:'/',domain:'localhost'})
+  expect(cookie?.expires??0).toBeGreaterThan(Date.now()/1000+30*86400)
+  const restarted=await browser.newContext({baseURL:origin,storageState:await parentContext.storageState()})
+  expect((await get<{user:{role:string}}>(restarted.request,'/auth/session')).user.role).toBe('parent')
+  await restarted.close()
   await expect(parent.locator('html')).toHaveAttribute('dir','rtl')
   await expect(parent.getByRole('combobox',{name:'طالب علم تبدیل کریں'})).toBeVisible()
   await parent.reload()
@@ -150,13 +229,25 @@ test('owner, sibling guardians and student use isolated portals and complete the
   expect((await other.request.get('/api/files/'+fileId)).status()).toBe(404)
   expect((await parent.request.get('/api/files/'+fileId)).status()).toBe(200)
   expect((await parent.request.get('/api/files/'+chunkId)).status()).toBe(404)
-  const parentData=await get<{coverage:{subjects:{subject:string;percent:number|null;phase:string}[]};tests:{id:string;marks:number|null;status:string}[];reports:unknown}>(parent.request,'/parent/children/demo-s1')
+  const parentData=await get<{coverage:{subjects:{subject:string;percent:number|null;phase:string}[]};tests:{id:string;marks:number|null;status:string}[];reports:{day:string;version:number;data:{activities:unknown[];homework:{status:string}[];coverage:unknown}}[]}>(parent.request,'/parent/children/demo-s1')
   expect(parentData.coverage.subjects.find(row=>row.subject==='English')).toMatchObject({percent:100,phase:'exam'})
   expect(parentData.tests.find(row=>row.id===timetable.id)).toMatchObject({marks:0,status:'scored'})
   expect(JSON.stringify(parentData)).not.toContain('Owner-only planning')
-  const diagnostic=spawnSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','execute','DB','--local','--persist-to',process.env.ACADEMY_TEST_STATE??'',
-    '--command',"UPDATE activation_invites SET expires_at=0 WHERE user_id='demo-s2-user';"],{encoding:'utf8',env:process.env})
-  expect(diagnostic.status,diagnostic.stderr).toBe(0)
+  const report=parentData.reports.find(row=>row.day===day)
+  expect(report?.version).toBeGreaterThan(1)
+  expect(report?.data.activities).toHaveLength(2)
+  expect(report?.data.homework).toMatchObject([{status:'completed'}])
+  expect(report?.data.coverage).toBeTruthy()
+  expect(report?.data).not.toHaveProperty('missingSubjects')
+  expect((await write(parent.request,'/parent/leave',{studentId:'demo-s3',from:day,to:day})).status()).toBe(404)
+  expect((await parent.request.get('/api/parent/fees/demo-s3')).status()).toBe(404)
+  const late=await get<{attendance:{total:number;attended:number}}>(parent.request,'/parent/children/demo-s2')
+  expect(late.attendance).toMatchObject({total:1,attended:1})
+  await post(request,'/owner/tests/'+timetable.id+'/result',{studentId:'demo-s1',status:'scored',marks:6,remarks:'Corrected documented result.'},'PUT')
+  expect((await get<typeof parentData>(parent.request,'/parent/children/demo-s1')).tests.find(row=>row.id===timetable.id)?.marks).toBe(0)
+  await post(request,'/owner/tests/'+timetable.id+'/publish',{confirmed:true})
+  expect((await get<typeof parentData>(parent.request,'/parent/children/demo-s1')).tests.find(row=>row.id===timetable.id)?.marks).toBe(6)
+  fixtureSql("UPDATE activation_invites SET expires_at=0 WHERE user_id='demo-s2-user';")
   const privateOther=await get<{tests:{id:string;marks:number|null;status:string}[]}>(other.request,'/parent/children/demo-s4')
   expect(privateOther.tests.find(row=>row.id===timetable.id)).toMatchObject({marks:null,status:'absent'})
   expect((await write(other.request,'/auth/activate',{token:expired.link.split('#')[1]})).status()).toBe(401)
@@ -171,6 +262,8 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await student.setViewportSize({width:320,height:760})
   expect(await student.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
   expect((await student.request.get('/api/parent/fees/demo-s1')).status()).toBe(403)
+  expect((await write(student.request,'/owner/homework/'+assignment.id+'/check',{studentId:'demo-s1',status:'completed',remarks:'Invalid change'})).status()).toBe(403)
+  expect((await parent.request.get('/api/owner/backup')).status()).toBe(403)
   expect((await student.request.get('/api/student/children/demo-s2')).status()).toBe(404)
   expect((await write(student.request,'/owner/invites',{userId:'demo-guardian-1'})).status()).toBe(403)
   expect(await get(student.request,'/student/children/demo-s1')).not.toHaveProperty('fees')
@@ -180,6 +273,14 @@ test('owner, sibling guardians and student use isolated portals and complete the
   const race=await Promise.all([write(third.request,'/auth/activate',activation),write(third.request,'/auth/activate',activation)])
   expect(race.map(item=>item.status()).sort()).toEqual([200,401])
   expect((await get<{children:{id:string}[]}>(third.request,'/parent/children')).children.map(row=>row.id)).toContain('demo-s2')
+  fixtureSql("UPDATE device_sessions SET idle_until="+(Date.now()+2*86400_000)+" WHERE user_id='demo-guardian-2'")
+  expect((await third.request.get('/api/parent/children')).status()).toBe(200)
+  expect(Number(fixtureSql("SELECT idle_until FROM device_sessions WHERE user_id='demo-guardian-2'")[0].results[0].idle_until)).toBeGreaterThan(Date.now()+80*86400_000)
+  const spent=await invite('demo-guardian-2')
+  const tokenId=(await get<{invites:{id:string;name:string;consumed_by:string|null;revoked_at:number|null}[]}>(request,'/owner/devices')).invites.find(row=>row.name==='Bilal Awan'&&!row.consumed_by&&!row.revoked_at)?.id
+  expect(tokenId).toBeTruthy()
+  await post(request,'/owner/invites/'+tokenId+'/revoke')
+  expect((await write(third.request,'/auth/activate',{token:spent.link.split('#')[1]})).status()).toBe(401)
   expect((await request.post('/api/owner/attendance',{headers:{Origin:'https://elsewhere.example'},data:{}})).status()).toBe(403)
   await post(parent.request,'/parent/leave',{studentId:'demo-s2',from:day,to:day,reason:'Fictional request'})
   const leaves=await get<{rows:{id:string}[]}>(request,'/owner/leave')
@@ -204,19 +305,37 @@ test('owner, sibling guardians and student use isolated portals and complete the
   expect(parentReceipt).toMatchObject({total:250000})
   expect(parentReceipt.rows).toHaveLength(2)
   expect((await other.request.get('/api/receipts/'+paid.id)).status()).toBe(404)
+  await post(request,'/owner/guardians/demo-guardian-2/links',{students:['demo-s2'],verified:true},'PUT')
+  const limited=await get<{rows:unknown[];total:number}>(third.request,'/receipts/'+paid.id)
+  expect(limited.total).toBe(100000)
+  expect(limited.rows).toHaveLength(1)
+  expect((await third.request.get('/api/parent/fees/demo-s1')).status()).toBe(404)
+  await post(request,'/owner/guardians/demo-guardian-2/links',{students:[],verified:true},'PUT')
+  expect((await third.request.get('/api/parent/children')).status()).toBe(401)
+  await post(request,'/owner/guardians/demo-guardian-2/links',{students:['demo-s2'],verified:true},'PUT')
+  expect((await third.request.get('/api/parent/children')).status()).toBe(401)
   await post(request,'/owner/guardians/demo-guardian-3/links',{students:['demo-s3'],verified:true},'PUT')
   expect((await other.request.get('/api/parent/children/demo-s4')).status()).toBe(404)
+  const elapsedInvite=await invite('demo-guardian-2')
+  await post(third.request,'/auth/activate',{token:elapsedInvite.link.split('#')[1]})
+  fixtureSql("UPDATE device_sessions SET expires_at=0 WHERE revoked_at IS NULL AND user_id='demo-guardian-2'")
+  expect((await third.request.get('/api/parent/children')).status()).toBe(401)
   await post(request,'/owner/fees/payments/'+paid.id+'/reverse',{reason:'Fictional verification correction'})
   const reversed=await get<{rows:{reversed:number}[]}>(parent.request,'/receipts/'+paid.id)
   expect(reversed.rows.every(row=>Boolean(row.reversed))).toBe(true)
   const imported={name:'Nadia Example',reference:'CSV-EXAMPLE',familyName:'Example household',classId:'grade-10',
-    joinedOn:day,baselineOn:day,subjects:[{subjectId:'demo-math',baseline:35}]}
+    joinedOn:day,baselineOn:day,subjects:[{subjectId:'demo-math',baseline:35}],
+    baselineTests:[{subjectId:'demo-math',topic:'Documented fictional result',day,total:20,marks:0}]}
+  expect((await write(request,'/owner/students/import',{rows:[{...imported,reference:'CSV-ROLLBACK'},{...imported,reference:'CSV-INVALID',familyId:'unavailable'}],commit:true})).status()).toBe(422)
+  expect((await get<{students:unknown[]}>(request,'/owner/students?q=CSV-ROLLBACK')).students).toEqual([])
   const preview=await post<{committed:boolean}>(request,'/owner/students/import',{rows:[imported],commit:false})
   expect(preview.committed).toBe(false)
   await post(request,'/owner/students/import',{rows:[imported],commit:true})
   expect((await write(request,'/owner/students/import',{rows:[imported],commit:true})).status()).toBe(409)
   const csv=await get<{students:{id:string;name:string}[]}>(request,'/owner/students?q=Nadia')
   const migrated=csv.students[0].id
+  const stored=fixtureSql("SELECT r.marks,t.is_baseline FROM test_results r JOIN physical_tests t ON t.id=r.test_id WHERE r.student_id='"+migrated+"'")
+  expect(stored[0].results).toEqual([{marks:0,is_baseline:1}])
   await post(request,'/owner/students/'+migrated+'/promote',{classId:'first-year',start:day,subjects:[]})
   expect((await get<{enrollments:unknown[]}>(request,'/owner/students/'+migrated)).enrollments).toHaveLength(2)
   const notice=await post<{id:string}>(request,'/owner/notices',{title:'Class 10 practice',body:'Class 10 reminder for the community feed.',link:null,
@@ -224,10 +343,29 @@ test('owner, sibling guardians and student use isolated portals and complete the
   expect((await get<{rows:{id:string}[]}>(other.request,'/announcements')).rows.some(row=>row.id===notice.id)).toBe(true)
   expect((await get<{rows:{title:string}[]}>(parent.request,'/notifications')).rows.filter(row=>row.title==='Class 10 practice')).toHaveLength(1)
   expect((await get<{rows:{title:string}[]}>(other.request,'/notifications')).rows.some(row=>row.title==='Class 10 practice')).toBe(false)
+  await post(parent.request,'/announcements/'+notice.id+'/read')
+  expect((await get<{rows:{id:string;acknowledged:number}[]}>(parent.request,'/announcements')).rows.find(row=>row.id===notice.id)?.acknowledged).toBe(1)
+  await post(request,'/owner/notices',{id:notice.id,title:'Fictional practice update',body:'Revised information.',link:null,
+    attachmentId:null,pinned:true,status:'archived',classes:['grade-10']})
+  expect((await get<{rows:{id:string}[]}>(parent.request,'/announcements')).rows.some(row=>row.id===notice.id)).toBe(false)
+  expect((await get<{rows:{title:string}[]}>(parent.request,'/notifications')).rows.some(row=>row.title==='Class 10 practice')).toBe(false)
   await post(parent.request,'/push/test')
   expect((await get<{rows:{kind:string}[]}>(parent.request,'/notifications')).rows.some(row=>row.kind==='test')).toBe(true)
   await post(request,'/owner/fees/reconcile',{months:2})
   await post(request,'/owner/fees/reconcile',{months:2})
+  const upcoming=(await get<{invoices:{id:string;cycle_start:string;amount:number}[]}>(parent.request,'/parent/fees/demo-s1')).invoices.find(row=>row.cycle_start>day)!
+  expect(upcoming).toBeTruthy()
+  await post(request,'/owner/fees/payments',{...payment,idempotency:'advance-verified',amount:upcoming.amount,
+    allocations:[{invoiceId:upcoming.id,amount:upcoming.amount}]})
+  expect((await get<{invoices:{id:string;paid:number}[]}>(parent.request,'/parent/fees/demo-s1')).invoices.find(row=>row.id===upcoming.id)?.paid).toBe(upcoming.amount)
+  const concurrent=(await get<{invoices:{id:string;student_id:string;family_id:string;amount:number;paid:number}[]}>(request,'/owner/fees')).invoices
+    .find(row=>row.student_id==='demo-s4'&&row.paid===0)!
+  expect(concurrent).toBeTruthy()
+  const paymentRace=await Promise.all(['a','b'].map(suffix=>write(request,'/owner/fees/payments',{
+    ...payment,idempotency:'concurrent-'+suffix,familyId:concurrent.family_id,amount:concurrent.amount,
+    allocations:[{invoiceId:concurrent.id,amount:concurrent.amount}],
+  })))
+  expect(paymentRace.map(row=>row.status()).sort()).toEqual([201,409])
   const schedule='/cdn-cgi/local/scheduled?format=json&cron='+encodeURIComponent('*/10 * * * *')
   expect((await request.get(schedule)).status()).toBe(200)
   expect((await request.get(schedule)).status()).toBe(200)
@@ -236,11 +374,88 @@ test('owner, sibling guardians and student use isolated portals and complete the
     kind:'achievement',title:'Fictional achievement',description:'Local test only',identifiable:true,consentOn:null,published:true,
   })
   expect(invalidAchievement.status()).toBe(422)
+  const logo=readFileSync('public/assets/branding/academy-mark.webp')
+  const photoUpload=await request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/webp','X-File-Purpose':'achievement_photo'},data:logo})
+  expect(photoUpload.status()).toBe(201)
+  const photoId=(await photoUpload.json() as {id:string}).id
+  const achievement={kind:'achievement',title:'Fictional consent example',description:'Owner-verified local example.',identifiable:true,
+    consentOn:day,published:true,photoId}
+  expect((await write(request,'/owner/marketing',achievement)).status()).toBe(422)
+  const publicId=(await post<{id:string}>(request,'/owner/marketing',{...achievement,photoConsent:true})).id
+  expect((await parent.request.get('/api/files/'+photoId)).status()).toBe(404)
+  const publishedPhoto=await request.get('/api/public/achievements/'+publicId+'/photo')
+  expect(publishedPhoto.headers()['cache-control']).toBe('private, no-store')
+  expect((await publishedPhoto.body()).equals(logo)).toBe(true)
+  await post(request,'/owner/marketing',{...achievement,id:publicId,published:false,photoConsent:false})
+  expect((await request.get('/api/public/achievements/'+publicId+'/photo')).status()).toBe(404)
+  await post(request,'/owner/revision-reminders',{studentId:'demo-s1',day,title:'Fictional revision practice'})
+  expect((await request.get(schedule)).status()).toBe(200)
+  await expect.poll(async()=>(await get<{rows:{title:string;body:string}[]}>(parent.request,'/notifications')).rows.filter(row=>row.body==='Fictional revision practice').length).toBe(1)
+  const promotion={kind:'promotion',title:'Fictional academy news',description:'A local review fixture announcement.',
+    link:null,published:true}
+  expect((await write(request,'/owner/marketing',promotion)).status()).toBe(422)
+  await post(request,'/owner/marketing',{...promotion,confirmed:true})
   const course=await post<{id:string}>(request,'/owner/marketing',{
     kind:'course',title:'Fictional digital skills course',description:'Local test fixture',duration:'Two weeks',fee:250000,
     start:day,end:null,availability:'Open for pilot',published:true,
   })
   await post(request,'/public/inquiries',{courseId:course.id,name:'Fictional visitor',contact:'demo@example.invalid',message:'Local test',consent:true})
+  await gallery(page,[
+    ['/portal/students','owner-students','Students & families'],
+    ['/portal/students/demo-s1','owner-student-detail','Amina Awan'],
+    ['/portal/attendance','owner-attendance','Attendance'],
+    ['/portal/academics','owner-academics','Academics'],
+    ['/portal/academics/progress','owner-syllabus-list','Syllabus & revision'],
+    ['/portal/academics/progress/demo-s1','owner-syllabus','Syllabus & revision'],
+    ['/portal/academics/tests/'+timetable.id,'owner-physical-test','Algebra practice'],
+    ['/portal/more','owner-more','More'],
+    ['/portal/fees','owner-billing','Fees & receipts'],
+    ['/portal/receipt/'+paid.id,'owner-receipt','Receipt'],
+    ['/portal/notices','owner-notices','Notices & notifications'],
+    ['/portal/leave','owner-leave','Leave requests'],
+    ['/portal/marketing','owner-marketing','Public profile & Code Minor'],
+    ['/portal/settings','owner-settings','Academy settings'],
+    ['/portal/devices','owner-devices','Devices & invitations'],
+    ['/portal/backup','owner-backup','Backup'],
+    ['/portal/audit','owner-audit','Audit log'],
+    ['/portal/updates','owner-updates','Updates'],
+  ])
+  await gallery(parent,[
+    ['/portal/attendance','parent-attendance','Attendance history'],
+    ['/portal/learning','parent-learning','Learning'],
+    ['/portal/tests','parent-tests','Tests'],
+    ['/portal/fees','parent-fees','Fees'],
+    ['/portal/receipt/'+transfer.id,'parent-receipt','Receipt'],
+    ['/portal/updates','parent-updates','Updates'],
+    ['/portal/profile','parent-profile','Profile'],
+  ])
+  await gallery(student,[
+    ['/portal/attendance','student-attendance','Attendance history'],
+    ['/portal/learning','student-study','Study'],
+    ['/portal/tests','student-tests','Tests'],
+    ['/portal/updates','student-updates','Updates'],
+    ['/portal/profile','student-profile','Profile'],
+  ])
+  await post(parent.request,'/auth/preferences',{language:'ur',promotional:false},'PATCH')
+  await gallery(parent,[
+    ['/portal/learning','parent-urdu-learning','تعلیم'],
+    ['/portal/fees','parent-urdu-fees','فیس'],
+    ['/portal/updates','parent-urdu-updates','اطلاعات'],
+    ['/portal/profile','parent-urdu-profile','پروفائل'],
+  ])
+  await post(parent.request,'/auth/preferences',{language:'en',promotional:false},'PATCH')
+  const publicContext=await browser.newContext({baseURL:origin,reducedMotion:'reduce'})
+  const publicPage=await publicContext.newPage()
+  await gallery(publicPage,[
+    ['/','public-welcome',/Make every/],
+    ['/academy','public',/Focused learning/],
+    ['/code-minor','code-minor',/Skills today/],
+    ['/access','public-access','Welcome to your portal'],
+    ['/activate','public-activate','Activate your device'],
+    ['/recover','public-recover','Recover owner access'],
+  ])
+  await publicContext.close()
+  await page.setViewportSize({width:1440,height:1000})
   await page.goto('/code-minor')
   await expect(page.getByRole('heading',{name:'Fictional digital skills course'})).toBeVisible()
   await shot(page,'code-minor-desktop')
@@ -256,16 +471,41 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await expect.poll(()=>parent.evaluate(async()=>Boolean(await navigator.serviceWorker.getRegistration()))).toBe(true)
   const manifest=await parent.request.get('/manifest.webmanifest')
   expect((await manifest.json()).start_url).toBe('/portal')
+  await parent.goto('/portal')
+  await expect(parent.getByRole('heading',{name:'Welcome back, Hira.'})).toBeVisible()
+  await expect(parent.locator('html')).toHaveAttribute('lang','en')
+  await expect.poll(()=>parent.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true)
   await parentContext.setOffline(true)
   await parent.reload()
   await expect(parent.getByText('You’re offline. Reconnect to view private records.')).toBeVisible()
   await expect(parent.getByText('Amina Awan',{exact:true})).toHaveCount(0)
   await parentContext.setOffline(false)
+  await parent.goto('/portal')
+  await expect(parent.getByRole('heading',{name:'Welcome back, Hira.'})).toBeVisible()
   await post(parent.request,'/auth/logout')
   expect((await parent.request.get('/api/parent/children')).status()).toBe(401)
   const badAttempts=[]
   for(let index=0;index<22;index++) badAttempts.push((await write(third.request,'/auth/activate',{token:'A'.repeat(43)})).status())
   expect(badAttempts).toContain(429)
+  const ownerDevice=await browser.newContext({baseURL:origin})
+  const recovered=await ownerDevice.newPage()
+  await virtual(ownerDevice,recovered)
+  await recovered.goto('/recover')
+  await recovered.getByLabel('Recovery code').fill(recoveryCode)
+  await recovered.getByRole('button',{name:'Create owner passkey'}).click()
+  await expect(recovered.getByRole('button',{name:'I saved my recovery code'})).toBeVisible()
+  expect(await recovered.getByLabel('Recovery code').inputValue()!==recoveryCode).toBe(true)
+  await recovered.getByRole('button',{name:'I saved my recovery code'}).click()
+  await expect(recovered.getByRole('heading',{name:'Academy dashboard'})).toBeVisible()
+  expect((await write(recovered.request,'/auth/recovery/options',{secret:recoveryCode})).status()).toBe(401)
+  expect((await request.get('/api/owner/fees')).status()).toBe(401)
+  await post(recovered.request,'/auth/logout')
+  await recovered.goto('/access')
+  await recovered.getByRole('button',{name:'Sign in with owner passkey'}).click()
+  await expect(recovered.getByRole('heading',{name:'Academy dashboard'})).toBeVisible()
+  fixtureSql("UPDATE device_sessions SET reauth_at=0 WHERE user_id=(SELECT id FROM users WHERE role='owner') AND revoked_at IS NULL")
+  expect((await recovered.request.get('/api/owner/backup-tables')).status()).toBe(403)
+  await ownerDevice.close()
   const measurements=await page.evaluate(()=>{
     const navigation=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming
     const metrics=(window as unknown as {__academyMetrics:{lcp:number;shifts:number}}).__academyMetrics

@@ -76,7 +76,7 @@ export default function Billing() {
       }}><Textarea label="Reason for reversal" name="reason" required/></FormDialog>}
     </div>)}</div>:<Empty>No payments recorded.</Empty>}</Panel>
     <Panel title="Fee reminders">{data.reminders.length?<div className="list">{data.reminders.map(row=><div key={row.invoice_id+row.cadence} className="list-row">
-      <strong className="grow">{row.name}</strong><span>{row.cadence===0?'Cycle start':row.cadence<0?Math.abs(row.cadence)+' days before cycle':row.cadence+' days after cycle start'}</span>
+      <strong className="grow">{row.name}</strong><span>{row.cadence===1000?'Overdue':row.cadence===0?'Cycle start':row.cadence<0?Math.abs(row.cadence)+' days before cycle':row.cadence+' days after cycle start'}</span>
     </div>)}</div>:<Empty>No fee reminders recorded.</Empty>}</Panel>
   </div>}</Load>
 }

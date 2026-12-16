@@ -1,11 +1,24 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 
 const state=mkdtempSync(resolve(tmpdir(),'academy-e2e-'))
 const env={...process.env,ACADEMY_TEST_STATE:state,WRANGLER_SEND_METRICS:'false'}
 try {
+  const config=JSON.parse(readFileSync('wrangler.jsonc','utf8'))
+  if(config.vars.APP_ENV!=='development' || config.vars.APP_ORIGIN!=='http://localhost:5173'
+    || config.d1_databases.some(binding=>binding.remote || binding.database_id!=='00000000-0000-0000-0000-000000000000')) {
+    throw new Error('Browser tests require the checked-in local configuration.')
+  }
+  config.main=resolve('dist/the_seekers_academy/index.js')
+  config.assets.directory=resolve('dist/client')
+  config.no_bundle=true
+  config.rules=[{type:'ESModule',globs:['**/*.js']}]
+  writeFileSync(join(state,'wrangler.json'),JSON.stringify(config))
+  writeFileSync(join(state,'.dev.vars'),'APP_ENV=development\nAPP_ORIGIN=http://localhost:5173\nPUSH_ENABLED=false\nOWNER_SETUP_TOKEN='+
+    randomBytes(32).toString('base64url')+'\n',{mode:0o600})
   for(const command of [
     ['node_modules/wrangler/bin/wrangler.js','d1','migrations','apply','DB','--local','--persist-to',state],
     ['node_modules/@playwright/test/cli.js','test',...process.argv.slice(2)],

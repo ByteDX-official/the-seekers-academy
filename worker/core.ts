@@ -59,7 +59,7 @@ export function audit(c: Ctx, action: string, entity: string, id: string, actor 
   return db(c).stmt('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)', uid(), actor, action, entity, id, now())
 }
 export async function json<T extends z.ZodType>(c: Ctx, schema: T): Promise<z.output<T>> {
-  if (!c.req.header('Content-Type')?.startsWith('application/json')) fail(415, 'Expected JSON')
+  if (c.req.header('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') fail(415, 'Expected JSON')
   const reader = c.req.raw.body?.getReader()
   const decoder = new TextDecoder()
   let data = ''
@@ -117,13 +117,14 @@ export async function canSeeStudent(c: Ctx, id: string) {
 export async function studentScope(c: Ctx, id: string) {
   if (!await canSeeStudent(c, id)) fail(404, 'Student record unavailable')
 }
-export async function activeStudents(c: Ctx, selected: string[], subjectId?: string | null) {
+export async function activeStudents(c: Ctx, selected: string[], subjectId?: string | null, day?:string) {
   const rows = await db(c).all<{ id: string }>(
     `SELECT s.id FROM students s
-      WHERE s.status='active' AND s.id IN (${placeholders(selected)}) AND (? IS NULL OR EXISTS (
+      WHERE s.status='active' AND s.id IN (${placeholders(selected)}) AND (? IS NULL OR s.joined_on<=?) AND (? IS NULL OR EXISTS (
         SELECT 1 FROM student_enrollments e JOIN student_subjects ss ON ss.enrollment_id=e.id
-        WHERE e.student_id=s.id AND e.ended_on IS NULL AND ss.subject_id=?
-      ))`, ...selected, subjectId ?? null, subjectId ?? null)
+        WHERE e.student_id=s.id AND ss.subject_id=? AND ((? IS NULL AND e.ended_on IS NULL) OR
+          (e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>?)))
+      ))`, ...selected, day??null, day??null, subjectId??null, subjectId??null, day??null, day??null, day??null)
   if (rows.length !== selected.length) fail(422, 'Check student selections and their assigned subjects')
 }
 export function cursor(c: Ctx) {
