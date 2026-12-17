@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { addDays, cycleFor, dateOnly, key, money, note, pkDate } from '../shared/domain'
 import { audit, cursor, db, digest, fail, json, now, placeholders, requireRecent, requireRole, studentScope, uid } from './core'
-import type { AppContext, Env } from './core'
+import type { AppContext, Ctx, Env } from './core'
 import { alert, runOutbox } from './alerts'
 
 export const fees = new Hono<AppContext>()
@@ -68,7 +68,7 @@ fees.get('/fees',async c=>{
     ORDER BY i.due_on DESC,i.id DESC LIMIT 61`,filter,filter,filter,before,before)
   const [proofs,payments,reminders]=await Promise.all([
     database.all(`SELECT p.id,p.student_id,p.attachment_id,p.reference,p.status,u.name FROM payment_proofs p
-      JOIN students s ON s.id=p.student_id JOIN users u ON u.id=s.user_id ORDER BY p.created_at DESC LIMIT 60`),
+      JOIN students s ON s.id=p.student_id JOIN users u ON u.id=s.user_id ORDER BY (p.status='pending') DESC,p.created_at DESC LIMIT 60`),
     database.all(`SELECT p.id,p.receipt,p.amount,p.received_on,p.method,f.name family,(l.id IS NOT NULL) reversed FROM payments p
       JOIN families f ON f.id=p.family_id LEFT JOIN ledger_adjustments l ON l.payment_id=p.id ORDER BY p.created_at DESC LIMIT 60`),
     database.all(`SELECT f.invoice_id,f.cadence,u.name FROM fee_reminders f JOIN fee_invoices i ON i.id=f.invoice_id
@@ -76,6 +76,24 @@ fees.get('/fees',async c=>{
   ])
   return c.json({invoices:invoices.slice(0,60),next:invoices.length===61?invoices[59].page:null,proofs,payments,reminders})
 })
+fees.get('/fees/proofs/:id',async c=>{
+  const id=key.parse(c.req.param('id'))
+  const database=db(c)
+  const proof=await database.one<{family_id:string}>(`SELECT p.id,p.student_id,p.attachment_id,p.reference,p.status,p.created_at,s.family_id,
+    u.name,g.name guardian FROM payment_proofs p JOIN students s ON s.id=p.student_id
+    JOIN users u ON u.id=s.user_id JOIN users g ON g.id=p.guardian_id WHERE p.id=?`,id)
+  if(!proof) return fail(404,'Payment proof unavailable')
+  const invoices=await database.all(`SELECT i.id,i.student_id,i.cycle_start,i.cycle_end,i.due_on,i.amount,i.discount,i.paid,
+    u.name,s.family_id,f.name family FROM fee_invoices i JOIN students s ON s.id=i.student_id
+    JOIN users u ON u.id=s.user_id JOIN families f ON f.id=s.family_id WHERE s.family_id=? AND i.paid<i.amount
+    ORDER BY i.due_on,i.id LIMIT 60`,proof.family_id)
+  return c.json({proof,invoices})
+})
+function proofDecision(c:Ctx,id:string,student:string,guardian:string,decision:'verified'|'rejected',guard:{sql:string;params:unknown[]}) {
+  return alert(c,{eventKey:'proof-decision:'+id,kind:'proof-decision',title:decision==='verified'?'Payment proof verified':'Payment proof rejected',
+    body:decision==='verified'?'Your verified transfer has been recorded.':'The academy could not verify this transfer.',
+    path:'/portal/fees',audience:'self',studentId:student,userId:guardian,reference:id,guard})
+}
 fees.put('/fees/plans/:student',async c=>{
   const student=key.parse(c.req.param('student'))
   const data=await json(c,z.object({anchor:z.number().int().min(1).max(31),window:z.number().int().min(1).max(31),amount:money,
@@ -120,8 +138,8 @@ fees.post('/fees/payments',async c=>{
     return c.json({id:data.idempotency,receipt:existing.receipt})
   }
   if(data.proofId && data.method!=='transfer') fail(422,'Payment proofs require a verified transfer')
-  const proof=data.proofId?await database.one<{student_id:string;status:string;family_id:string}>(`
-    SELECT p.student_id,p.status,s.family_id FROM payment_proofs p JOIN students s ON s.id=p.student_id WHERE p.id=?`,data.proofId):null
+  const proof=data.proofId?await database.one<{student_id:string;guardian_id:string;status:string;family_id:string}>(`
+    SELECT p.student_id,p.guardian_id,p.status,s.family_id FROM payment_proofs p JOIN students s ON s.id=p.student_id WHERE p.id=?`,data.proofId):null
   if(data.proofId && (!proof || proof.status!=='pending' || proof.family_id!==data.familyId)) fail(409,'Payment proof is unavailable for this family')
   let allocations=data.allocations
   if(data.oldestFirst && !allocations.length) {
@@ -146,7 +164,10 @@ fees.post('/fees/payments',async c=>{
   const writes=[database.stmt('INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)',data.idempotency,receipt,data.familyId,data.amount,data.method,
     data.receivedOn,data.reference||null,c.get('session').id,now(),fingerprint)]
   for(const row of allocations) writes.push(database.stmt('INSERT INTO payment_allocations VALUES(?,?,?)',data.idempotency,row.invoiceId,row.amount))
-  if(data.proofId) writes.push(database.stmt("UPDATE payment_proofs SET status='verified',payment_id=? WHERE id=?",data.idempotency,data.proofId))
+  if(data.proofId&&proof) writes.push(database.stmt("UPDATE payment_proofs SET status='verified',payment_id=? WHERE id=?",data.idempotency,data.proofId),
+    ...proofDecision(c,data.proofId,proof.student_id,proof.guardian_id,'verified',{
+      sql:"EXISTS(SELECT 1 FROM payment_proofs WHERE id=? AND status='verified' AND payment_id=?)",params:[data.proofId,data.idempotency],
+    }))
   writes.push(audit(c,'record','payment',data.idempotency))
   try { await database.batch(writes) }
   catch(error) {
@@ -154,6 +175,7 @@ fees.post('/fees/payments',async c=>{
     if(retry?.fingerprint===fingerprint) return c.json({id:data.idempotency,receipt:retry.receipt})
     throw error
   }
+  if(proof) c.executionCtx.waitUntil(runOutbox(c.env))
   return c.json({id:data.idempotency,receipt},201)
 })
 fees.post('/fees/payments/:id/reverse',async c=>{
@@ -166,9 +188,18 @@ fees.post('/fees/payments/:id/reverse',async c=>{
 })
 fees.post('/fees/proofs/:id/reject',async c=>{
   const id=key.parse(c.req.param('id'))
-  const result=await db(c).run("UPDATE payment_proofs SET status='rejected' WHERE id=? AND status='pending'",id)
+  const database=db(c)
+  const proof=await database.one<{student_id:string;guardian_id:string;status:string}>('SELECT student_id,guardian_id,status FROM payment_proofs WHERE id=?',id)
+  if(!proof || proof.status!=='pending') return fail(409,'Proof is no longer pending')
+  const operation=uid()
+  const guard={sql:'EXISTS(SELECT 1 FROM payment_proofs WHERE id=? AND review_operation=?)',params:[id,operation]}
+  const [result]=await database.batch([
+    database.stmt("UPDATE payment_proofs SET status='rejected',review_operation=? WHERE id=? AND status='pending'",operation,id),
+    database.stmt(`INSERT INTO audit_logs SELECT ?,?,'reject','payment_proof',?,? WHERE ${guard.sql}`,uid(),c.get('session').id,id,now(),...guard.params),
+    ...proofDecision(c,id,proof.student_id,proof.guardian_id,'rejected',guard),
+  ])
   if(!result.meta.changes) fail(409,'Proof is no longer pending')
-  await audit(c,'reject','payment_proof',id).run()
+  c.executionCtx.waitUntil(runOutbox(c.env))
   return c.json({ok:true})
 })
 parentFees.get('/fees/:student',async c=>{
@@ -197,11 +228,23 @@ parentFees.post('/proofs',async c=>{
     database.stmt(`INSERT INTO payment_proofs(id,student_id,guardian_id,attachment_id,reference,created_at)
       SELECT ?,g.student_id,g.guardian_id,a.id,?,? FROM guardian_student_links g JOIN students s ON s.id=g.student_id
       JOIN attachments a ON a.id=? AND a.uploader=g.guardian_id AND a.purpose='private'
-      WHERE g.student_id=? AND g.guardian_id=? AND s.status='active'`,id,data.reference,now(),data.attachmentId,data.studentId,session.id),
+      WHERE g.student_id=? AND g.guardian_id=? AND s.status='active' ON CONFLICT(attachment_id) DO NOTHING`,id,data.reference,now(),data.attachmentId,data.studentId,session.id),
     database.stmt(`INSERT INTO audit_logs SELECT ?,?,'submit','proof',?,? WHERE EXISTS(SELECT 1 FROM payment_proofs WHERE id=?)`,
       uid(),session.id,id,now(),id),
+    ...alert(c,{eventKey:'proof-submission:'+id,kind:'owner-proof',title:'Payment proof submitted',body:data.reference,
+      path:'/portal/fees?proof='+id,audience:'owner',studentId:data.studentId,reference:id,
+      guard:{sql:'EXISTS(SELECT 1 FROM payment_proofs WHERE id=?)',params:[id]}}),
   ])
-  if(!saved[0].meta.changes) fail(404,'Student or attachment unavailable')
+  if(!saved[0].meta.changes) {
+    const retry=await database.one<{id:string;reference:string}>(`SELECT p.id,p.reference FROM payment_proofs p
+      JOIN guardian_student_links l ON l.guardian_id=p.guardian_id AND l.student_id=p.student_id
+      JOIN students s ON s.id=p.student_id AND s.status='active'
+      WHERE p.attachment_id=? AND p.student_id=? AND p.guardian_id=?`,data.attachmentId,data.studentId,session.id)
+    if(!retry) return fail(404,'Student or attachment unavailable')
+    if(retry.reference!==data.reference) return fail(409,'This attachment was already submitted')
+    return c.json({id:retry.id})
+  }
+  c.executionCtx.waitUntil(runOutbox(c.env))
   return c.json({id},201)
 })
 export const receipts=new Hono<AppContext>()

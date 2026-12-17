@@ -5,10 +5,10 @@ import { key } from '../shared/domain'
 import { cursor, db, fail, from64, digest, json, now, requireRole, uid } from './core'
 import type { AppContext, Ctx, Env } from './core'
 
-type Audience = 'family' | 'learning' | 'announcement' | 'self'
+type Audience = 'family' | 'learning' | 'announcement' | 'self' | 'owner'
 type Event = {
   eventKey: string; kind: string; title: string; body: string; path: string; audience: Audience;
-  studentId?: string; reference?: string; userId?: string; sessionId?:string; guard?: { sql: string; params: unknown[] };
+  studentId?: string; reference?: string; push?: boolean; userId?: string; sessionId?:string; guard?: { sql: string; params: unknown[] };
 }
 export function alert(c: Ctx | Env, event: Event) {
   const database=db(c)
@@ -18,6 +18,8 @@ export function alert(c: Ctx | Env, event: Event) {
   let eligible: string
   let args: unknown[]
   switch (event.audience) {
+    case 'owner':
+      eligible="u.role='owner'"; args=[]; break
     case 'self':
       eligible='u.id=?'; args=[event.userId]; break
     case 'announcement':
@@ -35,20 +37,28 @@ export function alert(c: Ctx | Env, event: Event) {
   }
   const env='DB' in c?c:c.env
   const statements=[
-    database.stmt(`INSERT INTO notifications(id,event_key,kind,title,body,path,created_at,student_id,reference_id)
-      SELECT ?,?,?,?,?,?,?,?,? WHERE ${guard.sql} ON CONFLICT(event_key) DO NOTHING`,
-      noticeId,event.eventKey,event.kind,event.title,event.body,event.path,time,event.studentId??null,event.reference??null,...guard.params),
+    database.stmt(`INSERT INTO notifications(id,event_key,kind,title,body,path,created_at,student_id,reference_id,owner_only)
+      SELECT ?,?,?,?,?,?,?,?,?,? WHERE ${guard.sql} ON CONFLICT(event_key) DO NOTHING`,
+      noticeId,event.eventKey,event.kind,event.title,event.body,event.path,time,event.studentId??null,event.reference??null,Number(event.audience==='owner'),...guard.params),
     database.stmt(`INSERT INTO notification_recipients(notification_id,user_id)
       SELECT n.id,u.id FROM notifications n CROSS JOIN users u
       WHERE n.id=? AND u.status='active' AND (${eligible})`,noticeId,...args),
   ]
-  if(env.PUSH_ENABLED==='true') statements.push(database.stmt(`INSERT INTO outbox_jobs(id,notification_id,subscription_id,available_at)
+  if(env.PUSH_ENABLED==='true' && event.push!==false) statements.push(database.stmt(`INSERT INTO outbox_jobs(id,notification_id,subscription_id,available_at)
     SELECT lower(hex(randomblob(16))),r.notification_id,p.id,? FROM notification_recipients r
     JOIN device_sessions d ON d.user_id=r.user_id JOIN push_subscriptions p ON p.session_id=d.id
     WHERE r.notification_id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>? AND (? IS NULL OR d.id=?)`,
     time,noticeId,time,time,event.sessionId??null,event.sessionId??null))
   return statements
 }
+
+// Owner review events carry a student ID for context but are never family events.
+const recipientScope=`AND (
+  (n.owner_only=1 AND EXISTS(SELECT 1 FROM users a WHERE a.id=r.user_id AND a.role='owner' AND a.status='active'))
+  OR (n.owner_only=0 AND (n.student_id IS NULL OR EXISTS(
+    SELECT 1 FROM students s WHERE s.id=n.student_id AND s.status='active'
+    AND (s.user_id=r.user_id OR EXISTS(SELECT 1 FROM guardian_student_links g WHERE g.student_id=s.id AND g.guardian_id=r.user_id)))))
+)`
 
 const hosts = new Set(['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com','notify.windows.com','wns.windows.com'])
 export function trustedEndpoint(value: string) {
@@ -84,8 +94,7 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
       FROM push_subscriptions p JOIN device_sessions d ON d.id=p.session_id JOIN users u ON u.id=d.user_id
       JOIN notification_recipients r ON r.user_id=u.id JOIN notifications n ON n.id=r.notification_id
       WHERE p.id=? AND n.id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>? AND u.status='active'
-      AND (n.student_id IS NULL OR EXISTS(SELECT 1 FROM students s WHERE s.id=n.student_id AND s.status='active'
-        AND (s.user_id=u.id OR EXISTS(SELECT 1 FROM guardian_student_links g WHERE g.student_id=s.id AND g.guardian_id=u.id))))
+      ${recipientScope}
       AND (n.kind<>'fee' OR EXISTS(SELECT 1 FROM fee_invoices i WHERE i.id=n.reference_id AND i.paid<i.amount))
       AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published'
         AND n.event_key='announcement:'||a.id||':'||a.version AND (a.promotional=0 OR u.promotional=1)
@@ -115,25 +124,31 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
 
 export const alerts=new Hono<AppContext>()
 alerts.use('*',async(c,next)=>{requireRole(c,'owner','parent','student');await next()})
-const scope=`AND (n.student_id IS NULL OR EXISTS(SELECT 1 FROM students s WHERE s.id=n.student_id AND s.status='active'
-  AND (s.user_id=r.user_id OR EXISTS(SELECT 1 FROM guardian_student_links g WHERE g.student_id=s.id AND g.guardian_id=r.user_id))))
+const scope=`${recipientScope}
   AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published' AND n.event_key='announcement:'||a.id||':'||a.version
     AND (a.promotional=0 OR EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.promotional=1))))`
+async function unreadCount(c:Ctx) {
+  const row=await db(c).one<{total:number}>(`SELECT COUNT(*) total FROM notification_recipients r JOIN notifications n ON n.id=r.notification_id
+    WHERE r.user_id=? AND r.read_at IS NULL ${scope}`,c.get('session').id)
+  return row?.total??0
+}
+alerts.get('/unread',async c=>c.json({unread:await unreadCount(c)}))
 alerts.get('/',async c=>{
   const before=cursor(c)
-  const rows=await db(c).all<{page:string}>(`SELECT n.id,n.kind,n.title,n.body,n.path,n.student_id,n.created_at,r.read_at,printf('%015d',n.created_at)||n.id page
+  const rows=await db(c).all<{page:string}>(`SELECT n.id,n.kind,n.title,n.body,n.path,n.student_id,n.created_at,r.read_at,n.owner_only,
+    CASE WHEN n.owner_only=1 THEN (SELECT u.name FROM students s JOIN users u ON u.id=s.user_id WHERE s.id=n.student_id) END student_name,
+    printf('%015d',n.created_at)||n.id page
     FROM notification_recipients r JOIN notifications n ON n.id=r.notification_id
     WHERE r.user_id=? ${scope} AND (?='' OR printf('%015d',n.created_at)||n.id<?)
     ORDER BY n.created_at DESC,n.id DESC LIMIT 41`,c.get('session').id,before,before)
-  const unread=await db(c).one<{total:number}>(`SELECT COUNT(*) total FROM notification_recipients r JOIN notifications n ON n.id=r.notification_id
-    WHERE r.user_id=? AND r.read_at IS NULL ${scope}`,c.get('session').id)
-  return c.json({rows:rows.slice(0,40),next:rows.length===41?rows[39].page:null,unread:unread?.total??0})
+  return c.json({rows:rows.slice(0,40),next:rows.length===41?rows[39].page:null,unread:await unreadCount(c)})
 })
 alerts.post('/:id/read',async c=>{
   const id=key.parse(c.req.param('id'))
   const user=c.get('session').id
-  await db(c).run(`UPDATE notification_recipients SET read_at=COALESCE(read_at,?) WHERE user_id=? AND notification_id=?
+  const result=await db(c).run(`UPDATE notification_recipients SET read_at=COALESCE(read_at,?) WHERE user_id=? AND notification_id=?
     AND EXISTS(SELECT 1 FROM notifications n JOIN notification_recipients r ON r.notification_id=n.id WHERE n.id=? AND r.user_id=? ${scope})`,now(),user,id,id,user)
+  if(!result.meta.changes) fail(404,'Notification unavailable')
   return c.json({ok:true})
 })
 export const push=new Hono<AppContext>()

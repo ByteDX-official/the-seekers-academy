@@ -8,14 +8,18 @@ export const portal=new Hono<AppContext>()
 portal.get('/children',async c=>{
   const viewer=requireRole(c,'parent','student')
   const [children,contact]=await Promise.all([
-    db(c).all<{id:string;joined_on:string}>(`SELECT s.id,u.name,cl.name class_name,s.joined_on,s.baseline_on
+    db(c).all<{id:string;joining_precision:string;joining_value:string|null}>(`SELECT s.id,u.name,cl.name class_name,s.joining_precision,
+      CASE WHEN s.joining_precision='exact' THEN COALESCE(s.joining_value,s.joined_on) ELSE s.joining_value END joining_value,s.baseline_on
       FROM students s JOIN users u ON u.id=s.user_id JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
       JOIN classes cl ON cl.id=e.class_id WHERE s.status='active' AND
       (s.user_id=? OR EXISTS(SELECT 1 FROM guardian_student_links l WHERE l.student_id=s.id AND l.guardian_id=?)) ORDER BY u.name LIMIT 100`,
       viewer.id,viewer.id),
     db(c).one('SELECT whatsapp FROM academy_settings WHERE id=1'),
   ])
-  return c.json({children:children.map(child=>({...child,duration_days:daysBetween(child.joined_on,pkDate())})),contact})
+  return c.json({children:children.map(child=>{
+    const exact=child.joining_precision==='exact'?child.joining_value:null
+    return {...child,joined_on:exact,duration_days:exact?daysBetween(exact,pkDate()):null}
+  }),contact})
 })
 portal.get('/children/:id',async c=>{
   const viewer=requireRole(c,'parent','student')

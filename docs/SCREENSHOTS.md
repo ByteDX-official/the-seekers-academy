@@ -10,13 +10,16 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 | Daily dashboard | [Desktop](screenshots/owner-desktop.png) | [Mobile](screenshots/owner-mobile.png) |
 | Student and family roster | [Desktop](screenshots/owner-students-desktop.png) | [Mobile](screenshots/owner-students-mobile.png) |
 | Student record | [Desktop](screenshots/owner-student-detail-desktop.png) | [Mobile](screenshots/owner-student-detail-mobile.png) |
-| Attendance roll | [Desktop](screenshots/owner-attendance-desktop.png) | [Mobile](screenshots/owner-attendance-mobile.png) |
+| One-tap attendance roll | [Desktop](screenshots/owner-attendance-desktop.png) | [Mobile](screenshots/owner-attendance-mobile.png) |
+| Roman Urdu one-tap attendance | [Desktop](screenshots/owner-roman-attendance-desktop.png) | [Mobile](screenshots/owner-roman-attendance-mobile.png) |
+| Five-step registration, review | [Desktop](screenshots/owner-registration-desktop.png) | [Mobile](screenshots/owner-registration-mobile.png) |
 | Learning diary and daily closing | [Desktop](screenshots/owner-academics-desktop.png) | [Mobile](screenshots/owner-academics-mobile.png) |
 | Syllabus roster | [Desktop](screenshots/owner-syllabus-list-desktop.png) | [Mobile](screenshots/owner-syllabus-list-mobile.png) |
 | Student syllabus and revision | [Desktop](screenshots/owner-syllabus-desktop.png) | [Mobile](screenshots/owner-syllabus-mobile.png) |
 | Physical test results | [Desktop](screenshots/owner-physical-test-desktop.png) | [Mobile](screenshots/owner-physical-test-mobile.png) |
 | More menu | [Desktop](screenshots/owner-more-desktop.png) | [Mobile](screenshots/owner-more-mobile.png) |
 | Fees and payment proofs | [Desktop](screenshots/owner-billing-desktop.png) | [Mobile](screenshots/owner-billing-mobile.png) |
+| Pending payment proof review | [Desktop](screenshots/owner-proof-review-desktop.png) | [Mobile](screenshots/owner-proof-review-mobile.png) |
 | Owner receipt | [Desktop](screenshots/owner-receipt-desktop.png) | [Mobile](screenshots/owner-receipt-mobile.png) |
 | Announcements and delivery status | [Desktop](screenshots/owner-notices-desktop.png) | [Mobile](screenshots/owner-notices-mobile.png) |
 | Leave requests | [Desktop](screenshots/owner-leave-desktop.png) | [Mobile](screenshots/owner-leave-mobile.png) |
@@ -44,6 +47,9 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 | Urdu fees | [Desktop](screenshots/parent-urdu-fees-desktop.png) | [Mobile](screenshots/parent-urdu-fees-mobile.png) |
 | Urdu updates | [Desktop](screenshots/parent-urdu-updates-desktop.png) | [Mobile](screenshots/parent-urdu-updates-mobile.png) |
 | Urdu profile | [Desktop](screenshots/parent-urdu-profile-desktop.png) | [Mobile](screenshots/parent-urdu-profile-mobile.png) |
+| Roman Urdu home | [Desktop](screenshots/parent-roman-desktop.png) | [Mobile](screenshots/parent-roman-mobile.png) |
+| Roman Urdu fee record | [Desktop](screenshots/parent-roman-fees-desktop.png) | [Mobile](screenshots/parent-roman-fees-mobile.png) |
+| Roman Urdu updates | [Desktop](screenshots/parent-roman-updates-desktop.png) | [Mobile](screenshots/parent-roman-updates-mobile.png) |
 
 ## Student portal
 
@@ -55,6 +61,7 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 | Tests | [Desktop](screenshots/student-tests-desktop.png) | [Mobile](screenshots/student-tests-mobile.png) |
 | Updates | [Desktop](screenshots/student-updates-desktop.png) | [Mobile](screenshots/student-updates-mobile.png) |
 | Profile | [Desktop](screenshots/student-profile-desktop.png) | [Mobile](screenshots/student-profile-mobile.png) |
+| Roman Urdu test results | [Desktop](screenshots/student-roman-tests-desktop.png) | [Mobile](screenshots/student-roman-tests-mobile.png) |
 
 ## Public and access
 
@@ -66,3 +73,5 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 | Portal access | [Desktop](screenshots/public-access-desktop.png) | [Mobile](screenshots/public-access-mobile.png) |
 | Paste an activation invitation | [Desktop](screenshots/public-activate-desktop.png) | [Mobile](screenshots/public-activate-mobile.png) |
 | Owner recovery form | [Desktop](screenshots/public-recover-desktop.png) | [Mobile](screenshots/public-recover-mobile.png) |
+| Roman Urdu academy profile | [Desktop](screenshots/public-roman-academy-desktop.png) | [Mobile](screenshots/public-roman-academy-mobile.png) |
+| Roman Urdu activation | [Desktop](screenshots/public-roman-activate-desktop.png) | [Mobile](screenshots/public-roman-activate-mobile.png) |

@@ -1,3 +1,4 @@
+import { LanguagePicker } from './Language'
 import { ArrowDownRight, ArrowRight, BookOpen, GraduationCap, MessageCircle, CalendarDays, Code2, MapPin } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
@@ -56,12 +57,12 @@ export default function Public({profile=false,code=false}:{profile?:boolean;code
   const reduced=useReducedMotion()
   return <div className={'public-site '+(code?'code-site':'')}>
     <header className="public-header"><Brand/><nav aria-label={t('Public profile')}><Link to="/academy">{t('Academy')}</Link><Link to="/code-minor">{t('Code Minor')}</Link></nav><div className="button-group">
-      <button className="button language-toggle" lang={i18n.language==='ur'?'en':'ur'} onClick={()=>void i18n.changeLanguage(i18n.language==='ur'?'en':'ur')}>{i18n.language==='ur'?'English':'اردو'}</button>
+      <LanguagePicker/>
       <Link to="/portal" className="button primary">{t('Open portal')} <ArrowRight size={18}/></Link>
     </div></header>
     <main>
     {code?<><section className="public-hero code-hero"><div><span className="eyebrow">{t('Code Minor')}</span><h1>{t('Skills today.')}<br/>{t('Better tomorrow.')}</h1><p>{t('Explore seasonal computer courses from The Seeker’s Academy.')}</p><a className="button primary" href="#courses">{t('Explore courses')} <ArrowDownRight size={18}/></a></div>
-      <motion.img className="public-poster" src={codePoster} alt="Original Code Minor skills and training poster" initial={reduced||lite?false:{opacity:.86,y:12}} whileInView={{opacity:1,y:0}} viewport={{once:true}} whileHover={reduced||lite?undefined:{rotateY:-5,rotateX:3}}/></section>
+      <motion.img className="public-poster" src={codePoster} alt={t("Original Code Minor skills and training poster")} initial={reduced||lite?false:{opacity:.86,y:12}} whileInView={{opacity:1,y:0}} viewport={{once:true}} whileHover={reduced||lite?undefined:{rotateY:-5,rotateX:3}}/></section>
       <section className="public-section" id="courses"><h2>{t('Course catalogue')}</h2><Load query={query}>{data=>data.courses.length?<div className="public-grid">{data.courses.map(course=><article className="public-card" key={course.id}><Code2 size={26}/><h3>{course.title}</h3><p>{course.description}</p><div className="meta-row"><span>{course.duration}</span><span>{asMoney(course.fee)}</span><span>{course.availability}</span></div>
         {course.start_on&&<p><CalendarDays size={16}/> {asDate(course.start_on,i18n.language)}{course.end_on&&' – '+asDate(course.end_on,i18n.language)}</p>}<Inquiry course={course}/></article>)}</div>:<Empty>New courses will appear here when the academy opens registration.</Empty>}</Load></section></>:
       <><section className="public-hero"><div><span className="eyebrow">{t('The Seeker’s Academy')}</span>
@@ -69,7 +70,7 @@ export default function Public({profile=false,code=false}:{profile?:boolean;code
         <p>{t(profile?'Explore the academy, offered classes and verified student achievements.':'Attendance, learning progress and academy updates in one place for students and their families.')}</p>
         <div className="button-group">{profile?<Inquiry/>:<Link className="button primary" to="/portal">{t('Open your portal')} <ArrowRight size={19}/></Link>}
         {!profile&&<Link className="button outline light-outline" to="/academy">{t('Explore the academy')}</Link>}</div>
-      </div>{profile?<img className="public-poster academy-poster" src={poster} alt="Original The Seeker’s Academy admissions poster"/>:<BookScene/>}</section>
+      </div>{profile?<img className="public-poster academy-poster" src={poster} alt={t("Original The Seeker’s Academy admissions poster")}/>:<BookScene/>}</section>
       <section className="public-section"><Load query={query}>{data=><>
         <div className="public-overview"><div><span className="eyebrow">{t('About the academy')}</span><h2>{t('Focus. Learn. Achieve.')}</h2>
           <p>{data.profile.introduction||t('The Seeker’s Academy supports students with individual attention, written practice and preparation for physical examinations.')}</p>
@@ -84,11 +85,11 @@ export default function Public({profile=false,code=false}:{profile?:boolean;code
             {row.link&&<a target="_blank" rel="noreferrer" href={row.link} className="button outline">{t('Open link')}</a>}
           </article>)}
         </div></section>}
-        {data.achievements.length>0&&<section className="public-achievements"><h2>{t('Academy')} achievements</h2><div className="public-grid">{data.achievements.map(row=><article className="public-card" key={row.id}>
+        {data.achievements.length>0&&<section className="public-achievements"><h2>{t('Academy')}{t("achievements")}</h2><div className="public-grid">{data.achievements.map(row=><article className="public-card" key={row.id}>
           {Boolean(row.photo)&&<img src={'/api/public/achievements/'+encodeURIComponent(row.id)+'/photo'} alt="" loading="lazy" className="achievement-photo"/>}
           <h3>{row.title}</h3><p>{row.description}</p></article>)}</div></section>}
       </>}</Load></section></>}
     </main>
-    <footer className="public-footer"><Brand/><Link to="/academy">{t('Academy')} profile</Link><Link to="/code-minor">{t('Code Minor')}</Link><Link to="/access">{t('Owner access')}</Link></footer>
+    <footer className="public-footer"><Brand/><Link to="/academy">{t('Academy')}{t("profile")}</Link><Link to="/code-minor">{t('Code Minor')}</Link><Link to="/access">{t('Owner access')}</Link></footer>
   </div>
 }

@@ -1,12 +1,14 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowDownToLine, CircleAlert, Inbox, X, ChevronRight } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ApiError, invalidate } from './api'
 import { pkDate } from '../shared/calendar'
+import type { JoiningPrecision } from '../shared/domain'
+import type { TFunction } from 'i18next'
 
 export const poster='/assets/branding/seekers-academy-web.webp'
 export const codePoster='/assets/branding/code-minor-web.webp'
@@ -17,8 +19,18 @@ export const asDate=(date:string|number,language='en',options?:Intl.DateTimeForm
   timeZone:'Asia/Karachi',day:'numeric',month:'short',year:'numeric',...options,
 }).format(typeof date==='string'?new Date(date+'T12:00:00Z'):date)
 export const asTime=(at:number)=>new Intl.DateTimeFormat('en-PK',{timeZone:'Asia/Karachi',hour:'numeric',minute:'2-digit'}).format(at)
+export function joiningLabel(history:{joining_precision:JoiningPrecision;joining_value:string|null},t:TFunction,language:string) {
+  const value=history.joining_value
+  if(!value||history.joining_precision==='unknown') return t('Joining date unknown')
+  if(history.joining_precision==='year') return t('Joined in {{year}}',{year:value})
+  if(history.joining_precision==='month') {
+    const month=asDate(value+'-01',language,{day:undefined,month:'long'})
+    return t('Joined around {{month}}',{month})
+  }
+  return t('Joined {{date}}',{date:asDate(value,language)})
+}
 export const statusNames:Record<string,string>={present:'Present',late:'Late',absent:'Absent',leave:'Approved leave',holiday:'Holiday',unmarked:'Unmarked',
-  pending:'Pending',approved:'Approved',rejected:'Rejected',verified:'Verified',assigned:'Assigned',completed:'Checked',practice:'Further practice',
+  pending:'Pending',approved:'Approved',rejected:'Rejected',verified:'Verified',assigned:'Assigned',completed:'Checked',practice:'Further practice',scored:'Scored',active:'Active',archived:'Archived',published:'Published',draft:'Draft',
   not_submitted:'Not submitted',not_assessed:'Not assessed',coverage:'Coverage',revision:'Revision',exam:'Exam preparation'}
 export const statusColor=(value:string)=>({
   present:'green',completed:'green',approved:'green',verified:'green',published:'green',active:'green',late:'amber',pending:'amber',
@@ -31,12 +43,12 @@ export function Status({value,label}:{value:string;label?:string}) {
 export function Brand({compact=false}:{compact?:boolean}) {
   const {t}=useTranslation()
   return <Link to="/" className={'brand '+(compact?'compact':'')} aria-label={t('The Seeker’s Academy')}>
-    <img src={mark} alt="" width="57" height="35"/><span>{t('The Seeker’s Academy')}</span>
+    <img src={mark} alt={t("")} width="57" height="35"/><span>{t('The Seeker’s Academy')}</span>
   </Link>
 }
-export function PageTitle({eyebrow,title,subtitle,children}:{eyebrow?:string;title:string;subtitle?:string;children?:ReactNode}) {
+export function PageTitle({eyebrow,title,subtitle,children,translateTitle=true}:{eyebrow?:string;title:string;subtitle?:string;children?:ReactNode;translateTitle?:boolean}) {
   const {t}=useTranslation()
-  return <header className="page-title"><div>{eyebrow&&<div className="eyebrow">{t(eyebrow)}</div>}<h1>{t(title)}</h1>{subtitle&&<p>{t(subtitle)}</p>}</div>{children&&<div className="page-actions">{children}</div>}</header>
+  return <header className="page-title"><div>{eyebrow&&<div className="eyebrow">{t(eyebrow)}</div>}<h1>{translateTitle?t(title):title}</h1>{subtitle&&<p>{t(subtitle)}</p>}</div>{children&&<div className="page-actions">{children}</div>}</header>
 }
 export function Panel({title,icon,action,children,className=''}:{title?:string;icon?:ReactNode;action?:ReactNode;children:ReactNode;className?:string}) {
   const {t}=useTranslation()
@@ -61,27 +73,28 @@ export function Field({label,children,hint}:{label:string;children:ReactNode;hin
   return <label className="field"><span>{t(label)}</span>{children}{hint&&<small>{t(hint)}</small>}</label>
 }
 export function Input({label,name,initial='',type='text',required=false,max,min,placeholder}:{label:string;name:string;initial?:string|number;type?:string;required?:boolean;max?:string|number;min?:string|number;placeholder?:string}) {
-  return <Field label={label}><input name={name} type={type} defaultValue={initial} required={required} max={max} min={min} placeholder={placeholder} step={type==='number'?'any':undefined}/></Field>
+  const {t}=useTranslation()
+  return <Field label={label}><input name={name} type={type} defaultValue={initial} required={required} max={max} min={min} placeholder={placeholder?t(placeholder):undefined} step={type==='number'?'any':undefined}/></Field>
 }
 export function Textarea({label,name,initial='',required=false}:{label:string;name:string;initial?:string;required?:boolean}) {
   return <Field label={label}><textarea rows={3} name={name} defaultValue={initial} required={required}/></Field>
 }
 export type Option={id:string;name:string}
-export function Select({label,name,items,initial='',optional=false,multiple=false}:{label:string;name:string;items:Option[];initial?:string|string[];optional?:boolean;multiple?:boolean}) {
+export function Select({label,name,items,initial='',optional=false,multiple=false,translateItems=true}:{label:string;name:string;items:Option[];initial?:string|string[];optional?:boolean;multiple?:boolean;translateItems?:boolean}) {
   const {t}=useTranslation()
   return <Field label={label}><select name={name} defaultValue={initial} required={!optional} multiple={multiple} size={multiple?Math.min(5,Math.max(2,items.length)):undefined}>
-    {!multiple&&<option value="">{t(optional?'Optional':'Choose…')}</option>}{items.map(item=><option key={item.id} value={item.id}>{t(item.name)}</option>)}
+    {!multiple&&<option value="">{t(optional?'Optional':'Choose…')}</option>}{items.map(item=><option key={item.id} value={item.id}>{translateItems?t(item.name):item.name}</option>)}
   </select></Field>
 }
-export function Check({name,label,initial=false,value}:{name:string;label:string;initial?:boolean;value?:string}) {
+export function Check({name,label,initial=false,value,required=false,translateLabel=true}:{name:string;label:string;initial?:boolean;value?:string;required?:boolean;translateLabel?:boolean}) {
   const {t}=useTranslation()
-  return <label className="check"><input name={name} type="checkbox" value={value} defaultChecked={initial}/><span>{t(label)}</span></label>
+  return <label className="check"><input name={name} type="checkbox" value={value} defaultChecked={initial} required={required}/><span>{translateLabel?t(label):label}</span></label>
 }
-export function Checklist({name,items,selected=[]}:{name:string;items:Option[];selected?:string[]}) {
-  return <div className="checklist">{items.map(row=><Check key={row.id} name={name} label={row.name} initial={selected.includes(row.id)} value={row.id}/>)}</div>
+export function Checklist({name,items,selected=[],translateItems=false}:{name:string;items:Option[];selected?:string[];translateItems?:boolean}) {
+  return <div className="checklist">{items.map(row=><Check key={row.id} name={name} label={row.name} initial={selected.includes(row.id)} value={row.id} translateLabel={translateItems}/>)}</div>
 }
-export function FileField({label='File',name='file',imagesOnly=false}:{label?:string;name?:string;imagesOnly?:boolean}) {
-  return <Field label={label} hint={imagesOnly?'JPEG, PNG or WebP photo':'JPEG, PNG, WebP or PDF · up to 1 MiB'}><input type="file" name={name} accept={imagesOnly?'.jpeg,.jpg,.png,.webp':'.jpeg,.jpg,.png,.webp,.pdf'}/></Field>
+export function FileField({label='File',name='file',imagesOnly=false,onChange}:{label?:string;name?:string;imagesOnly?:boolean;onChange?:()=>void}) {
+  return <Field label={label} hint={imagesOnly?'JPEG, PNG or WebP photo':'JPEG, PNG, WebP or PDF · up to 1 MiB'}><input type="file" name={name} onChange={onChange} accept={imagesOnly?'.jpeg,.jpg,.png,.webp':'.jpeg,.jpg,.png,.webp,.pdf'}/></Field>
 }
 export function Attachment({id}:{id?:string|null}) {
   const {t}=useTranslation()
@@ -97,12 +110,15 @@ export function DialogBox({title,trigger,children}:{title:string;trigger:ReactNo
     </Dialog.Content></Dialog.Portal>
   </Dialog.Root>
 }
-export function ActionForm({children,save,onSave,button='Save',invalidateData=true}:{children:ReactNode;save:(data:FormData)=>Promise<unknown>;onSave?:()=>void;button?:string;invalidateData?:boolean}) {
+export function ActionForm({children,save,onSave,button='Save',invalidateData=true,className=''}:{children:ReactNode;save:(data:FormData)=>Promise<unknown>;onSave?:()=>void;button?:string;invalidateData?:boolean;className?:string}) {
   const [state,setState]=useState({pending:false,error:'',saved:false})
+  const submitting=useRef(false)
   const {t}=useTranslation()
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if(submitting.current) return
     const form=new FormData(event.currentTarget)
+    submitting.current=true
     setState({pending:true,error:'',saved:false})
     try {
       await save(form)
@@ -112,9 +128,9 @@ export function ActionForm({children,save,onSave,button='Save',invalidateData=tr
     } catch(error) {
       setState({pending:false,error:error instanceof Error?error.message:'The request could not be completed',saved:false})
       if(error instanceof ApiError && error.status===401) void invalidate()
-    }
+    } finally {submitting.current=false}
   }
-  return <form onSubmit={event=>void submit(event)} className="stack form">
+  return <form onSubmit={event=>void submit(event)} className={'stack form '+className}>
     {children}{state.error&&<Alert error>{t(state.error)}</Alert>}{state.saved&&<span role="status" className="saved">{t('Saved')}</span>}
     <div className="form-actions"><button className="button primary" disabled={state.pending}>{t(state.pending?'Loading…':button)}</button></div>
   </form>
@@ -133,8 +149,9 @@ export const many=(data:FormData,key:string)=>data.getAll(key).map(String).filte
 export const toPaisa=(data:FormData,key:string)=>Math.round(num(data,key)*100)
 export const file=(data:FormData,key='file')=>{const value=data.get(key);return value instanceof File&&value.size?value:null}
 export function DayChooser({day,onChange}:{day:string;onChange:(value:string)=>void}) {
+  const {t}=useTranslation()
   const id=useId()
-  return <div className="day-picker"><label htmlFor={id}>Date</label><input id={id} type="date" value={day} max={pkDate()} onChange={event=>{if(event.target.value) onChange(event.target.value)}}/></div>
+  return <div className="day-picker"><label htmlFor={id}>{t("Date")}</label><input id={id} type="date" value={day} max={pkDate()} onChange={event=>{if(event.target.value) onChange(event.target.value)}}/></div>
 }
 export function LineLink({to,children}:{to:string;children:ReactNode}) {
   return <Link className="line-link" to={to}>{children}<ChevronRight size={16}/></Link>

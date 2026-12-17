@@ -2,11 +2,16 @@ import { Bell, ExternalLink, Megaphone, Pin, Check } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { api, invalidate, useApi } from './api'
+import { api, invalidate, useAccount, useApi } from './api'
 import { Alert, asDate, Attachment, Empty, Load, PageTitle, Panel, Status } from './ui'
 
 type Notice={id:string;title:string;body:string;link:string|null;attachment_id:string|null;pinned:number;targets:string;acknowledged:number;published_at:number}
-type AlertRow={id:string;title:string;body:string;kind:string;path:string;student_id:string|null;created_at:number;read_at:number|null}
+type AlertRow={id:string;title:string;body:string;kind:string;path:string;student_id:string|null;created_at:number;read_at:number|null;owner_only:number;student_name:string|null}
+function recordPath(row:AlertRow,owner:boolean) {
+  if(row.owner_only) return owner&&/^\/portal\/(?:fees\?proof=|leave\?request=)[a-zA-Z0-9_-]{1,80}$/u.test(row.path)?row.path:null
+  if(!/^\/portal(?:\/(?:fees|learning|tests|profile))?$/u.test(row.path)) return null
+  return row.student_id?row.path+'?child='+encodeURIComponent(row.student_id):row.path
+}
 export function useNotices(){return useApi<{rows:Notice[];next:string|null}>('/announcements')}
 export function PinnedNotice() {
   const notices=useNotices()
@@ -19,11 +24,12 @@ export function PinnedNotice() {
 export default function Updates() {
   const {t,i18n}=useTranslation()
   const navigate=useNavigate()
+  const owner=useAccount().data?.user?.role==='owner'
   const [error,setError]=useState('')
   const [noticeBefore,setNoticeBefore]=useState('')
   const [alertBefore,setAlertBefore]=useState('')
   const notices=useApi<{rows:Notice[];next:string|null}>('/announcements'+(noticeBefore?'?before='+encodeURIComponent(noticeBefore):''))
-  const alerts=useApi<{rows:AlertRow[];next:string|null;unread:number}>('/notifications'+(alertBefore?'?before='+encodeURIComponent(alertBefore):''))
+  const alerts=useApi<{rows:AlertRow[];next:string|null;unread:number}>('/notifications'+(alertBefore?'?before='+encodeURIComponent(alertBefore):''),true,owner&&!alertBefore?15_000:undefined)
   async function mark(path:string) {
     setError('')
     try {await api(path,'POST');await invalidate()}
@@ -46,15 +52,21 @@ export default function Updates() {
       {noticeBefore&&<button className="text-button" onClick={()=>setNoticeBefore('')}>{t('Newest announcements')}</button>}</div>:<Empty>{t('No announcements yet.')}</Empty>}</Load>
     </Panel>
     <Panel title="Notifications" icon={<Bell size={20}/>}>
-      <Load query={alerts}>{data=>data.rows.length?<div className="notice-list">{data.rows.map(row=><article key={row.id} className="notice-item">
-        <div className="row-between"><h3>{row.kind==='announcement'?row.title:t(row.title)}</h3>{row.read_at===null&&<><span className="unread-dot" aria-hidden="true"/><span className="sr-only">{t('Unread')}</span></>}</div><p>{row.body.split(' · ').map(part=>/^\d{4}-\d{2}-\d{2}$/u.test(part)?asDate(part,i18n.language):t(part)).join(' · ')}</p>
+      <Load query={alerts}>{data=>data.rows.length?<div className="notice-list">{data.rows.map(row=>{
+        const destination=recordPath(row,owner)
+        return <article key={row.id} className="notice-item">
+        <div className="row-between"><h3>{row.kind==='announcement'?row.title:t(row.title)}</h3>{row.read_at===null&&<><span className="unread-dot" aria-hidden="true"/><span className="sr-only">{t('Unread')}</span></>}</div>
+        {row.student_name&&<p><strong><bdi>{row.student_name}</bdi></strong></p>}
+        <p>{row.kind==='owner-proof'?<>{t('Reference')}: <bdi>{row.body}</bdi></>:
+          row.kind==='announcement'||['Physical test tomorrow','Physical test result published','Revision reminder'].includes(row.title)?row.body:
+            row.body.split(' · ').map(part=>/^\d{4}-\d{2}-\d{2}$/u.test(part)?asDate(part,i18n.language):t(part)).join(' · ')}</p>
         <div className="row-between"><time>{asDate(row.created_at,i18n.language)}</time>
-          {/^\/portal(?:\/(?:fees|learning|tests|profile))?$/u.test(row.path)&&<button className="text-button" onClick={()=>{
+          {destination&&<button className="text-button" onClick={()=>{
             void mark('/notifications/'+row.id+'/read')
-            navigate(row.path+(row.student_id?'?child='+encodeURIComponent(row.student_id):''))
+            navigate(destination)
           }}>{t('Open record')}</button>}
           {row.read_at===null?<button className="text-button"  onClick={()=>void mark('/notifications/'+row.id+'/read')}>{t('Mark as read')}</button>:<Status value="verified" label="Read"/>}</div>
-      </article>)}{data.next&&<button className="button outline" onClick={()=>setAlertBefore(data.next??'')}>{t('Older notifications')}</button>}
+      </article>})}{data.next&&<button className="button outline" onClick={()=>setAlertBefore(data.next??'')}>{t('Older notifications')}</button>}
       {alertBefore&&<button className="text-button" onClick={()=>setAlertBefore('')}>{t('Newest notifications')}</button>}</div>:<Empty>{t('You’re all caught up.')}</Empty>}</Load>
     </Panel></div>
   </div>

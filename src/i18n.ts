@@ -1,4 +1,6 @@
 import i18n from 'i18next'
+import { romanUrdu } from './locales/roman-urdu'
+import { urduRefinements } from './locales/urdu-refinements'
 import { initReactI18next } from 'react-i18next'
 
 const ur: Record<string,string> = {
@@ -115,8 +117,12 @@ const ur: Record<string,string> = {
   'Use an invitation from the academy to open your portal.':'پورٹل کھولنے کے لیے اکیڈمی کی دعوت استعمال کریں۔',
   'Your invitation is missing. Open the complete link from the academy.':'دعوت نامہ موجود نہیں۔ اکیڈمی سے ملنے والا پورا لنک کھولیں۔',
 }
+const stored=localStorage.getItem('academy-language')
 void i18n.use(initReactI18next).init({
-  resources:{en:{translation:{}},ur:{translation:ur}},
-  lng:localStorage.getItem('academy-language')==='ur'?'ur':'en',fallbackLng:'en',interpolation:{escapeValue:false},keySeparator:false,nsSeparator:false,
+  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements}},'ur-Latn':{translation:romanUrdu}},
+  supportedLngs:['en','ur','ur-Latn'],load:'currentOnly',
+  lng:stored==='ur'||stored==='ur-Latn'?stored:'en',fallbackLng:'en',interpolation:{escapeValue:false},keySeparator:false,nsSeparator:false,
 })
 export default i18n
+
+export const copy=(key:string)=>i18n.t(key)

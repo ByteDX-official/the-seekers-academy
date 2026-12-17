@@ -16,4 +16,6 @@ The [migrations](../migrations) are canonical. Apply them in numerical order wit
 
 Student, enrollment, guardian, attendance, invoice and notification lookup paths use indexes. Calendar dates are ISO date-only strings. Timestamps are Unix milliseconds. Financial values are integers in paisa.
 
+Migration [0007](../migrations/0007_owner_acceptance.sql) adds `students.joining_precision` and `students.joining_value`. It copies existing `joined_on` values as exact history. The legacy `joined_on` column continues to represent the effective enrollment date for operational queries and is exposed as `effective_since` in the Owner API. The family API exposes historical precision and supplies `duration_days` only for an exact joining date. Migration 0007 also adds `users.display_language`, the Owner notification audience flag, the guardian-scoped retry key for leave, and operation guards for review decisions. Passkey and session tables are preserved in place.
+
 Audit migration 0006 adds independent overdue settings, same-family allocation enforcement, physical test draft revisions and historical-baseline flags, attachment purpose and photo consent, explicit revision reminders, and an owner-controlled public promotions table. The migration also adds transactional preconditions for diary and progress updates.

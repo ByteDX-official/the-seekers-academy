@@ -3,7 +3,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import { z } from 'zod'
-import { key, name } from '../shared/domain'
+import { key, language, name } from '../shared/domain'
 import { account, audit, b64, client, dayMs, db, digest, fail, from64, json, now, requireRole, sameSecret, throttle, token, uid } from './core'
 import type { AppContext, Ctx, Session } from './core'
 
@@ -13,7 +13,7 @@ const cookieName = (c: Ctx) => c.env.APP_ENV === 'production' ? '__Host-academy'
 const cookieOptions = (c: Ctx) => ({ httpOnly: true, secure: c.env.APP_ENV === 'production', sameSite: 'Strict' as const, path: '/' })
 const lifetime = (owner: boolean) => owner ? { idle: 7 * dayMs, absolute: 30 * dayMs } : { idle: 90 * dayMs, absolute: 365 * dayMs }
 const origin = (c: Ctx) => new URL(c.env.APP_ORIGIN)
-const sessionSelect = `SELECT u.id,u.role,u.name,u.language,u.promotional,d.id sessionId,d.reauth_at reauthAt,d.idle_until idleUntil,d.expires_at expiresAt
+const sessionSelect = `SELECT u.id,u.role,u.name,COALESCE(u.display_language,u.language) language,u.promotional,d.id sessionId,d.reauth_at reauthAt,d.idle_until idleUntil,d.expires_at expiresAt
   FROM device_sessions d JOIN users u ON u.id=d.user_id WHERE d.digest=? AND d.revoked_at IS NULL AND d.idle_until>? AND d.expires_at>? AND u.status='active'
   AND (u.role<>'student' OR EXISTS(SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active'))
   AND (u.role<>'parent' OR EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id
@@ -238,7 +238,7 @@ auth.post('/logout', async c => {
 })
 auth.patch('/preferences', async c => {
   const session = requireRole(c,'owner','parent','student')
-  const data = await json(c,z.object({ language: z.enum(['en','ur']), promotional: z.boolean() }))
-  await db(c).run('UPDATE users SET language=?,promotional=? WHERE id=?',data.language,Number(data.promotional),session.id)
+  const data = await json(c,z.object({ language, promotional: z.boolean() }))
+  await db(c).run('UPDATE users SET display_language=?,promotional=? WHERE id=?',data.language,Number(data.promotional),session.id)
   return c.json({ ok: true })
 })

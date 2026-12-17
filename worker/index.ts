@@ -10,7 +10,7 @@ import { alerts, push } from './alerts'
 import { files } from './files'
 import { notices, ownerContent, publicApi } from './content'
 import { portal } from './portal'
-import { audit, db, fail, requireRecent, throttle } from './core'
+import { audit, db, fail, requireRecent, throttle, ValidationError } from './core'
 import type { AppContext, Env } from './core'
 
 const app=new Hono<AppContext>()
@@ -88,7 +88,8 @@ app.onError((error,c)=>{
   const message=/satisfied=1/iu.test(error.message)?'Records changed while saving. Refresh and try again.':status===500?'The request could not be completed':error instanceof HTTPException?error.message:
     status===422?'A route parameter is invalid':'The record conflicts with an existing entry or limit'
   if(status===500) console.error('Unexpected API failure',c.req.method,c.req.path.replace(/[a-f0-9-]{24,}/giu,'[id]'))
-  return c.json({error:{code:status,message}},status,{'Cache-Control':'private, no-store'})
+  const issues=error instanceof ValidationError?error.issues.map(({code,path,message})=>({code,path:path.map(String),message})):undefined
+  return c.json({error:{code:status,message,issues}},status,{'Cache-Control':'private, no-store'})
 })
 export default {
   fetch(request:Request,env:Env,context:ExecutionContext) { return app.fetch(request,env,context) },

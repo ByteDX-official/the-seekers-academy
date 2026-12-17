@@ -1,17 +1,19 @@
 import { ReceiptText, RefreshCw, Wallet } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { pkDate } from '../../shared/calendar'
 import { api, useApi } from '../api'
 import { signWithPasskey } from '../Access'
 import { asDate, asMoney, Attachment, Check, check, Empty, Field, FormDialog, Input, Load, num, PageTitle, Panel, Select, Status, Textarea, toPaisa, val } from '../ui'
 type Invoice={id:string;student_id:string;family_id:string;name:string;family:string;cycle_start:string;cycle_end:string;due_on:string;amount:number;paid:number;discount:number}
-type Proof={id:string;student_id:string;name:string;reference:string;status:string;attachment_id:string}
+type Proof={id:string;student_id:string;name:string;reference:string;status:string;attachment_id:string;family_id?:string;guardian?:string;created_at?:number}
 type Ledger={invoices:Invoice[];next:string|null;proofs:Proof[];payments:{id:string;receipt:string;received_on:string;family:string;amount:number;reversed:number}[];
   reminders:{invoice_id:string;name:string;cadence:number}[]}
 function RecordPayment({invoices,proof}:{invoices:Invoice[];proof?:Proof}) {
+  const {t}=useTranslation()
   const open=invoices.filter(row=>row.paid<row.amount)
-  const [family,setFamily]=useState(proof?open.find(row=>row.student_id===proof.student_id)?.family_id??'':'')
+  const [family,setFamily]=useState(proof?.family_id??'')
   const [idempotency,setIdempotency]=useState<string>(()=>crypto.randomUUID())
   const [oldest,setOldest]=useState(false)
   const families=[...new Map(open.map(row=>[row.family_id,row.family]))]
@@ -24,24 +26,57 @@ function RecordPayment({invoices,proof}:{invoices:Invoice[];proof?:Proof}) {
     setIdempotency(crypto.randomUUID())
     return result
   }}>
-    <Field label="Family"><select name="family" required value={family} onChange={e=>setFamily(e.target.value)}><option value="">Choose…</option>
+    <Field label="Family"><select name="family" required value={family} onChange={e=>setFamily(e.target.value)}><option value="">{t('Choose…')}</option>
       {families.map(([id,name])=><option value={id} key={id}>{name}</option>)}</select></Field>
     <div className="form-grid"><Input label="Received date" name="receivedOn" type="date" initial={pkDate()} max={pkDate()} required/>
       <Input label="Total received (PKR)" name="amount" type="number" min={0.01} required/>
-      <Select label="Method" name="method" initial={proof?'transfer':'cash'} items={[{id:'cash',name:'Cash'},{id:'transfer',name:'Bank transfer / Raast'}]}/>
+      <Select label="Method" name="method" initial={proof?'transfer':'cash'} items={[...proof?[]:[{id:'cash',name:'Cash'}],{id:'transfer',name:'Bank transfer / Raast'}]}/>
       <Input label="Verified transfer reference" name="reference" initial={proof?.reference}/>
     </div>
-    <label className="check"><input type="checkbox" checked={oldest} onChange={e=>setOldest(e.target.checked)}/> Allocate to the oldest due invoices first</label>
-    {!oldest&&<fieldset className="fieldset stack"><legend>Allocate the payment (PKR)</legend>{open.filter(row=>row.family_id===family).map(row=><Input key={row.id} name={row.id}
-      label={row.name+' · '+row.cycle_start+' · '+asMoney(row.amount-row.paid)+' outstanding'} type="number" min={0} max={(row.amount-row.paid)/100}/>)}</fieldset>}
+    <label className="check"><input type="checkbox" checked={oldest} onChange={e=>setOldest(e.target.checked)}/> {t('Allocate to the oldest due invoices first')}</label>
+    {!oldest&&<fieldset className="fieldset stack"><legend>{t('Allocate the payment (PKR)')}</legend>{open.filter(row=>row.family_id===family).map(row=><Input key={row.id} name={row.id}
+      label={row.name+' · '+row.cycle_start+' · '+asMoney(row.amount-row.paid)+' '+t('Outstanding')} type="number" min={0} max={(row.amount-row.paid)/100}/>)}</fieldset>}
     <Check name="confirmed" label="I verified the money received and confirm these allocations"/>
   </FormDialog>
 }
+function ProofReview({id}:{id:string}) {
+  const {t,i18n}=useTranslation()
+  const query=useApi<{proof:Proof;invoices:Invoice[]}>('/owner/fees/proofs/'+encodeURIComponent(id))
+  return <div className="stack"><PageTitle title="Review payment proof">
+    <Link className="button outline" to="/portal/fees?review=pending">{t('Pending payment proofs')}</Link>
+  </PageTitle><Load query={query}>{({proof,invoices})=><Panel title="Bank transfer proof"><div className="inner stack">
+    <div className="row-between"><h2>{proof.name}</h2><Status value={proof.status}/></div>
+    <p><bdi>{proof.guardian}</bdi> · {proof.created_at&&asDate(proof.created_at,i18n.language)}</p>
+    <p>{t('Reference')}: <bdi>{proof.reference}</bdi></p>
+    {proof.status==='pending'&&<p>{t('Verify the money in your bank account before recording payment.')}</p>}
+    <div className="button-group"><Attachment id={proof.attachment_id}/>{proof.status==='pending'&&<>
+      {invoices.some(row=>row.student_id===proof.student_id)?<RecordPayment proof={proof} invoices={invoices}/>:<span>{t('No outstanding invoice for this student.')}</span>}
+      <FormDialog title="Reject payment proof" label="Reject" outline button="Confirm rejection"
+        save={()=>api('/owner/fees/proofs/'+proof.id+'/reject','POST')}><p>{t('Confirm that this transfer could not be verified.')}</p></FormDialog>
+    </>}</div>
+  </div></Panel>}</Load></div>
+}
+function ProofList({proofs,pendingOnly=false}:{proofs:Proof[];pendingOnly?:boolean}) {
+  const {t}=useTranslation()
+  return <Panel title={pendingOnly?undefined:'Bank transfer proofs'}>{proofs.length?<div className="list">{proofs.map(row=><div className="list-row" key={row.id}>
+    <div className="grow"><strong>{row.name}</strong><small><bdi>{row.reference}</bdi></small></div><Status value={row.status}/>
+    <Link className="button outline" to={'/portal/fees?proof='+row.id}>{t('Review')}</Link>
+  </div>)}</div>:<Empty>{pendingOnly?'No pending payment proofs.':'No proofs submitted.'}</Empty>}</Panel>
+}
 export default function Billing() {
+  const [params]=useSearchParams()
+  const proof=params.get('proof')
+  if(proof) return <ProofReview key={proof} id={proof}/>
+  return <BillingLedger pendingOnly={params.get('review')==='pending'}/>
+}
+function BillingLedger({pendingOnly}:{pendingOnly:boolean}) {
+  const {t,i18n}=useTranslation()
   const [status,setStatus]=useState('all')
   const [before,setBefore]=useState('')
-  const query=useApi<Ledger>('/owner/fees?status='+status+'&before='+encodeURIComponent(before))
-  const open=useApi<Ledger>('/owner/fees?status=open')
+  const query=useApi<Ledger>('/owner/fees?status='+status+'&before='+encodeURIComponent(before),true,pendingOnly?15_000:undefined)
+  const open=useApi<Ledger>('/owner/fees?status=open',!pendingOnly)
+  if(pendingOnly) return <div className="stack"><PageTitle title="Pending payment proofs"><Link className="button outline" to="/portal/fees">{t('Fees & receipts')}</Link></PageTitle>
+    <Load query={query}>{data=><ProofList pendingOnly proofs={data.proofs.filter(row=>row.status==='pending')}/>}</Load></div>
   return <Load query={query}>{data=><div className="stack"><PageTitle title="Fees & receipts" subtitle="Review invoices, verify transfers and allocate payments.">
     <FormDialog title="Reconcile invoices" icon={<RefreshCw size={17}/>} outline button="Generate invoices" save={async f=>{
       let next:string|null=null
@@ -52,31 +87,27 @@ export default function Billing() {
     }}>
       <Input name="months" type="number" label="Months to reconcile (including current)" initial={1} min={1} max={12} required/>
     </FormDialog><RecordPayment invoices={open.data?.invoices??[]}/></PageTitle>
+    <ProofList proofs={data.proofs}/>
     <Panel title="Fee invoices" icon={<Wallet size={20}/>}>
-      <div className="filter-bar"><select aria-label="Invoice status" value={status} onChange={e=>{setBefore('');setStatus(e.target.value)}}>
-        <option value="all">All invoices</option><option value="open">Outstanding</option><option value="paid">Paid</option>
+      <div className="filter-bar"><select aria-label={t('Invoice status')} value={status} onChange={e=>{setBefore('');setStatus(e.target.value)}}>
+        <option value="all">{t('All invoices')}</option><option value="open">{t('Outstanding')}</option><option value="paid">{t('Paid')}</option>
       </select></div>
       {data.invoices.length?<div className="list">{data.invoices.map(row=><div key={row.id} className="list-row">
-        <div className="grow"><strong>{row.name}</strong><small>{row.family} · {asDate(row.cycle_start)} – {asDate(row.cycle_end)}</small></div>
-        <div><strong dir="ltr">{asMoney(row.amount-row.paid)}</strong><small>Due {asDate(row.due_on)}</small></div>
+        <div className="grow"><strong>{row.name}</strong><small>{row.family} · {asDate(row.cycle_start,i18n.language)} – {asDate(row.cycle_end,i18n.language)}</small></div>
+        <div><strong dir="ltr">{asMoney(row.amount-row.paid)}</strong><small>{t('Due')} {asDate(row.due_on,i18n.language)}</small></div>
         <Status value={row.amount===row.paid?'verified':'pending'} label={row.amount===row.paid?'Paid':'Outstanding'}/></div>)}</div>:<Empty>No invoices in this view.</Empty>}
-      {data.next&&<button className="button outline" onClick={()=>setBefore(data.next??'')}>Older invoices</button>}{before&&<button className="text-button" onClick={()=>setBefore('')}>Newest invoices</button>}
+      {data.next&&<button className="button outline" onClick={()=>setBefore(data.next??'')}>{t("Older invoices")}</button>}{before&&<button className="text-button" onClick={()=>setBefore('')}>{t("Newest invoices")}</button>}
     </Panel>
-    <Panel title="Bank transfer proofs">{data.proofs.length?<div className="list">{data.proofs.map(row=><div className="list-row" key={row.id}>
-      <div className="grow"><strong>{row.name}</strong><small>{row.reference}</small></div><Status value={row.status}/><Attachment id={row.attachment_id}/>
-      {row.status==='pending'&&<><RecordPayment proof={row} invoices={open.data?.invoices??[]}/><FormDialog title="Reject payment proof" label="Reject" outline button="Confirm rejection"
-        save={()=>api('/owner/fees/proofs/'+row.id+'/reject','POST')}><p>Confirm that this transfer could not be verified.</p></FormDialog></>}
-    </div>)}</div>:<Empty>No proofs submitted.</Empty>}</Panel>
     <Panel title="Receipts & ledger" icon={<ReceiptText size={20}/>}>{data.payments.length?<div className="list">{data.payments.map(row=><div className="list-row" key={row.id}>
-      <div className="grow"><strong>{row.receipt}</strong><small>{row.family} · {asDate(row.received_on)} · {asMoney(row.amount)}</small></div>
-      <Link className="button outline" to={'/portal/receipt/'+row.id}>Receipt</Link>{row.reversed?<Status value="archived" label="Reversed"/>:
+      <div className="grow"><strong>{row.receipt}</strong><small>{row.family} · {asDate(row.received_on,i18n.language)} · {asMoney(row.amount)}</small></div>
+      <Link className="button outline" to={'/portal/receipt/'+row.id}>{t("Receipt")}</Link>{row.reversed?<Status value="archived" label="Reversed"/>:
       <FormDialog title="Reverse payment" label="Reverse" outline button="Verify and reverse" save={async f=>{
         await signWithPasskey(true)
         return api('/owner/fees/payments/'+row.id+'/reverse','POST',{reason:val(f,'reason')})
       }}><Textarea label="Reason for reversal" name="reason" required/></FormDialog>}
     </div>)}</div>:<Empty>No payments recorded.</Empty>}</Panel>
     <Panel title="Fee reminders">{data.reminders.length?<div className="list">{data.reminders.map(row=><div key={row.invoice_id+row.cadence} className="list-row">
-      <strong className="grow">{row.name}</strong><span>{row.cadence===1000?'Overdue':row.cadence===0?'Cycle start':row.cadence<0?Math.abs(row.cadence)+' days before cycle':row.cadence+' days after cycle start'}</span>
+      <strong className="grow">{row.name}</strong><span>{row.cadence===1000?t('Overdue'):row.cadence===0?t('Cycle start'):row.cadence<0?t('{{count}} days before cycle',{count:Math.abs(row.cadence)}):t('{{count}} days after cycle start',{count:row.cadence})}</span>
     </div>)}</div>:<Empty>No fee reminders recorded.</Empty>}</Panel>
   </div>}</Load>
 }

@@ -1,5 +1,6 @@
 import { QueryClient, useQuery } from '@tanstack/react-query'
 import type { Account } from '../shared/domain'
+import i18n from './i18n'
 
 export class ApiError extends Error {
   constructor(readonly status:number,message:string){super(message)}
@@ -10,16 +11,24 @@ export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:un
     headers:headers??(payload!==undefined?{'Content-Type':'application/json'}:undefined),
     body:payload instanceof Blob?payload:payload===undefined?undefined:JSON.stringify(payload),
   })
-  const data=await response.json().catch(()=>null) as {error?:{message?:string}} | null
+  const data=await response.json().catch(()=>null) as {error?:{message?:string;issues?:{code:string;path:string[];message:string}[]}} | null
   if(!response.ok) {
     if(response.status===401 && !path.startsWith('/auth/')) void queryClient.invalidateQueries({queryKey:['/auth/session']})
-    throw new ApiError(response.status,data?.error?.message??'The request could not be completed')
+    const error=data?.error
+    const messages=error?.issues?.map(issue=>{
+      if(i18n.exists(issue.message)) return i18n.t(issue.message)
+      if(issue.path.length && i18n.exists('field.'+issue.path.at(-1))) {
+        return i18n.t('Check the value for {{field}}.',{field:i18n.t('field.'+issue.path.at(-1))})
+      }
+      return i18n.t('Check the information you entered and try again.')
+    })
+    throw new ApiError(response.status,i18n.language!=='en'&&messages?.length?[...new Set(messages)].join(' '):error?.message??'The request could not be completed')
   }
   return data as T
 }
 export const queryClient=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:12_000,refetchOnReconnect:true}}})
-export function useApi<T>(path:string,enabled=true) {
-  return useQuery({queryKey:[path],queryFn:({signal})=>api<T>(path,'GET',undefined,undefined,signal),enabled})
+export function useApi<T>(path:string,enabled=true,refetchInterval?:number) {
+  return useQuery({queryKey:[path],queryFn:({signal})=>api<T>(path,'GET',undefined,undefined,signal),enabled,refetchInterval})
 }
 type AccountState={user:Account|null;needsSetup:boolean}
 export const useAccount=()=>useQuery({

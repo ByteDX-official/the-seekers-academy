@@ -8,7 +8,7 @@ export default defineConfig({
     baseURL:'http://localhost:5173',
     launchOptions:{executablePath:process.env.ACADEMY_CHROMIUM||undefined},
     viewport:{width:1440,height:1000},
-    screenshot:'off',
+    screenshot:'off',actionTimeout:12_000,
   },
   webServer:{
     command:`node node_modules/wrangler/bin/wrangler.js dev --local --ip localhost --port 5173 --test-scheduled --config ${JSON.stringify(state.replaceAll('\\','/')+'/wrangler.json')} --persist-to ${testDir}`,

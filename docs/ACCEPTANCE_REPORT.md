@@ -1,8 +1,29 @@
-# Post-implementation acceptance report
+# Acceptance report
+
+## Final Owner acceptance refinements
+
+The owner confirmed the existing branding, general interface, family portals and in-app updates in a laptop pilot. This round focused on incoming Owner review alerts, faster daily work, Roman Urdu, and enrollment data entry.
+
+| Area | Result and evidence |
+| --- | --- |
+| Missing Owner alert | Reproduced against `8178c63`. A fictional proof returned success and the Owner's in-app feed had no corresponding alert. Both proof and leave submissions now include an Owner-only event in the same transaction. |
+| Privacy and manual review | Owner links open the exact proof or leave request. A bank transfer remains pending until an Owner records the verified payment or rejects the proof. The guardian receives one decision. The current outbox uses generic push content and the authenticated Updates screen. |
+| Attendance | Inline Present, Late, Absent, Approved leave and Holiday buttons use the row's saved version. Loading, confirmed success and errors appear on the affected row. Live actions and bulk confirmation remain available. |
+| Daily academic work | Quick diary entry, inline homework checks, inline owner-estimated coverage and inline test result entry retain explicit publication and correction safeguards. |
+| Language and joining history | Roman Urdu uses Latin script and LTR. Account preferences persist. Exact history retains exact dates. Approximate and unknown history are shown at the recorded precision. Concrete dates for operational enrollment and fee rules are separate. |
+| Local migration rehearsal | Backed up and upgraded a private copy from 0006 to 0007. The before/after comparison preserved record counts and prior dates and found no foreign-key errors. The source state and configuration were untouched. An automated fixture also verifies passkey/session values, enrollments and fee plans. |
+| Build and automated checks | Local configuration validation, ESLint, strict TypeScript, the build, and 12 Vitest tests passed. The Playwright journey passed in 2.7 minutes on Debian Linux, Node 24.22.3 and Chromium 156.0.8078.79. It applied all seven migrations to a fresh isolated D1 store. |
+| Accessibility and screens | Axe reported zero violations across 50 automated scans. Portal screens were checked for overflow at 320, 390 and 430 px. The [gallery](SCREENSHOTS.md) includes 54 desktop/mobile pairs with one-tap attendance, registration, proof review, and Roman Urdu screens. |
+| Local performance sample | The production entry script is 161.34 kB gzip. The separately loaded 3D cap and chart are 246.63 kB and 115.42 kB gzip, respectively. Warm local Chromium navigation to the public academy profile recorded 174 ms navigation duration, 552 ms LCP and 0 CLS. |
+| Release limits | Browser and OS dialogs follow the device language. Older Urdu secondary administration strings can fall back to English. The existing staging gates for live delivery, physical phones, runtime limits and encrypted restore remain open. |
+
+Install the tested update using [the existing-checkout PowerShell instructions](../README.md#update-an-existing-checkout). Draft PR #1 is the review branch. Cloudflare deployment and production approval remain with the owner.
+
+## Prior specification audit
 
 Draft PR #1 was audited clause by clause against the original Master Development Specification v1.0. The audit remains on `development/academy-pwa` for the owner’s local pilot. The [compliance matrix](COMPLIANCE_MATRIX.md) records 108 requirements, with 91 PASS, 12 PARTIAL, 5 UNVERIFIED and 0 MISSING.
 
-## Local verification
+### Local verification
 
 | Check | Result and evidence |
 | --- | --- |
@@ -16,7 +37,7 @@ Draft PR #1 was audited clause by clause against the original Master Development
 | Backup rehearsal | Wrangler exported a disposable database containing a fictional row. Copying its local D1 state to a separate location restored the row. The Windows backup commands reflect Wrangler’s default persistence path. |
 | Production preflight | The checked-in localhost/placeholder UUID configuration was rejected as expected. The audit used local D1 and made no Cloudflare deployment or resource changes. |
 
-## Fixes and regressions covered
+### Fixes and regressions covered
 
 | Area | Change and verification |
 | --- | --- |
@@ -29,7 +50,7 @@ Draft PR #1 was audited clause by clause against the original Master Development
 | Urdu and UI | Expanded parent-facing, navigation, public and common owner translations. Fixed the profile control’s visible-label mismatch, the assessment chart’s keyboard accessibility and unread indicator semantics. Added touch-size improvements, mobile dialog sheets, a branded loading state and a scoped notification-to-child link. |
 | Operations | Added owner-controlled public promotions. Corrected the unsupported local D1 export flag and verified a fictional folder restore. |
 
-## Still open before production
+### Still open before production
 
 | Priority | Check or limit |
 | --- | --- |

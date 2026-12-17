@@ -1,17 +1,18 @@
 import { Bell, BookOpen, CalendarDays, ChevronDown, ClipboardCheck, Clock3, Download, GraduationCap, MessageCircle, ReceiptText, Share2, Smartphone, Wallet } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import type { Account } from '../shared/domain'
+import type { Account, JoiningPrecision } from '../shared/domain'
 import { pkDate } from '../shared/calendar'
 import { api, invalidate, upload, useApi } from './api'
+import { languageOptions } from './Language'
 import { useInstall, useLite } from './device'
 import { PinnedNotice } from './Updates'
 import Updates from './Updates'
-import { ActionForm, Alert, asDate, asMoney, asTime, Attachment, Check, check, Empty, file, FileField, FormDialog, initials, Input, LineLink, Load, PageTitle, Panel, Ring, Select, Status, Textarea, val } from './ui'
+import { ActionForm, Alert, asDate, asMoney, asTime, Attachment, Check, check, Empty, file, FileField, FormDialog, initials, joiningLabel, Input, LineLink, Load, PageTitle, Panel, Ring, Select, Status, Textarea, val } from './ui'
 
 const MarksChart=lazy(()=>import('./MarksChart'))
-type Child={id:string;name:string;class_name:string;joined_on:string;baseline_on:string|null;duration_days:number}
+type Child={id:string;name:string;class_name:string;joining_precision:JoiningPrecision;joining_value:string|null;baseline_on:string|null;duration_days:number|null}
 type Attendance={day:string;status:string;arrival_at:number|null;checkout_at:number|null}
 type Subject={id:string;subject:string;percent:number|null;phase:string|null;mode:string|null;baseline_on:string|null;updated_at:number|null;version:string|null}
 type Coverage={overall:{percent:number|null;known:number;total:number;knownWeight:number;totalWeight:number};subjects:Subject[];revision:{day:string;subject:string;remarks:string}[]}
@@ -29,7 +30,7 @@ type FeeData={invoices:Invoice[];payments:{id:string;receipt:string;received_on:
 
 function StudentPicker({child,children,onChange}:{child:Child;children:Child[];onChange:(id:string)=>void}) {
   const {t,i18n}=useTranslation()
-  return <div className="student-picker"><span className="avatar large">{initials(child.name)}</span><div><strong>{child.name}</strong><small>{child.class_name} · {t('Joined')} {asDate(child.joined_on,i18n.language)} · <bdi>{child.duration_days}</bdi> {t('days')}</small></div>
+  return <div className="student-picker"><span className="avatar large">{initials(child.name)}</span><div><strong>{child.name}</strong><small>{child.class_name} · {joiningLabel(child,t,i18n.language)}{child.duration_days!==null&&<> · <bdi>{child.duration_days}</bdi> {t('days')}</>}</small></div>
     {children.length>1&&<label className="select-inline"><select aria-label={t('Switch student')} value={child.id} onChange={event=>onChange(event.target.value)}>
       {children.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select><ChevronDown size={16}/></label>}
   </div>
@@ -94,12 +95,7 @@ function Fees({child}:{child:Child}) {
         <Status value={row.paid===row.amount?'verified':'pending'} label={row.paid===row.amount?'Paid':row.due_on<pkDate()?'Overdue':row.cycle_start>pkDate()?'Advance invoice':'Outstanding'}/></div>)}</div>:<Empty/>}
     </Panel>
     <div className="two-column"><Panel title="Bank transfer details"><p className="panel-copy pre-wrap">{data.details.payment_details||t('Contact the academy')}</p><Attachment id={data.details.payment_qr}/></Panel>
-    <Panel title="Payment proofs" action={<FormDialog title="Submit payment proof" save={async f=>{
-      const attachment=file(f)
-      if(!attachment) throw new Error('Choose a payment proof file')
-      const uploaded=await upload(attachment)
-      return api('/parent/proofs','POST',{studentId:child.id,attachmentId:uploaded.id,reference:val(f,'reference')})
-    }}><Input label="Reference" name="reference" required/><FileField/></FormDialog>}>
+    <Panel title="Payment proofs" action={<SubmitProof key={child.id} studentId={child.id}/>}>
       {data.proofs.length?<div className="list">{data.proofs.map(row=><div className="list-row" key={row.id}><strong className="grow">{row.reference}</strong><Status value={row.status}/><Attachment id={row.attachment_id}/></div>)}</div>:<Empty/>}
     </Panel></div>
     <Panel title="Receipts" icon={<ReceiptText size={20}/>}>{data.payments.length?<div className="list">{data.payments.map(row=><div className="list-row" key={row.id}>
@@ -109,6 +105,17 @@ function Fees({child}:{child:Child}) {
   </div>}</Load>
 }
 const decodeKey=(value:string)=>Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')),char=>char.charCodeAt(0))
+function SubmitProof({studentId}:{studentId:string}) {
+  const attachmentId=useRef<string|null>(null)
+  return <FormDialog title="Submit payment proof" save={async f=>{
+    const attachment=file(f)
+    if(!attachment) throw new Error('Choose a payment proof file')
+    attachmentId.current??=(await upload(attachment)).id
+    const result=await api('/parent/proofs','POST',{studentId,attachmentId:attachmentId.current,reference:val(f,'reference')})
+    attachmentId.current=null
+    return result
+  }}><Input label="Reference" name="reference" required/><FileField onChange={()=>{attachmentId.current=null}}/></FormDialog>
+}
 export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
   const {t}=useTranslation()
   const install=useInstall()
@@ -136,7 +143,7 @@ export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
   }
   return <div className="two-column"><Panel title="Language">
     <ActionForm button="Save preferences" save={f=>api('/auth/preferences','PATCH',{language:val(f,'language'),promotional:check(f,'promotional')})}>
-      <Select label="Display language" name="language" initial={user.language} items={[{id:'en',name:'English'},{id:'ur',name:'Urdu'}]}/>
+      <Select label="Display language" name="language" initial={user.language} items={languageOptions} translateItems={false}/>
       <Check name="promotional" label="Promotional alerts" initial={user.promotional}/>
     </ActionForm>
   </Panel><Panel title="Install the app" icon={<Smartphone size={19}/>}>
@@ -167,11 +174,17 @@ export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
 }
 function Profile({user,children,contact}:{user:Account;children:Child[];contact?:string}) {
   const {t,i18n}=useTranslation()
+  const submission=useRef<{key:string;content:string}|null>(null)
   const leave=useApi<{rows:{id:string;name:string;from_day:string;to_day:string;reason:string;status:string}[]}>('/parent/leave',user.role==='parent')
   return <div className="stack"><PageTitle title="Profile" subtitle={user.name}/><DeviceOptions user={user} contact={contact}/>
-    {user.role==='parent'&&<Panel title="Leave requests" action={children.length>0?<FormDialog title="Request leave" save={f=>api('/parent/leave','POST',{
-      studentId:val(f,'studentId'),from:val(f,'from'),to:val(f,'to'),reason:val(f,'reason'),
-    })}><Select label="Choose a student" name="studentId" items={children} initial={children[0]?.id}/>
+    {user.role==='parent'&&<Panel title="Leave requests" action={children.length>0?<FormDialog title="Request leave" save={async f=>{
+      const data={studentId:val(f,'studentId'),from:val(f,'from'),to:val(f,'to'),reason:val(f,'reason')}
+      const content=JSON.stringify(data)
+      if(submission.current?.content!==content) submission.current={key:crypto.randomUUID(),content}
+      const result=await api('/parent/leave','POST',{...data,requestKey:submission.current.key})
+      submission.current=null
+      return result
+    }}><Select label="Choose a student" name="studentId" items={children} initial={children[0]?.id} translateItems={false}/>
       <div className="form-grid"><Input label="From" name="from" type="date" initial={pkDate()} min={pkDate()} required/><Input label="To" name="to" type="date" initial={pkDate()} min={pkDate()} required/></div>
       <Textarea label="Reason (optional)" name="reason"/></FormDialog>:undefined}>
       <Load query={leave}>{data=>data.rows.length?<div className="list">{data.rows.map(row=><div key={row.id} className="list-row">

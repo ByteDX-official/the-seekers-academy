@@ -15,3 +15,11 @@
 - Fee reminders can independently use one day after the actual invoice due date. Tests simulate provider outcomes locally and leave real provider enrollment to approved staging.
 - Dedicated public achievement photos use a separate upload purpose and explicit owner/guardian consent attestation. The browser re-encodes photos to strip embedded metadata and every public read checks publication.
 - The [compliance matrix](docs/COMPLIANCE_MATRIX.md) traces remaining coverage limits against the original version 1.0 specification.
+
+## Owner acceptance refinements
+
+- Payment proof and leave submissions insert the record, gated audit entry, Owner-only inbox alert and optional outbox work in one D1 batch. Review links use exact private record IDs. The Owner unread count polls every 15 seconds in a visible browser. Proof submission never posts money to the ledger.
+- Same-attachment proof retries and explicit leave request keys return the prior submission. Owner decisions generate one private update for the submitting guardian. The leave setting controls guardian push for a decision. The guardian inbox still receives the decision.
+- Individual attendance uses versioned one-tap buttons. Same-row requests are locked during save and conflicting versions are rejected. Manual attendance applies to the selected student only and records a mark time without creating an arrival. Live actions capture actual timestamps.
+- `users.display_language` stores English, Urdu or Roman Urdu (`ur-Latn`). The old `language` field supplies migrated defaults. Only Urdu script uses RTL. Locale resources translate application copy and preserve content authored by the academy.
+- Migration 0007 keeps `students.joined_on` as the operational effective date, preserves previous exact dates, and adds separately recorded historical precision and value. Registration is a five-step flow. Blank subject coverage remains unknown. The upgrade adds columns without rebuilding users, passkeys, sessions, enrollments or fee plans.

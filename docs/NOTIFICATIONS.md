@@ -9,4 +9,10 @@ On built localhost preview, use **Send test alert** to verify the in-app path. F
 
 The audit exercised retry, provider expiry, obsolete announcement versions and accepted-versus-read state against an injected provider response and local relational state. The same code sends real encrypted Web Push only when configured. Fee reminders use PKT Cron dates, configured cycle offsets and an independent optional first-day-overdue rule. Revision reminders and opted-in next-day physical tests are handled by the same bounded scheduler.
 
+## Owner review alerts
+
+A successful guardian payment proof or leave submission creates a private Owner event, its recipient, and configured device outbox work in the same D1 batch as the submission. Event keys incorporate the persisted proof or leave ID. Repeating the same payment proof attachment or the same leave request key reuses the original submission. The Owner badge uses a count-only request every 15 seconds while the page is visible and refetches on focus.
+
+The authenticated Owner feed shows the student's name and the proof reference or requested leave dates. Its review links open one exact Owner record. Push uses the generic academy message and opens the authenticated Updates screen. The guardian receives one in-app decision about their own request, even with push disabled. The setting for leave decisions controls push delivery to guardians. Files remain subject to their existing private access checks.
+
 [Web Push API](https://developer.mozilla.org/en-US/docs/Web/API/Push_API) · [Web Push on iOS and iPadOS](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)

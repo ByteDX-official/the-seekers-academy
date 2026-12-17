@@ -50,7 +50,7 @@ for(const [index,[name,classId,family,status]] of people.entries()){
   const subject=classId==='grade-10'?'demo-math':classId==='grade-9'?'demo-phys':'demo-urdu'
   statements.push(
     "INSERT OR IGNORE INTO users(id,role,name,language,created_at) VALUES("+[escape(u),"'student'",escape(name),"'en'",now].join(',')+")",
-    "INSERT OR IGNORE INTO students VALUES("+[escape(s),escape(u),escape('demo-family-'+family),escape('DEMO-'+(index+1)),escape(date(-96-index)),escape(date(-45)),"'active'"].join(',')+")",
+    "INSERT OR IGNORE INTO students(id,user_id,family_id,reference,joined_on,baseline_on,status) VALUES("+[escape(s),escape(u),escape('demo-family-'+family),escape('DEMO-'+(index+1)),escape(date(-96-index)),escape(date(-45)),"'active'"].join(',')+")",
     "INSERT OR IGNORE INTO student_enrollments VALUES("+[escape(enrollment),escape(s),escape(classId),'NULL',escape(date(-96-index)),'NULL'].join(',')+")",
     "INSERT OR IGNORE INTO student_subjects VALUES("+[escape(s+'-subject'),escape(enrollment),escape(subject),subject==='demo-math'?"'demo-math-v1'":'NULL',2].join(',')+")",
     "INSERT OR IGNORE INTO syllabus_progress(student_subject_id,mode,percent,phase,baseline_on,updated_at) VALUES("+[escape(s+'-subject'),"'estimated'",index===0?84:62+index,"'coverage'",escape(date(-45)),now].join(',')+")",

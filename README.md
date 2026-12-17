@@ -24,27 +24,38 @@ npm.cmd run dev
 
 ### Update an existing checkout
 
-Stop the running dev or preview process with **Ctrl+C**. Use these commands from the repository root when your local development branch already exists. If it has local edits, preserve them before switching or updating.
+Stop the running dev or preview process with **Ctrl+C**. Run these commands in your existing checkout. They back up local D1 before applying migration 0007. Use the same checkout and the same `http://localhost:5173` origin to retain your passkey, session and records. The upgrade uses your existing `.dev.vars` and VAPID keys. Keep the backup in an encrypted location.
 
 ```powershell
+$academyBackup = Join-Path (Get-Location) ('backups\before-0007-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+if (Test-Path -LiteralPath .\.wrangler\state -PathType Container) {
+    New-Item -ItemType Directory -Force $academyBackup | Out-Null
+    Copy-Item -LiteralPath .\.wrangler\state -Destination (Join-Path $academyBackup 'd1-state') -Recurse -ErrorAction Stop
+}
 git fetch origin development/academy-pwa
+if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the development branch.' }
 git switch development/academy-pwa
+if ($LASTEXITCODE -ne 0) { throw 'Switch to the development branch before upgrading.' }
 git merge --ff-only FETCH_HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Fast-forward failed. Preserve your local changes before continuing.' }
 npm.cmd ci
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 npm.cmd run config:check
+if ($LASTEXITCODE -ne 0) { throw 'Local configuration check failed.' }
 npm.cmd run db:migrate:local
+if ($LASTEXITCODE -ne 0) { throw 'The local migration failed. Keep the backup and inspect the error.' }
 npm.cmd run dev
 ```
 
-If this is the first time checking out the branch in an existing clone, after fetching use `git switch -c development/academy-pwa FETCH_HEAD` in place of the switch and fast-forward commands. Run `npm.cmd run setup:local` if your checkout has no local configuration.
+Open `http://localhost:5173/portal` for an already activated Owner account. If its regular session has expired, sign in with the existing Owner passkey at `http://localhost:5173/access`. A first-time checkout of this branch in an existing clone can use `git switch -c development/academy-pwa FETCH_HEAD` after fetching. Use the fresh setup procedure only for a checkout without local configuration and an activated Owner.
 
 ### First launch
 
 1. Open `http://localhost:5173/setup` in Edge or Chrome on the same laptop. Use that exact origin. Open `.dev.vars` privately in your editor and copy only the value beside `OWNER_SETUP_TOKEN` to the setup form. Keep the file and token private.
 2. Create the owner passkey and save the displayed recovery code offline in a secure place. Bootstrap closes once the first owner exists. Remove the `OWNER_SETUP_TOKEN` entry when finished, then restart the server. Future owner access is at `/access`, and offline recovery is at `/recover`.
 3. Open **More → Academy settings → Setup wizard**. Verify public details and the official WhatsApp contact. Configure working days, holidays, session times, payment instructions, classes, batches, subjects, curricula and exam dates.
-4. Open **Students**. Add a fictional student with a real-to-the-fixture joining date, class and baseline. Assign subjects and create a verified guardian with one or more linked students. Keep production details and actual student information out of this pilot.
-5. Click **Invite** by a student or guardian, verify your owner passkey and copy the single-use URL or QR. Redeem each link in a separate browser profile. Open **Profile** to change language. Parents default to Urdu, and other accounts default to English.
+4. Open **Students → Add student**. Enter a fictional student's details, choose a family, record current coverage and add a fee plan if known. After saving, link or add a verified guardian and generate invitations. Keep actual student information out of this pilot.
+5. Click **Invite** by a student or guardian, verify your owner passkey and copy the single-use URL or QR. Redeem each link in a separate browser profile. To choose English, Urdu or Roman Urdu, go to **Profile** in the Parent or Student portal, or **More → Academy settings → Language** in the Owner portal. Parents default to Urdu. Other accounts default to English.
 6. Stop the server with **Ctrl+C**, then build and test the installable version.
 
 ```powershell
@@ -55,6 +66,8 @@ npm.cmd run preview
 Preview also uses `http://localhost:5173` and the same local D1 state. Stop the dev server before starting preview. Use the browser’s install menu or **Profile → Install the app** where supported. Activate from the installed app if it uses separate storage. Copy the unredeemed link, open **Enter invitation link** in the installed app, and paste it. On supported iPhones, use Safari **Share → Add to Home Screen** first. iOS Web Push requires a supported Home Screen web app and a user gesture.
 
 For a local in-app notification, open **Profile → Device notifications → Send test alert**, then open **Updates**. Push is disabled by default. Device setup, separate VAPID keys and real HTTPS staging checks are covered in [Notifications](docs/NOTIFICATIONS.md). The local dev server binds only to your laptop. A phone’s `localhost` is the phone itself, and ordinary LAN HTTP is outside secure-context PWA testing.
+
+To try the refined Owner workflows, submit a fictional transfer proof and leave request in a guardian browser profile. On the Owner dashboard, check the notification bell and **Review payment proofs**. Open each alert and review its record. The proof remains pending until you verify and record the transfer or reject it. In **Attendance**, tap the desired status on each student's row. The saved status is highlighted when the update succeeds. Use **Check in** for a live arrival time and **Mark all present** when you intend to mark only the unmarked rows in the current view.
 
 ### Optional fictional demo
 
@@ -76,6 +89,13 @@ Example Learner,EXAMPLE-01,Example Household,grade-10,2026-12-01
 ```
 
 Optional columns are `familyId`, `baselineOn`, `subjects`, `baselineTests`, `status` and `fee`. For structured columns, use CSV-quoted JSON. Each subject entry has `subjectId` and optional `versionId`, `baseline` or `completedUnits`. Use `baselineTests` only for verified existing results. Each entry carries `subjectId`, `topic`, `day`, `total`, `marks` and optional `remarks`. Fee fields are `anchor`, `dueWindow`, `amount`, `discount`, `start`, `paidThrough` and `opening`, with monetary amounts in paisa. Preview is read-only. Confirm up to 12 rows per commit.
+
+For a student with an approximate history, leave `joinedOn` blank and add `joiningPrecision` and `joiningValue`. Use `exact` with `YYYY-MM-DD`, `month` with `YYYY-MM`, `year` with `YYYY`, or `unknown` with an empty value. All historical dates may be blank for an unknown history. `effectiveSince` optionally sets an independently documented operational start date. It defaults to the known exact joining date or today's Pakistan business date. It governs enrollments, allowable attendance dates and the earliest fee start. Approximate and unknown histories display their recorded precision and have no calculated duration. For current syllabus coverage, use today's date and leave unknown percentages blank. Use `0` for a verified zero.
+
+```csv
+name,reference,familyName,classId,joiningPrecision,joiningValue,effectiveSince
+Example Learner,EXAMPLE-02,Example Household,grade-10,month,2023-07,
+```
 
 ## Verification commands
 

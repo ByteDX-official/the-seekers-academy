@@ -1,3 +1,4 @@
+import { LanguagePicker } from './Language'
 import { ArrowRight, Fingerprint, KeyRound, Smartphone } from 'lucide-react'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
@@ -23,7 +24,7 @@ if(location.pathname==='/activate' && location.hash) {
 }
 const formSchema=z.object({name:z.string().trim().max(120),secret:z.string().trim().max(128),label:z.string().trim().max(120),invite:z.string().trim().max(1500)})
 export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover'}) {
-  const {t}=useTranslation()
+  const {t,i18n}=useTranslation()
   const navigate=useNavigate()
   const session=useAccount()
   const install=useInstall()
@@ -58,11 +59,14 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
       }
       sessionChanged()
       if(mode==='activate'||mode==='access') navigate('/portal',{replace:true})
-    } catch(error) { setError(error instanceof Error?error.message:'Unable to continue') }
+    } catch(error) {
+      const message=error instanceof Error?error.message:'Unable to continue'
+      setError(i18n.language==='en'||i18n.exists(message)?message:'Passkey could not be used. Try again.')
+    }
     finally { setBusy(false) }
   }
   return <div className="access-layout">
-    <div className="access-main"><Brand/><main className="access-card">
+    <div className="access-main"><div className="row-between"><Brand/><LanguagePicker/></div><main className="access-card">
       <span className="feature-icon gold">{mode==='activate'?<Smartphone size={25}/>:<Fingerprint size={25}/>}</span>
       <h1>{t(heading)}</h1>
       {recovery?<div className="stack"><Alert>{t('Save this one-time recovery code securely offline. It replaces access if you lose your owner passkey.')}</Alert>
@@ -74,8 +78,8 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
           {install.ready&&<button className="button outline" onClick={()=>void install.install()}>{t('Install the app')}</button>}
 </>}
         {mode==='setup'&&<p>{t('Use the local setup token and create an owner passkey on this device.')}</p>}
-        <form className="stack form" onSubmit={event=>void handleSubmit(submit)(event)}>
-          {mode==='setup'&&<Field label="Owner name"><input {...register('name')} autoComplete="name" required placeholder="Sir Hamza"/></Field>}
+        <form className="stack form" onSubmit={event=>void handleSubmit(submit,()=>setError('Check the information you entered and try again.'))(event)}>
+          {mode==='setup'&&<Field label="Owner name"><input {...register('name')} autoComplete="name" required placeholder={t("Sir Hamza")}/></Field>}
           {(mode==='setup'||mode==='recover')&&<Field label={mode==='setup'?'Setup token':'Recovery code'}><input {...register('secret')} required type="password" autoComplete="off"/></Field>}
           {mode==='activate'&&!invitation&&<Field label="Invitation link"><input {...register('invite')} type="url" required autoComplete="off" spellCheck={false}/></Field>}
           {mode==='activate'&&<Field label="Device name"><input {...register('label')} autoComplete="off"/></Field>}

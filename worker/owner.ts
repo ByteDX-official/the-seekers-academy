@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { dateOnly, ids, key, money, name, note, pkDate } from '../shared/domain'
+import { dateOnly, ids, joiningHistory, key, money, name, note, pkDate } from '../shared/domain'
 import { activeStudents, audit, cursor, db, digest, fail, json, now, placeholders, requireRecent, requireRole, token, uid } from './core'
 import type { AppContext, Ctx } from './core'
 import { revokeDevice } from './auth'
@@ -34,6 +34,7 @@ owner.get('/overview', async c => {
       (SELECT COUNT(*) FROM daily_reports WHERE day=?) reports,
       (SELECT COUNT(*) FROM fee_invoices WHERE paid<amount AND due_on<=?) fees,
       (SELECT COUNT(*) FROM leave_requests WHERE status='pending') leave_count,
+      (SELECT COUNT(*) FROM payment_proofs WHERE status='pending') proof_count,
       (SELECT COUNT(*) FROM outbox_jobs WHERE state IN ('queued','attempting')) jobs`,day,day,day,day),
     database.all(`SELECT 'attendance' kind,a.status title,u.name detail,a.marked_at created_at FROM attendance_records a
       JOIN students s ON s.id=a.student_id JOIN users u ON u.id=s.user_id WHERE day=?
@@ -108,19 +109,26 @@ owner.post('/catalogue',async c => {
 const assignment = z.object({ subjectId:key, versionId:key.nullable().default(null), baseline:z.number().min(0).max(100).nullable().default(null), completedUnits:z.array(key).max(60).default([]) })
 const student = z.object({
   name, reference:key, familyId:key.optional(), familyName:name.optional(), classId:key, batchId:key.nullable().default(null),
-  joinedOn:dateOnly, baselineOn:dateOnly.nullable().default(null), subjects:z.array(assignment).max(32).default([]),
+  joinedOn:dateOnly.optional(), joiningHistory:joiningHistory.optional(), effectiveSince:dateOnly.optional(),
+  baselineOn:dateOnly.nullable().default(null), subjects:z.array(assignment).max(32).default([]),
   status:z.enum(['active','archived']).default('active'),
   baselineTests:z.array(z.object({subjectId:key,topic:name,day:dateOnly,total:z.number().int().min(1).max(2000),
     marks:z.number().int().min(0),remarks:note.default('')})).max(8).default([]),
   fee:z.object({anchor:z.number().int().min(1).max(31),dueWindow:z.number().int().min(1).max(31),amount:money,discount:money,
     start:dateOnly,paidThrough:dateOnly.nullable(),opening:money}).nullable().default(null),
 }).refine(s => s.familyId || s.familyName,'Choose or name a family')
-  .refine(s => s.joinedOn<=pkDate() && (!s.baselineOn || (s.baselineOn>=s.joinedOn && s.baselineOn<=pkDate())), 'Check joining and baseline dates')
-  .refine(s=>s.baselineTests.every(test=>s.baselineOn && test.day>=s.joinedOn && test.day<=s.baselineOn && test.marks<=test.total
+  .transform(s=>{
+    const history=s.joiningHistory??(s.joinedOn?{precision:'exact' as const,value:s.joinedOn}:{precision:'unknown' as const,value:null})
+    return {...s,history,effectiveSince:s.effectiveSince??(history.precision==='exact'?history.value:pkDate())}
+  })
+  .refine(s=>s.effectiveSince<=pkDate() && (!s.history.value || (s.history.value<=pkDate()&&s.effectiveSince>=s.history.value)), 'Check joining information and the effective enrollment date')
+  .refine(s => !s.baselineOn || (s.baselineOn>=s.effectiveSince && s.baselineOn<=pkDate()), 'Check the academic progress date')
+  .refine(s=>s.baselineTests.every(test=>s.baselineOn && test.day>=s.effectiveSince && test.day<=s.baselineOn && test.marks<=test.total
     && s.subjects.some(subject=>subject.subjectId===test.subjectId)), 'Check documented test dates, marks and assigned subjects')
   .refine(s=>new Set(s.baselineTests.map(test=>JSON.stringify([test.subjectId,test.day,test.topic]))).size===s.baselineTests.length, 'Remove duplicated baseline tests')
-  .refine(s => !s.fee || (s.fee.discount<=s.fee.amount && s.fee.start>=s.joinedOn),'Check fee dates and discount')
-const rosterSql = `SELECT s.id,s.user_id,s.family_id,s.reference,s.joined_on,s.baseline_on,s.status,u.name,f.name family,
+  .refine(s => !s.fee || (s.fee.discount<=s.fee.amount && s.fee.start>=s.effectiveSince),'Check fee dates and discount')
+const rosterSql = `SELECT s.id,s.user_id,s.family_id,s.reference,s.joined_on,s.joined_on effective_since,s.joining_precision,
+ CASE WHEN s.joining_precision='exact' THEN COALESCE(s.joining_value,s.joined_on) ELSE s.joining_value END joining_value,s.baseline_on,s.status,u.name,f.name family,
  e.class_id,e.batch_id,cl.name class_name FROM students s JOIN users u ON u.id=s.user_id
  JOIN families f ON f.id=s.family_id LEFT JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
  LEFT JOIN classes cl ON cl.id=e.class_id`
@@ -176,8 +184,9 @@ async function studentStatements(c:Ctx,data:z.infer<typeof student>) {
   const id=uid(), user=uid(), enrollment=uid(), family=data.familyId ?? uid()
   const statements=[
     database.stmt("INSERT INTO users(id,role,name,language,created_at,status) VALUES(?,'student',?,'en',?,?)", user,data.name,now(),data.status),
-    database.stmt("INSERT INTO students VALUES(?,?,?,?,?,?,?)",id,user,family,data.reference,data.joinedOn,data.baselineOn,data.status),
-    database.stmt('INSERT INTO student_enrollments VALUES(?,?,?,?,?,NULL)',enrollment,id,data.classId,data.batchId,data.joinedOn),
+    database.stmt(`INSERT INTO students(id,user_id,family_id,reference,joined_on,baseline_on,status,joining_precision,joining_value)
+      VALUES(?,?,?,?,?,?,?,?,?)`,id,user,family,data.reference,data.effectiveSince,data.baselineOn,data.status,data.history.precision,data.history.value),
+    database.stmt('INSERT INTO student_enrollments VALUES(?,?,?,?,?,NULL)',enrollment,id,data.classId,data.batchId,data.effectiveSince),
     ...await subjectAssignments(c,enrollment,data.classId,data.subjects,data.baselineOn),
     audit(c,'create','student',id),
   ]
@@ -197,12 +206,12 @@ async function studentStatements(c:Ctx,data:z.infer<typeof student>) {
     statements.push(database.stmt('INSERT INTO fee_plans VALUES(?,?,?,?,?,?,?)',id,fee.anchor,fee.dueWindow,fee.amount,fee.discount,fee.start,fee.paidThrough))
     if(fee.opening) statements.push(database.stmt("INSERT INTO fee_invoices(id,student_id,cycle_start,cycle_end,due_on,amount,kind) VALUES(?,?,?,?,?,?,'opening')",uid(),id,fee.start,fee.start,fee.start,fee.opening))
   }
-  return {id,statements}
+  return {id,user,statements}
 }
 owner.post('/students',async c => {
   const result=await studentStatements(c,await json(c,student))
   await db(c).batch(result.statements)
-  return c.json({id:result.id},201)
+  return c.json({id:result.id,userId:result.user},201)
 })
 owner.post('/students/import',async c => {
   const {rows,commit}=await json(c,z.object({rows:z.array(student).min(1).max(12),commit:z.boolean()}))
@@ -211,7 +220,8 @@ owner.post('/students/import',async c => {
   if(await db(c).one(`SELECT id FROM students WHERE reference IN (${placeholders(references)})`,...references)) fail(409,'A student reference already exists')
   const prepared=await Promise.all(rows.map(row=>studentStatements(c,row)))
   if(commit) await db(c).batch(prepared.flatMap(row=>row.statements))
-  return c.json({rows:rows.map(row=>({name:row.name,reference:row.reference,joinedOn:row.joinedOn})),committed:commit},commit?201:200)
+  return c.json({rows:rows.map(row=>({name:row.name,reference:row.reference,joining_precision:row.history.precision,
+    joining_value:row.history.value,effective_since:row.effectiveSince})),committed:commit},commit?201:200)
 })
 owner.get('/students/:id',async c=>{
   const id=key.parse(c.req.param('id'))
@@ -289,6 +299,21 @@ owner.post('/guardians',async c=>{
     audit(c,'create','guardian',id),
   ])
   return c.json({id},201)
+})
+owner.post('/guardians/:id/students',async c=>{
+  const id=key.parse(c.req.param('id'))
+  const {studentId}=await json(c,z.object({studentId:key,verified:z.literal(true)}))
+  const database=db(c)
+  if(!await database.one(`SELECT g.user_id FROM guardians g JOIN users u ON u.id=g.user_id WHERE g.user_id=? AND u.status='active'`,id)) {
+    return fail(404,'Guardian unavailable')
+  }
+  await activeStudents(c,[studentId])
+  const at=now()
+  await database.batch([
+    database.stmt('INSERT INTO guardian_student_links VALUES(?,?,?) ON CONFLICT DO NOTHING',id,studentId,at),
+    database.stmt(`INSERT INTO audit_logs SELECT ?,?,'link','guardian',?,? WHERE changes()>0`,uid(),c.get('session').id,id,at),
+  ])
+  return c.json({ok:true})
 })
 owner.put('/guardians/:id/links',async c=>{
   const id=key.parse(c.req.param('id'))

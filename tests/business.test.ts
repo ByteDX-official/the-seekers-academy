@@ -7,11 +7,12 @@ import { alert, runOutbox } from '../worker/alerts'
 import { b64 } from '../worker/core'
 import type { Env } from '../worker/core'
 import { feeReminders, reconcile } from '../worker/fees'
+import { romanUrdu } from '../src/locales/roman-urdu'
 
-function testDatabase() {
+function testDatabase(includeAcceptance=true) {
   const sql=new DatabaseSync(':memory:')
   for(const file of readdirSync('migrations').filter(file=>file.endsWith('.sql')).sort()) {
-    sql.exec(readFileSync('migrations/'+file,'utf8'))
+    if(includeAcceptance||!file.startsWith('0007')) sql.exec(readFileSync('migrations/'+file,'utf8'))
   }
   function prepare(query:string) {
     return {bind(...values:SQLInputValue[]) {
@@ -35,11 +36,44 @@ function testDatabase() {
   sql.exec(`INSERT INTO users(id,role,name,language,created_at) VALUES
     ('owner','owner','Example owner','en',0),('parent','parent','Example parent','ur',0),('student','student','Example student','en',0);
     INSERT INTO families VALUES('family','Example household');
-    INSERT INTO students VALUES('child','student','family','EXAMPLE-1','2027-12-31',NULL,'active');
+    INSERT INTO students(id,user_id,family_id,reference,joined_on,baseline_on,status) VALUES('child','student','family','EXAMPLE-1','2027-12-31',NULL,'active');
     INSERT INTO guardians VALUES('parent',0);
     INSERT INTO guardian_student_links VALUES('parent','child',0);`)
   return {sql,env:{DB,PUSH_ENABLED:'false'} as Env}
 }
+
+describe('owner acceptance migration and localization',()=>{
+  it('upgrades the previous schema while preserving passkeys, active sessions, enrollments, and original dates',()=>{
+    const {sql}=testDatabase(false)
+    try {
+      sql.exec(`INSERT INTO passkeys(id,user_id,public_key,counter,transports) VALUES('fictional-key','owner','fictional-public-key',1,'[]');
+        INSERT INTO device_sessions VALUES('owner-session','owner-digest','owner','Fictional laptop',0,0,9999999999999,9999999999999,0,NULL);
+        INSERT INTO student_enrollments VALUES('enrollment','child','grade-10',NULL,'2027-12-31',NULL);
+        INSERT INTO fee_plans VALUES('child',31,10,540000,0,'2027-12-31',NULL);`)
+      sql.exec(readFileSync('migrations/0007_owner_acceptance.sql','utf8'))
+      expect(sql.prepare('SELECT joined_on,joining_precision,joining_value FROM students').get())
+        .toEqual({joined_on:'2027-12-31',joining_precision:'exact',joining_value:'2027-12-31'})
+      expect(sql.prepare('SELECT started_on FROM student_enrollments').get()).toEqual({started_on:'2027-12-31'})
+      expect(sql.prepare('SELECT anchor,amount FROM fee_plans').get()).toEqual({anchor:31,amount:540000})
+      expect(sql.prepare('SELECT id,counter FROM passkeys').get()).toEqual({id:'fictional-key',counter:1})
+      expect(sql.prepare('SELECT id,digest,revoked_at FROM device_sessions').get())
+        .toEqual({id:'owner-session',digest:'owner-digest',revoked_at:null})
+      expect(sql.prepare("SELECT COALESCE(display_language,language) language FROM users WHERE id='parent'").get()).toEqual({language:'ur'})
+      sql.exec("UPDATE users SET display_language='ur-Latn' WHERE id='parent'")
+      expect(sql.prepare("SELECT COALESCE(display_language,language) language FROM users WHERE id='parent'").get()).toEqual({language:'ur-Latn'})
+      expect(()=>sql.exec("UPDATE users SET display_language='other' WHERE id='parent'")).toThrow()
+      expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {sql.close()}
+  })
+  it('keeps Roman Urdu labels in Latin script, with all message placeholders intact',()=>{
+    expect(romanUrdu).toMatchObject({Present:'Hazir',Absent:'Ghair hazir','Attendance today':'Aaj ki hazri',Save:'Save karein'})
+    const tokens=(value:string)=>(value.match(/\{\{\w+\}\}/gu)??[]).sort()
+    for(const [key,value] of Object.entries(romanUrdu)) {
+      expect(value,key).not.toMatch(/\p{Script=Arabic}/u)
+      expect(tokens(value),key).toEqual(tokens(key))
+    }
+  })
+})
 
 describe('invoice and reminder transactions',()=>{
   it('preserves advance snapshots, then sends the real due-date reminder once with no student recipient',async()=>{
@@ -80,6 +114,30 @@ function pushKeys() {
 }
 
 describe('leased Web Push provider adapter',()=>{
+  it('queues an owner review notice once and sends only to the owner device',async()=>{
+    const {sql,env}=testDatabase()
+    try {
+      const vapid=pushKeys(),browser=pushKeys()
+      Object.assign(env,{PUSH_ENABLED:'true',VAPID_SUBJECT:'mailto:test@example.invalid',VAPID_PUBLIC_KEY:vapid.publicKey,VAPID_PRIVATE_KEY:vapid.privateKey})
+      const expires=Date.now()+300000
+      const session=sql.prepare('INSERT INTO device_sessions VALUES(?,?,?,?,0,0,?,?,NULL,NULL)')
+      const sub=sql.prepare('INSERT INTO push_subscriptions VALUES(?,?,?,?,?,0)')
+      for(const id of ['owner','parent']) {
+        session.run(id+'-device',id+'-digest',id,'Fictional device',expires,expires)
+        sub.run(id+'-sub',id+'-device','https://fcm.googleapis.com/fcm/send/fictional-'+id,browser.publicKey,b64(randomBytes(16)))
+      }
+      const event={eventKey:'proof-submission:fictional',kind:'owner-proof',title:'Payment proof submitted',body:'Fictional reference',
+        path:'/portal/fees?proof=fictional',studentId:'child',audience:'owner' as const}
+      await env.DB.batch(alert(env,event))
+      await env.DB.batch(alert(env,event))
+      expect(sql.prepare('SELECT user_id FROM notification_recipients').all()).toEqual([{user_id:'owner'}])
+      expect(sql.prepare('SELECT subscription_id FROM outbox_jobs').all()).toEqual([{subscription_id:'owner-sub'}])
+      const send=vi.fn<typeof fetch>().mockResolvedValue(new Response(null,{status:201}))
+      await runOutbox(env,send)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(send.mock.calls[0][0]).toBe('https://fcm.googleapis.com/fcm/send/fictional-owner')
+    } finally {sql.close()}
+  })
   it('leases once across workers, retries after backoff, and preserves unread feed on failure and expiry',async()=>{
     const {sql,env}=testDatabase()
     try {

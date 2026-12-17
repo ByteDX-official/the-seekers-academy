@@ -10,7 +10,16 @@ export const ids = z.array(key).min(1).max(40).refine(values => values.length ==
 export const money = z.number().int().min(0).max(100_000_000)
 export const role = z.enum(['owner', 'parent', 'student'])
 export type Role = z.infer<typeof role>
-export type Account = { id: string; role: Role; name: string; language: 'en' | 'ur'; promotional: boolean }
+export const language = z.enum(['en','ur','ur-Latn'])
+export type Language = z.infer<typeof language>
+export type Account = { id: string; role: Role; name: string; language: Language; promotional: boolean }
+export const joiningHistory = z.discriminatedUnion('precision',[
+  z.object({precision:z.literal('exact'),value:dateOnly}),
+  z.object({precision:z.literal('month'),value:z.string().regex(/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/u)}),
+  z.object({precision:z.literal('year'),value:z.string().regex(/^[1-9]\d{3}$/u)}),
+  z.object({precision:z.literal('unknown'),value:z.null()}),
+])
+export type JoiningPrecision = z.infer<typeof joiningHistory>['precision']
 export const attendance = z.enum(['present', 'late', 'absent', 'leave', 'holiday'])
 export const activityTypes = ['Concept explanation','Written practice','Homework checked','Homework assigned','Physical test','Revision','Past-paper practice','Doubt clearing','Custom note'] as const
 

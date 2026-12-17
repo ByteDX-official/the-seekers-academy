@@ -51,11 +51,11 @@ async function virtual(context:BrowserContext,page:Page) {
     protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true,
   }})
 }
-async function shot(page:Page,name:string) {
+async function shot(page:Page,name:string,fullPage=true) {
   const directory=process.env.ACADEMY_SCREENSHOTS??'test-results/screenshots'
   mkdirSync(directory,{recursive:true})
   await page.evaluate(async()=>{ await document.fonts.ready })
-  await page.screenshot({path:directory+'/'+name+'.png',fullPage:true,animations:'disabled'})
+  await page.screenshot({path:directory+'/'+name+'.png',fullPage,animations:'disabled'})
 }
 async function activate(page:Page,link:string) {
   await page.goto(link)
@@ -121,6 +121,32 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await page.goto('/portal/attendance')
   await expect(page.getByRole('heading',{name:'Student roll'})).toBeVisible()
   await expect(page.getByText('Amina Awan',{exact:true})).toBeVisible()
+  const fastRow=page.getByRole('group',{name:'Talha Malik',exact:true})
+  let attendanceWrites=0
+  await page.route('**/api/owner/attendance',async route=>{
+    if(route.request().method()!=='POST') return route.continue()
+    attendanceWrites++
+    await new Promise(resolve=>setTimeout(resolve,300))
+    return route.continue()
+  })
+  await fastRow.getByRole('button',{name:'Absent',exact:true}).click()
+  await expect(fastRow.getByRole('button',{name:'Present',exact:true})).toBeDisabled()
+  await expect(fastRow.getByRole('button',{name:'Absent',exact:true})).toHaveAttribute('aria-pressed','false')
+  await fastRow.getByRole('button',{name:'Present',exact:true}).dispatchEvent('click')
+  await expect(fastRow.getByRole('button',{name:'Absent',exact:true})).toHaveAttribute('aria-pressed','true')
+  await expect(fastRow.getByRole('status')).toHaveText('Saved')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(attendanceWrites).toBe(1)
+  await page.unroute('**/api/owner/attendance')
+  await fastRow.getByRole('button',{name:'Present',exact:true}).click()
+  await expect(fastRow.getByRole('button',{name:'Present',exact:true})).toHaveAttribute('aria-pressed','true')
+  expect((await get<{records:{id:string;status:string;arrival_at:number|null;version:number}[]}>(request,'/owner/attendance?day='+day))
+    .records.find(row=>row.id==='demo-s6')).toMatchObject({status:'present',arrival_at:null,version:2})
+  expect((await write(request,'/owner/attendance',{day,students:['demo-s6'],status:'holiday',expectedVersion:1})).status()).toBe(409)
+  await page.route('**/api/owner/attendance',route=>route.fulfill({status:503,json:{error:{message:'Attendance could not be saved'}}}),{times:1})
+  await fastRow.getByRole('button',{name:'Holiday',exact:true}).click()
+  await expect(fastRow.getByRole('alert')).toHaveText('Attendance could not be saved')
+  await expect(fastRow.getByRole('button',{name:'Present',exact:true})).toHaveAttribute('aria-pressed','true')
   await page.setViewportSize({width:1440,height:1000})
   await page.goto('/portal/students/demo-s1')
   await page.getByRole('button',{name:'Invite',exact:true}).click()
@@ -130,9 +156,9 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await post(request,'/owner/attendance',{day,students:['demo-s4'],status:'late',mode:'manual',confirmed:true})
   await post(request,'/owner/attendance',{day,students:['demo-s6'],status:'present',mode:'bulk',confirmed:true})
   const roll=await get<{records:{id:string;status:string;arrival_at:number|null;version:number}[]}>(request,'/owner/attendance?day='+day)
-  expect(roll.records.find(row=>row.id==='demo-s6')).toMatchObject({status:'present',arrival_at:null,version:1})
+  expect(roll.records.find(row=>row.id==='demo-s6')).toMatchObject({status:'present',arrival_at:null,version:2})
   await post(request,'/owner/attendance',{day,students:['demo-s6'],status:'present',mode:'bulk',confirmed:true})
-  expect((await get<typeof roll>(request,'/owner/attendance?day='+day)).records.find(row=>row.id==='demo-s6')?.version).toBe(1)
+  expect((await get<typeof roll>(request,'/owner/attendance?day='+day)).records.find(row=>row.id==='demo-s6')?.version).toBe(2)
   await post(request,'/owner/attendance',{day,students:['demo-s7'],status:'holiday',mode:'manual',confirmed:true})
   expect((await write(request,'/owner/diary',{kind:'activity',day,subjectId:'demo-math',students:['demo-s8'],types:['Revision'],topic:'Actual attendance required',remarks:''})).status()).toBe(201)
   await post(request,'/owner/attendance',{day,students:['demo-s8'],status:'absent',mode:'manual',confirmed:true})
@@ -282,25 +308,98 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await post(request,'/owner/invites/'+tokenId+'/revoke')
   expect((await write(third.request,'/auth/activate',{token:spent.link.split('#')[1]})).status()).toBe(401)
   expect((await request.post('/api/owner/attendance',{headers:{Origin:'https://elsewhere.example'},data:{}})).status()).toBe(403)
-  await post(parent.request,'/parent/leave',{studentId:'demo-s2',from:day,to:day,reason:'Fictional request'})
-  const leaves=await get<{rows:{id:string}[]}>(request,'/owner/leave')
-  await post(request,'/owner/leave/'+leaves.rows[0].id,{decision:'approved'})
+  const parentLeave={studentId:'demo-s2',from:day,to:day,reason:'Fictional request',requestKey:'fictional-leave-retry'}
+  const notifyConfig=await get<{enabled:boolean}>(request,'/push/config')
+  expect(notifyConfig.enabled).toBe(false)
+  await page.goto('/portal')
+  await expect(page.getByRole('link',{name:'Notifications',exact:true})).toBeVisible()
+  const submittedLeave=await post<{id:string}>(parent.request,'/parent/leave',parentLeave)
+  expect(await post(parent.request,'/parent/leave',parentLeave)).toEqual(submittedLeave)
+  await expect(page.getByRole('link',{name:/Unread notifications: 1/})).toBeVisible({timeout:21_000})
+  await page.getByRole('link',{name:/Unread notifications: 1/}).click()
+  const leaveAlert=page.locator('article').filter({has:page.getByRole('heading',{name:'Leave request submitted'})})
+  await expect(leaveAlert.getByText('Daniyal Awan')).toBeVisible()
+  await leaveAlert.getByRole('button',{name:'Open record'}).click()
+  await expect(page).toHaveURL(origin+'/portal/leave?request='+submittedLeave.id)
+  await expect(page.getByText('Fictional request')).toBeVisible()
+  await page.getByRole('button',{name:'Approve',exact:true}).click()
+  await expect(page.getByText('Approved',{exact:true})).toBeVisible()
+  expect((await write(request,'/owner/leave/'+submittedLeave.id,{decision:'approved'})).status()).toBe(409)
+  const rejectedLeave=await post<{id:string}>(parent.request,'/parent/leave',{...parentLeave,from:addDays(day,1),to:addDays(day,1),requestKey:'fictional-rejected-leave'})
+  await page.goto('/portal/leave?request='+rejectedLeave.id)
+  await page.getByRole('button',{name:'Reject',exact:true}).click()
+  await expect(page.getByText('Rejected',{exact:true})).toBeVisible()
+  expect(await post(parent.request,'/parent/leave',{...parentLeave,from:addDays(day,1),to:addDays(day,1),requestKey:'fictional-rejected-leave'})).toEqual(rejectedLeave)
+  type ReviewFeed={rows:{id:string;title:string;kind:string;path:string}[]}
+  const ownerAlerts=await get<ReviewFeed>(request,'/notifications')
+  expect(ownerAlerts.rows.filter(row=>row.path.endsWith(submittedLeave.id))).toHaveLength(1)
+  expect(ownerAlerts.rows.filter(row=>row.path.endsWith(rejectedLeave.id))).toHaveLength(1)
+  for(const viewer of [parent,other,student]){
+    expect((await get<ReviewFeed>(viewer.request,'/notifications')).rows.some(row=>row.kind==='owner-leave')).toBe(false)
+    expect((await viewer.request.get('/api/owner/leave?request='+submittedLeave.id)).status()).toBe(403)
+  }
+  expect((await write(other.request,'/notifications/'+ownerAlerts.rows.find(row=>row.path.endsWith(submittedLeave.id))?.id+'/read')).status()).toBe(404)
+  const leaveOutcomes=(await get<ReviewFeed>(parent.request,'/notifications')).rows.map(row=>row.title)
+  for(const title of ['Leave request approved','Leave request rejected']) expect(leaveOutcomes.filter(value=>value===title)).toHaveLength(1)
+
   const payment={idempotency:'example-sibling-payment',familyId:'demo-family-1',amount:250000,method:'cash',receivedOn:day,confirmed:true,
     allocations:[{invoiceId:'demo-inv-0',amount:150000},{invoiceId:'demo-inv-1',amount:100000}]}
   const paid=await post<{id:string;receipt:string}>(request,'/owner/fees/payments',payment)
   expect(await post(request,'/owner/fees/payments',payment)).toEqual(paid)
   expect((await write(request,'/owner/fees/payments',{...payment,amount:250001})).status()).toBe(409)
+  await page.goto('/portal')
+  const beforeProofUnread=(await get<{unread:number}>(request,'/notifications/unread')).unread
   const proofFile=await parent.request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-bank-proof.png'},data:png})
   expect(proofFile.status()).toBe(201)
   const proofId=(await proofFile.json() as {id:string}).id
   const proof=await post<{id:string}>(parent.request,'/parent/proofs',{attachmentId:proofId,studentId:'demo-s1',reference:'FICTIONAL-TRANSFER'})
   expect((await other.request.get('/api/files/'+proofId)).status()).toBe(404)
   expect((await request.get('/api/files/'+proofId)).status()).toBe(200)
-  const transfer=await post<{id:string}>(request,'/owner/fees/payments',{
+  expect(await post(parent.request,'/parent/proofs',{attachmentId:proofId,studentId:'demo-s1',reference:'FICTIONAL-TRANSFER'})).toEqual(proof)
+  await expect(page.getByRole('link',{name:new RegExp('Unread notifications: '+(beforeProofUnread+1)+'$')})).toBeVisible({timeout:21_000})
+  await expect(page.getByText('Pending payment proofs: 1',{exact:true})).toBeVisible({timeout:21_000})
+  const ownerProofAlerts=(await get<ReviewFeed>(request,'/notifications')).rows.filter(row=>row.kind==='owner-proof')
+  expect(ownerProofAlerts).toHaveLength(1)
+  expect(ownerProofAlerts[0].path).toBe('/portal/fees?proof='+proof.id)
+  for(const viewer of [parent,other,student]){
+    expect((await viewer.request.get('/api/owner/fees/proofs/'+proof.id)).status()).toBe(403)
+    expect((await get<ReviewFeed>(viewer.request,'/notifications')).rows.some(row=>row.kind==='owner-proof')).toBe(false)
+  }
+  expect((await write(student.request,'/notifications/'+ownerProofAlerts[0].id+'/read')).status()).toBe(404)
+  expect((await get<{proof:{status:string}}>(request,'/owner/fees/proofs/'+proof.id)).proof.status).toBe('pending')
+  await page.goto('/portal/updates')
+  const proofAlert=page.locator('article').filter({has:page.getByRole('heading',{name:'Payment proof submitted'})})
+  await expect(proofAlert.getByText('Amina Awan')).toBeVisible()
+  await expect(proofAlert.getByText('FICTIONAL-TRANSFER')).toBeVisible()
+  await proofAlert.getByRole('button',{name:'Open record'}).click()
+  await expect(page).toHaveURL(origin+'/portal/fees?proof='+proof.id)
+  await expect(page.getByRole('heading',{name:'Review payment proof',exact:true})).toBeVisible()
+  await expect(page.getByText('FICTIONAL-TRANSFER')).toBeVisible()
+  await shot(page,'owner-proof-review-desktop')
+  await page.setViewportSize({width:390,height:844})
+  await shot(page,'owner-proof-review-mobile')
+  await page.setViewportSize({width:1440,height:1000})
+
+  const transferData={
     ...payment,idempotency:'fictional-verified-transfer',amount:40000,method:'transfer',reference:'FICTIONAL-TRANSFER',proofId:proof.id,
     allocations:[{invoiceId:'demo-inv-0',amount:40000}],
-  })
+  }
+  const transfer=await post<{id:string}>(request,'/owner/fees/payments',transferData)
   expect(transfer.id).toBe('fictional-verified-transfer')
+  expect(await post(request,'/owner/fees/payments',transferData)).toEqual(transfer)
+  const rejectedFile=await parent.request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-rejected-proof.png'},data:png})
+  expect(rejectedFile.status()).toBe(201)
+  const rejectedProof=await post<{id:string}>(parent.request,'/parent/proofs',{
+    attachmentId:(await rejectedFile.json() as {id:string}).id,studentId:'demo-s1',reference:'FICTIONAL-REJECTED',
+  })
+  await post(request,'/owner/fees/proofs/'+rejectedProof.id+'/reject')
+  expect((await write(request,'/owner/fees/proofs/'+rejectedProof.id+'/reject')).status()).toBe(409)
+  const proofOutcomes=(await get<ReviewFeed>(parent.request,'/notifications')).rows.filter(row=>row.kind==='proof-decision')
+  expect(proofOutcomes.map(row=>row.title).sort()).toEqual(['Payment proof rejected','Payment proof verified'])
+  for(const viewer of [other,student]){
+    expect((await get<ReviewFeed>(viewer.request,'/notifications')).rows.some(row=>['proof-decision','leave'].includes(row.kind))).toBe(false)
+  }
+  expect(fixtureSql("SELECT COUNT(*) total FROM outbox_jobs")[0].results[0].total).toBe(0)
   const parentReceipt=await get<{total:number;rows:unknown[]}>(parent.request,'/receipts/'+paid.id)
   expect(parentReceipt).toMatchObject({total:250000})
   expect(parentReceipt.rows).toHaveLength(2)
@@ -400,6 +499,73 @@ test('owner, sibling guardians and student use isolated portals and complete the
     start:day,end:null,availability:'Open for pilot',published:true,
   })
   await post(request,'/public/inquiries',{courseId:course.id,name:'Fictional visitor',contact:'demo@example.invalid',message:'Local test',consent:true})
+  await page.goto('/portal/students')
+  await page.getByRole('button',{name:'Add student',exact:true}).click()
+  let wizard=page.getByRole('dialog')
+  await wizard.getByLabel('Student name').fill('Fictional Unknown Learner')
+  await wizard.getByRole('combobox',{name:'Class',exact:true}).selectOption('grade-10')
+  await expect(wizard.getByRole('combobox',{name:'Joining information',exact:true})).toHaveValue('unknown')
+  await wizard.getByRole('button',{name:'Continue'}).click()
+  await wizard.getByLabel('New family name').fill('Fictional new family')
+  await wizard.getByRole('button',{name:'Continue'}).click()
+  await wizard.getByRole('checkbox',{name:'Mathematics'}).check()
+  await wizard.getByRole('checkbox',{name:'English',exact:true}).check()
+  await wizard.getByRole('group',{name:'English',exact:true}).getByRole('spinbutton',{name:'Current coverage (%)'}).fill('0')
+  await wizard.getByRole('button',{name:'Continue'}).click()
+  await wizard.getByLabel('Monthly fee (PKR)').fill('2500')
+  await wizard.getByLabel('Documented opening balance (PKR)').fill('200')
+  await wizard.getByRole('button',{name:'Continue'}).click()
+  await expect(wizard.getByRole('definition').filter({hasText:'Joining date unknown'})).toBeVisible()
+  await shot(page,'owner-registration-desktop',false)
+  await page.setViewportSize({width:390,height:844})
+  await shot(page,'owner-registration-mobile',false)
+  await page.setViewportSize({width:1440,height:1000})
+  await wizard.getByRole('button',{name:'Save student'}).click()
+  await expect(wizard.getByText('Student saved.')).toBeVisible()
+  await expect(wizard.getByRole('button',{name:'Invite student'})).toBeVisible()
+  await wizard.getByRole('button',{name:'Add verified guardian'}).click()
+  let guardianDialog=page.getByRole('dialog').last()
+  await guardianDialog.getByLabel('Guardian name').fill('Fictional new guardian')
+  await guardianDialog.getByRole('checkbox').check()
+  await guardianDialog.getByRole('button',{name:'Save',exact:true}).click()
+  await expect(wizard.getByRole('button',{name:'Invite guardian'})).toBeVisible()
+  const unknownId=(await wizard.getByRole('link',{name:'Open student record'}).getAttribute('href'))!.split('/').at(-1)
+  await wizard.getByRole('link',{name:'Open student record'}).click()
+  await expect(page.getByText(/Joined information|Joining date unknown/)).toBeVisible()
+  const unknown=await get<{student:{joining_precision:string;joining_value:string|null;effective_since:string};subjects:{name:string;percent:number|null}[];fee:{amount:number}}>(request,'/owner/students/'+unknownId)
+  expect(unknown.student).toMatchObject({joining_precision:'unknown',joining_value:null,effective_since:day})
+  expect(unknown.subjects.find(row=>row.name==='Mathematics')?.percent).toBeNull()
+  expect(unknown.subjects.find(row=>row.name==='English')?.percent).toBe(0)
+  expect(unknown.fee.amount).toBe(250000)
+  expect(fixtureSql("SELECT COUNT(*) total FROM attendance_records WHERE student_id='"+unknownId+"'")[0].results[0].total).toBe(0)
+
+  await page.goto('/portal/students')
+  await page.getByRole('button',{name:'Add student',exact:true}).click()
+  wizard=page.getByRole('dialog')
+  await wizard.getByLabel('Student name').fill('Fictional Approximate Learner')
+  await wizard.getByRole('combobox',{name:'Class',exact:true}).selectOption('grade-10')
+  await wizard.getByRole('combobox',{name:'Joining information',exact:true}).selectOption('month')
+  await wizard.getByRole('textbox',{name:'Joining month and year',exact:true}).fill('2022-11')
+  await wizard.getByRole('button',{name:'Continue'}).click()
+  await wizard.getByRole('combobox',{name:'Family option',exact:true}).selectOption('existing')
+  await wizard.getByRole('combobox',{name:'Existing family',exact:true}).selectOption('demo-family-1')
+  for(let step=0;step<3;step++) await wizard.getByRole('button',{name:'Continue'}).click()
+  await expect(wizard.getByText('Joined around November 2022')).toBeVisible()
+  await wizard.getByRole('button',{name:'Save student'}).click()
+  await expect(wizard.getByText('Student saved.')).toBeVisible()
+  await wizard.getByRole('button',{name:'Link an existing guardian'}).click()
+  guardianDialog=page.getByRole('dialog').last()
+  await guardianDialog.getByRole('combobox',{name:'Guardian',exact:true}).selectOption('demo-guardian-1')
+  await guardianDialog.getByRole('checkbox').check()
+  await guardianDialog.getByRole('button',{name:'Save',exact:true}).click()
+  await expect(wizard.getByRole('button',{name:'Invite guardian'})).toBeVisible()
+  const approxId=(await wizard.getByRole('link',{name:'Open student record'}).getAttribute('href'))!.split('/').at(-1)
+  await wizard.getByRole('link',{name:'Open student record'}).click()
+  await expect(page.getByText(/Joined around November 2022/)).toBeVisible()
+  const approximate=await get<{children:{id:string;joining_precision:string;joining_value:string|null;duration_days:number|null}[]}>(parent.request,'/parent/children')
+  expect(approximate.children.find(row=>row.id===approxId)).toMatchObject({joining_precision:'month',joining_value:'2022-11',duration_days:null})
+  expect(approximate.children.find(row=>row.id==='demo-s1')?.duration_days).toBeGreaterThan(0)
+
   await gallery(page,[
     ['/portal/students','owner-students','Students & families'],
     ['/portal/students/demo-s1','owner-student-detail','Amina Awan'],
@@ -444,6 +610,31 @@ test('owner, sibling guardians and student use isolated portals and complete the
     ['/portal/profile','parent-urdu-profile','پروفائل'],
   ])
   await post(parent.request,'/auth/preferences',{language:'en',promotional:false},'PATCH')
+  await parent.goto('/portal/profile')
+  await parent.getByRole('combobox',{name:'Display language'}).selectOption('ur-Latn')
+  await parent.getByRole('button',{name:'Save preferences'}).click()
+  await expect(parent.locator('html')).toHaveAttribute('lang','ur-Latn')
+  await expect(parent.locator('html')).toHaveAttribute('dir','ltr')
+  const romanRestart=await browser.newContext({baseURL:origin,storageState:await parentContext.storageState()})
+  const romanPage=await romanRestart.newPage()
+  await gallery(romanPage,[
+    ['/portal?child=demo-s1','parent-roman','Khush aamdeed, Hira.'],
+    ['/portal/fees?child=demo-s1','parent-roman-fees','Fees'],
+    ['/portal/updates','parent-roman-updates','Ittilaat'],
+  ])
+  await romanRestart.close()
+  await post(parent.request,'/auth/preferences',{language:'en',promotional:false},'PATCH')
+  await parent.reload()
+  await expect(parent.locator('html')).toHaveAttribute('dir','ltr')
+  await expect(parent.locator('html')).toHaveAttribute('lang','en')
+  await post(request,'/auth/preferences',{language:'ur-Latn',promotional:false},'PATCH')
+  await gallery(page,[['/portal/attendance','owner-roman-attendance','Hazri']])
+  await post(request,'/auth/preferences',{language:'en',promotional:false},'PATCH')
+  await page.goto('/portal')
+  await expect(page.locator('html')).toHaveAttribute('lang','en')
+  await post(student.request,'/auth/preferences',{language:'ur-Latn',promotional:false},'PATCH')
+  await gallery(student,[['/portal/tests','student-roman-tests','Test']])
+  await post(student.request,'/auth/preferences',{language:'en',promotional:false},'PATCH')
   const publicContext=await browser.newContext({baseURL:origin,reducedMotion:'reduce'})
   const publicPage=await publicContext.newPage()
   await gallery(publicPage,[
@@ -453,6 +644,11 @@ test('owner, sibling guardians and student use isolated portals and complete the
     ['/access','public-access','Welcome to your portal'],
     ['/activate','public-activate','Activate your device'],
     ['/recover','public-recover','Recover owner access'],
+  ])
+  await publicPage.getByRole('combobox',{name:'Display language'}).selectOption('ur-Latn')
+  await gallery(publicPage,[
+    ['/academy','public-roman-academy',/Tawajjo se parhai/],
+    ['/activate','public-roman-activate','Apni device activate karein'],
   ])
   await publicContext.close()
   await page.setViewportSize({width:1440,height:1000})

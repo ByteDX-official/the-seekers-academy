@@ -1,10 +1,11 @@
+import { useTranslation } from 'react-i18next'
 import { BookOpen, ClipboardCheck, GraduationCap, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, Route, Routes, useParams } from 'react-router-dom'
 import { activityTypes } from '../../shared/domain'
 import { pkDate } from '../../shared/calendar'
 import { api, upload, useApi } from '../api'
-import { Alert, asDate, Attachment, Check, check, Checklist, DayChooser, DialogBox, Empty, Field, file, FileField, FormDialog, Input, Load, many, nullable, num, PageTitle, Panel, Select, Status, Textarea, val, ActionForm } from '../ui'
+import { Alert, asDate, Attachment, Check, check, Checklist, DayChooser, Empty, Field, file, FileField, FormDialog, Input, Load, many, nullable, num, PageTitle, Panel, Select, Status, Textarea, val, ActionForm, statusNames } from '../ui'
 import type { Catalogue, StudentsData, Subject } from './model'
 
 type Roster={id:string;name:string;class_id:string;class_name:string;status:string|null;subject_ids:string}
@@ -16,6 +17,7 @@ type Template={id:string;name:string;types:string;topic:string;remarks:string;in
 type Desk={templates:Template[];activities:Activity[];assignments:Homework[];roster:Roster[];reports:{student_id:string;version:number}[];tests:Test[];subjects:Subject[]}
 
 function DiaryFields({desk,activity,homework,day,kind}:{desk:Desk;activity?:Activity;homework?:Homework;day:string;kind:'activity'|'homework'}) {
+  const {t}=useTranslation()
   const [template,setTemplate]=useState('')
   const chosen=desk.templates.find(row=>row.id===template)
   const [group,setGroup]=useState('')
@@ -26,59 +28,74 @@ function DiaryFields({desk,activity,homework,day,kind}:{desk:Desk;activity?:Acti
   const selected=prior??matching.filter(row=>['present','late'].includes(row.status??'')).map(row=>row.id)
   return <>
     <div className="form-grid"><Field label="Class filter"><select value={group} onChange={e=>{setGroup(e.target.value);setSubject('')}}>
-      <option value="">All classes</option>{classes.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></Field>
-      <Field label="Subject"><select name="subjectId" value={subject} onChange={e=>setSubject(e.target.value)}><option value="">Optional</option>
+      <option value="">{t("All classes")}</option>{classes.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></Field>
+      <Field label="Subject"><select name="subjectId" value={subject} onChange={e=>setSubject(e.target.value)}><option value="">{t("Optional")}</option>
         {desk.subjects.filter(row=>!group||row.class_id===group).map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field></div>
     {kind==='activity'?<>
-      {!activity&&desk.templates.length>0&&<Field label="Apply saved template"><select value={template} onChange={event=>setTemplate(event.target.value)}><option value="">Choose…</option>
+      {!activity&&desk.templates.length>0&&<Field label="Apply saved template"><select value={template} onChange={event=>setTemplate(event.target.value)}><option value="">{t("Choose…")}</option>
         {desk.templates.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
       <div key={template} className="stack">
-      <fieldset className="fieldset"><legend>Actual activity types</legend><Checklist name="types" items={activityTypes.map(name=>({id:name,name}))} selected={activity||chosen?JSON.parse((activity??chosen)!.types) as string[]:[]}/></fieldset>
+      <fieldset className="fieldset"><legend>{t("Actual activity types")}</legend><Checklist translateItems name="types" items={activityTypes.map(name=>({id:name,name}))} selected={activity||chosen?JSON.parse((activity??chosen)!.types) as string[]:[]}/></fieldset>
       <Input label="Topic" name="topic" initial={activity?.topic??chosen?.topic}/><Textarea label="Published remarks" name="remarks" initial={activity?.remarks??chosen?.remarks}/>
-      <Textarea label="Private teaching notes" name="internalNotes" initial={activity?.internal_notes??chosen?.internal_notes}/></div>
+      <details><summary>{t("Private teaching notes")}</summary><Textarea label="Private teaching notes" name="internalNotes" initial={activity?.internal_notes??chosen?.internal_notes}/></details></div>
     </>:<><Input label="Homework title" name="title" initial={homework?.title} required/>
       <Input label="Due date" name="due" type="date" initial={homework?.due_on??''} min={day}/><Textarea label="Assignment description" name="description" initial={homework?.description}/></>}
-    <FileField label="Attach material"/><fieldset className="fieldset"><legend>Selected students</legend><Checklist key={group+':'+subject} name="students" items={matching} selected={selected}/></fieldset>
+    <details><summary>{t("Attach material")}</summary><FileField label="Attach material"/></details><fieldset className="fieldset"><legend>{t("Selected students")}</legend><Checklist key={group+':'+subject} name="students" items={matching} selected={selected}/></fieldset>
     {matching.length===0&&<Alert>No students match this selection.</Alert>}
     <Check label="I verified participation for any selected students without check-in" name="exceptions" initial={Boolean(prior)}/>
   </>
 }
 function DiaryForm({desk,day,activity,homework,kind}:{desk:Desk;day:string;activity?:Activity;homework?:Homework;kind:'activity'|'homework'}) {
+  const {t}=useTranslation()
+  const editor=useRef<HTMLDetailsElement>(null)
+  const [revision,setRevision]=useState(0)
   const id=activity?.id??homework?.id
-  return <FormDialog title={id?'Edit '+kind:kind==='activity'?'Log activity':'Assign homework'} label={id?'Edit':kind==='activity'?'Log activity':'Assign homework'}
-    icon={id?undefined:<Plus size={18}/>} outline={Boolean(id)||kind==='homework'} button="Save draft" save={async f=>{
+  const save=async(f:FormData)=>{
       const attachment=file(f)
       const attachmentId=attachment?(await upload(attachment)).id:activity?.attachment_id??homework?.attachment_id??null
       const fields={id,day,kind,subjectId:nullable(f,'subjectId'),students:many(f,'students'),attachmentId,exceptions:check(f,'exceptions')}
       const values=kind==='activity'?{types:many(f,'types'),topic:val(f,'topic'),remarks:val(f,'remarks'),internalNotes:val(f,'internalNotes')}:
         {title:val(f,'title'),description:val(f,'description'),due:nullable(f,'due')}
       return api('/owner/diary','POST',{...fields,...values})
-    }}><DiaryFields desk={desk} day={day} activity={activity} homework={homework} kind={kind}/></FormDialog>
+  }
+  const content=<DiaryFields desk={desk} day={day} activity={activity} homework={homework} kind={kind}/>
+  if(!id) return <details className="quick-diary" ref={editor}><summary>{t(kind==='activity'?'Log activity':'Assign homework')}</summary>
+    <ActionForm key={revision} save={save} button="Save draft" onSave={()=>{
+      if(editor.current) editor.current.open=false
+      setRevision(current=>current+1)
+    }}>{content}</ActionForm></details>
+  return <FormDialog title={kind==='activity'?'Edit activity':'Edit homework'} label="Edit"
+    outline button="Save draft" save={save}>{content}</FormDialog>
 }
 function HomeworkChecks({homework}:{homework:Homework}) {
+  const {t}=useTranslation()
   const rows=JSON.parse(homework.selected) as CheckRow[]
-  return <DialogBox title={'Check '+homework.title} trigger={<button className="button outline">Check homework</button>}>
-    {()=> <div className="stack">{rows.map(row=><details key={row.id}><summary>{row.name} <Status value={row.status}/></summary>
-      <ActionForm save={f=>api('/owner/homework/'+homework.id+'/check','POST',{studentId:row.id,status:val(f,'status'),remarks:val(f,'remarks')})}>
-        <Select label="Verified status" name="status" initial={row.status} items={[{id:'assigned',name:'Assigned'},{id:'completed',name:'Checked'},{id:'practice',name:'Further practice'},{id:'not_submitted',name:'Not submitted'}]}/>
-        <Textarea label="Teacher remarks" name="remarks" initial={row.remarks}/>
-      </ActionForm></details>)}</div>}
-  </DialogBox>
+  const options=['assigned','completed','practice',...homework.due_on&&homework.due_on<=pkDate()?['not_submitted']:[]]
+  return <details className="homework-checks"><summary>{t('Check homework')}</summary><div className="stack">
+    {rows.map(row=><ActionForm key={row.id+':'+row.status} button="Save check" className="compact-action" save={f=>api('/owner/homework/'+homework.id+'/check','POST',{
+      studentId:row.id,status:val(f,'status'),remarks:val(f,'remarks'),
+    })}>
+      <strong>{row.name}</strong><div className="form-grid"><Select label="Verified status" name="status" initial={row.status==='assigned'?'completed':row.status}
+        items={[...new Set([...options,row.status])].map(id=>({id,name:statusNames[id]}))}/><Input label="Teacher remarks" name="remarks" initial={row.remarks}/></div>
+    </ActionForm>)}
+  </div></details>
 }
 function NewTest({desk}:{desk:Desk}) {
+  const {t}=useTranslation()
   const [subject,setSubject]=useState('')
   return <FormDialog title="Schedule physical test" label="New test" icon={<Plus size={17}/>} save={f=>api('/owner/tests','POST',{
     topic:val(f,'topic'),subjectId:val(f,'subjectId'),day:val(f,'day'),total:num(f,'total'),students:many(f,'students'),reminder:check(f,'reminder'),
   })}>
     <Input label="Test topic" name="topic" required/>
     <Field label="Subject"><select name="subjectId" required value={subject} onChange={event=>setSubject(event.target.value)}>
-      <option value="">Choose…</option>{desk.subjects.map(row=><option key={row.id} value={row.id}>{row.name} · {desk.roster.find(s=>s.class_id===row.class_id)?.class_name??'Class'}</option>)}</select></Field>
+      <option value="">{t("Choose…")}</option>{desk.subjects.map(row=><option key={row.id} value={row.id}>{row.name} · {desk.roster.find(s=>s.class_id===row.class_id)?.class_name??'Class'}</option>)}</select></Field>
     <div className="form-grid"><Input label="Test date" name="day" type="date" initial={pkDate()} required/><Input label="Total marks" name="total" type="number" min={1} required/></div>
     <Check name="reminder" label="Send a reminder the day before the physical test"/>
-    <fieldset className="fieldset"><legend>Selected students</legend><Checklist name="students" items={desk.roster.filter(row=>(JSON.parse(row.subject_ids) as string[]).includes(subject))}/></fieldset>
+    <fieldset className="fieldset"><legend>{t("Selected students")}</legend><Checklist name="students" items={desk.roster.filter(row=>(JSON.parse(row.subject_ids) as string[]).includes(subject))}/></fieldset>
   </FormDialog>
 }
 function DeskPage() {
+  const {t,i18n}=useTranslation()
   const [day,setDay]=useState(pkDate())
   const query=useApi<Desk>('/owner/academics?day='+day)
   return <Load query={query}>{desk=>{
@@ -88,22 +105,22 @@ function DeskPage() {
       ...desk.reports.map(row=>row.student_id),
     ])
     return <div className="stack"><PageTitle title="Academics" subtitle="Record actual learning, verify homework and publish the day’s reports."><DayChooser day={day} onChange={setDay}/>
-      <DiaryForm desk={desk} day={day} kind="activity"/><DiaryForm desk={desk} day={day} kind="homework"/></PageTitle>
+      </PageTitle><div className="two-column"><DiaryForm key={day+':activity'} desk={desk} day={day} kind="activity"/><DiaryForm key={day+':homework'} desk={desk} day={day} kind="homework"/></div>
       <div className="two-column">
         <Panel title="Learning diary" icon={<BookOpen size={20}/>} action={<FormDialog title="Save diary template" label="Templates" outline save={f=>api('/owner/diary-templates','POST',{
           name:val(f,'name'),types:many(f,'types'),topic:val(f,'topic'),remarks:val(f,'remarks'),internalNotes:val(f,'internalNotes'),
-        })}><Input label="Template name" name="name" required/><Checklist name="types" items={activityTypes.map(name=>({id:name,name}))}/>
+        })}><Input label="Template name" name="name" required/><Checklist translateItems name="types" items={activityTypes.map(name=>({id:name,name}))}/>
           <Input label="Topic" name="topic"/><Textarea label="Published remarks" name="remarks"/><Textarea label="Private teaching notes" name="internalNotes"/>
         </FormDialog>}>{desk.activities.length?<div className="list">{desk.activities.map(row=><div className="list-row" key={row.id}>
-          <span className="feature-icon blue"><BookOpen size={19}/></span><div className="grow"><strong>{row.topic||desk.subjects.find(subject=>subject.id===row.subject_id)?.name||'Learning activity'}</strong>
-            <small>{(JSON.parse(row.types) as string[]).join(' · ')} · {(JSON.parse(row.selected) as string[]).length} selected</small>{row.remarks&&<p>{row.remarks}</p>}</div>
+          <span className="feature-icon blue"><BookOpen size={19}/></span><div className="grow"><strong>{row.topic||desk.subjects.find(subject=>subject.id===row.subject_id)?.name||t('Learning activity')}</strong>
+            <small>{(JSON.parse(row.types) as string[]).map(type=>t(type)).join(' · ')} · {t('{{count}} selected',{count:(JSON.parse(row.selected) as string[]).length})}</small>{row.remarks&&<p>{row.remarks}</p>}</div>
           <Attachment id={row.attachment_id}/><DiaryForm desk={desk} day={day} activity={row} kind="activity"/>
-          <FormDialog title="Remove this diary entry?" label="Remove" outline button="Remove" save={()=>api('/owner/diary/activity/'+row.id,'DELETE')}><p>Publish the day again to correct any previous reports.</p></FormDialog>
+          <FormDialog title="Remove this diary entry?" label="Remove" outline button="Remove" save={()=>api('/owner/diary/activity/'+row.id,'DELETE')}><p>{t("Publish the day again to correct any previous reports.")}</p></FormDialog>
         </div>)}</div>:<Empty>No activities recorded for this date.</Empty>}</Panel>
         <Panel title="Homework" icon={<ClipboardCheck size={20}/>}>{desk.assignments.length?<div className="list">{desk.assignments.map(row=><div className="list-row" key={row.id}>
-          <div className="grow"><strong>{row.title}</strong><small>{row.due_on?'Due '+asDate(row.due_on):'No due date'} · {(JSON.parse(row.selected) as CheckRow[]).length} selected</small></div>
-          <HomeworkChecks homework={row}/><DiaryForm desk={desk} day={day} homework={row} kind="homework"/>
-          <FormDialog title="Remove this homework draft?" label="Remove" outline button="Remove" save={()=>api('/owner/diary/homework/'+row.id,'DELETE')}><p>Publish the day again to correct any previous reports.</p></FormDialog>
+          <div className="grow"><strong>{row.title}</strong><small>{row.due_on?t('Due')+' '+asDate(row.due_on,i18n.language):t('No due date')} · {t('{{count}} selected',{count:(JSON.parse(row.selected) as CheckRow[]).length})}</small></div>
+          <DiaryForm desk={desk} day={day} homework={row} kind="homework"/>
+          <FormDialog title="Remove this homework draft?" label="Remove" outline button="Remove" save={()=>api('/owner/diary/homework/'+row.id,'DELETE')}><p>{t("Publish the day again to correct any previous reports.")}</p></FormDialog><HomeworkChecks homework={row}/>
         </div>)}</div>:<Empty>No homework recorded for this date.</Empty>}</Panel>
       </div>
       <Panel title="Daily closing" icon={<ClipboardCheck size={20}/>} action={<FormDialog title="Publish learning reports" button="Confirm and publish" save={async f=>{
@@ -112,17 +129,17 @@ function DeskPage() {
         for(let index=0;index<students.length;index+=4) {
           await api('/owner/daily-close','POST',{day,students:students.slice(index,index+4),confirmed:true})
         }
-      }}><fieldset className="fieldset"><legend>Review selected students</legend><Checklist name="students" items={desk.roster.filter(row=>targets.has(row.id))} selected={[...targets]}/></fieldset>
+      }}><fieldset className="fieldset"><legend>{t("Review selected students")}</legend><Checklist name="students" items={desk.roster.filter(row=>targets.has(row.id))} selected={[...targets]}/></fieldset>
         <Check name="confirmed" label="I reviewed these activities, homework and published remarks"/></FormDialog>}>
-        <p className="panel-copy">{targets.size} students with draft records or a report · {desk.reports.length} reports published</p>
+        <p className="panel-copy">{t('Students with records: {{students}} · Reports published: {{reports}}',{students:targets.size,reports:desk.reports.length})}</p>
       </Panel>
-      <div className="two-column"><Panel title="Syllabus & revision" icon={<GraduationCap size={21}/>} action={<Link className="button outline" to="/portal/academics/progress">Open syllabus</Link>}>
-        <p className="panel-copy">Update cumulative coverage, baseline dates and verified exam preparation.</p>
+      <div className="two-column"><Panel title="Syllabus & revision" icon={<GraduationCap size={21}/>} action={<Link className="button outline" to="/portal/academics/progress">{t("Open syllabus")}</Link>}>
+        <p className="panel-copy">{t("Update cumulative coverage, baseline dates and verified exam preparation.")}</p>
       </Panel><Panel title="Physical tests" icon={<ClipboardCheck size={20}/>} action={<NewTest desk={desk}/>}>
         {desk.tests.length?<div className="list">{desk.tests.map(row=><div className="list-row" key={row.id}>
-          <div className="grow"><strong>{row.topic}</strong><small>{row.subject} · {asDate(row.day)} · {row.total} marks</small></div>
+          <div className="grow"><strong>{row.topic}</strong><small>{row.subject} · {asDate(row.day,i18n.language)} · {t('{{count}} marks',{count:row.total})}</small></div>
           <Status value={row.published_at?'published':'pending'} label={row.published_at?'Published':'Draft'}/>
-          <Link className="button outline" to={'/portal/academics/tests/'+row.id}>Results</Link></div>)}</div>:<Empty>No physical tests scheduled.</Empty>}
+          <Link className="button outline" to={'/portal/academics/tests/'+row.id}>{t("Results")}</Link></div>)}</div>:<Empty>No physical tests scheduled.</Empty>}
       </Panel></div>
     </div>
   }}</Load>
@@ -131,26 +148,30 @@ type StudentProgress={subjects:{id:string;subject:string;percent:number|null;mod
   units:{id:string;student_subject_id:string;title:string;weight:number;completed:number}[];
   revision:{day:string;subject:string;remarks:string}[];overall:{percent:number|null;known:number;total:number}}
 function ProgressDetails() {
+  const {t,i18n}=useTranslation()
   const {id}=useParams()
   const query=useApi<StudentProgress>('/owner/progress/'+id)
-  return <Load query={query}>{data=><div className="stack"><PageTitle title="Syllabus & revision"><Link className="button outline" to="/portal/academics/progress">Select student</Link>
+  return <Load query={query}>{data=><div className="stack"><PageTitle title="Syllabus & revision"><Link className="button outline" to="/portal/academics/progress">{t("Select student")}</Link>
       <FormDialog title="Schedule revision reminder" save={f=>api('/owner/revision-reminders','POST',{studentId:id,day:val(f,'day'),title:val(f,'title')})}>
         <Input label="Reminder date" name="day" type="date" initial={pkDate()} min={pkDate()} required/>
         <Input label="Reminder title" name="title" required/>
       </FormDialog>
     </PageTitle>
-    <Panel title="Current coverage"><p className="panel-copy">{data.overall.percent===null?'Unknown':data.overall.percent+'%'} weighted average · {data.overall.known}/{data.overall.total} subjects with known coverage</p>
+    <Panel title="Current coverage"><p className="panel-copy">{t('Weighted average: {{percent}} · {{known}}/{{total}} subjects with known coverage',{percent:data.overall.percent===null?t('Unknown'):data.overall.percent+'%',known:data.overall.known,total:data.overall.total})}</p>
       {data.subjects.length?<div className="list">{data.subjects.map(row=><div key={row.id} className="list-row">
-        <div className="grow"><strong>{row.subject}{row.ended_on?' · Prior enrollment':''}</strong><small>{row.mode??'Unknown'}{row.version?' · '+row.version:''}{row.baseline_on?' · Baseline '+row.baseline_on:''}</small></div>
-        <span>{row.percent===null?'Unknown':row.percent+'%'}</span>
-        {!row.ended_on&&<FormDialog title={'Update '+row.subject} label="Update" outline save={f=>api('/owner/progress','POST',{
+        <div className="grow"><strong>{row.subject}{row.ended_on?' · '+t('Prior enrollment'):''}</strong><small>{t(row.mode==='estimated'?'Estimated':row.mode==='weighted'?'Weighted units':'Unknown')}{row.version?' · '+row.version:''}{row.baseline_on?' · '+t('Baseline')+' '+asDate(row.baseline_on,i18n.language):''}</small></div>
+        <span>{row.percent===null?t('Unknown'):row.percent+'%'}</span>
+        {!row.ended_on&&row.mode!=='weighted'&&row.percent!==100&&<ActionForm key={row.id+':'+row.percent} className="compact-action" button="Save coverage" save={f=>api('/owner/progress','POST',{
+          assignments:[row.id],mode:'estimated',percent:nullable(f,'percent')===null?null:num(f,'percent'),phase:row.phase==='completed'?'coverage':row.phase??'coverage',
+        })}><Input label="Estimated % (empty for unknown)" name="percent" type="number" min={0} max={100} initial={row.percent??''}/></ActionForm>}
+        {!row.ended_on&&<FormDialog title={t('Update {{subject}}',{subject:row.subject})} label="Update" outline save={f=>api('/owner/progress','POST',{
           assignments:[row.id],mode:val(f,'mode'),percent:nullable(f,'percent')===null?null:num(f,'percent'),
           completed:many(f,'completed'),phase:val(f,'phase'),correct:check(f,'correct'),revision:val(f,'revision'),baseline:nullable(f,'baseline'),
         })}>
           <Select label="Coverage mode" name="mode" initial="preserve" items={[{id:'preserve',name:'Keep verified coverage'},{id:'estimated',name:'Owner estimate'},{id:'weighted',name:'Completed weighted units'}]}/>
           <Input label="Estimated % (empty for unknown)" name="percent" type="number" min={0} max={100} initial={row.percent??''}/>
-          {data.units.some(unit=>unit.student_subject_id===row.id)&&<fieldset className="fieldset"><legend>Completed units</legend><Checklist name="completed"
-            items={data.units.filter(unit=>unit.student_subject_id===row.id).map(unit=>({id:unit.id,name:unit.title+' · weight '+unit.weight}))}
+          {data.units.some(unit=>unit.student_subject_id===row.id)&&<fieldset className="fieldset"><legend>{t("Completed units")}</legend><Checklist name="completed"
+            items={data.units.filter(unit=>unit.student_subject_id===row.id).map(unit=>({id:unit.id,name:unit.title+' · '+t('Weight')+' '+unit.weight}))}
             selected={data.units.filter(unit=>unit.student_subject_id===row.id&&unit.completed).map(unit=>unit.id)}/></fieldset>}
           <Select label="Preparation phase" name="phase" initial={row.phase??'coverage'} items={[{id:'coverage',name:'Syllabus coverage'},{id:'completed',name:'Syllabus completed'},{id:'revision',name:'Revision and practice'},{id:'exam',name:'Final exam preparation'}]}/>
           <Input label="Documented baseline date" name="baseline" type="date" initial={row.baseline_on??''} max={pkDate()}/>
@@ -159,10 +180,11 @@ function ProgressDetails() {
       </div>)}</div>:<Empty>No subjects assigned.</Empty>}
     </Panel>
     <Panel title="Revision history">{data.revision.length?<div className="list">{data.revision.map((row,index)=><div className="list-row" key={row.day+index}>
-      <div className="grow"><strong>{row.subject}</strong><p>{row.remarks}</p></div><time>{asDate(row.day)}</time></div>)}</div>:<Empty/>}</Panel>
+      <div className="grow"><strong>{row.subject}</strong><p>{row.remarks}</p></div><time>{asDate(row.day,i18n.language)}</time></div>)}</div>:<Empty/>}</Panel>
   </div>}</Load>
 }
 function BulkProgress({students}:{students:StudentsData['students']}) {
+  const {t}=useTranslation()
   const [selected,setSelected]=useState('')
   const [subject,setSubject]=useState('')
   const [version,setVersion]=useState('')
@@ -185,15 +207,15 @@ function BulkProgress({students}:{students:StudentsData['students']}) {
     }
   }}>
     <Field label="Class filter"><select value={selected} onChange={e=>{setSelected(e.target.value);setSubject('');setVersion('')}}>
-      <option value="">Choose…</option>{catalogue.data?.classes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+      <option value="">{t("Choose…")}</option>{catalogue.data?.classes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
     <Field label="Subject"><select value={subject} onChange={e=>{setSubject(e.target.value);setVersion('')}} required>
-      <option value="">Choose…</option>{subjects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+      <option value="">{t("Choose…")}</option>{subjects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
     <Checklist key={selected} name="students" items={roster}/>
-    <Field label="Coverage mode"><select value={mode} onChange={e=>setMode(e.target.value)}><option value="estimated">Owner estimate</option><option value="weighted">Weighted units</option></select></Field>
+    <Field label="Coverage mode"><select value={mode} onChange={e=>setMode(e.target.value)}><option value="estimated">{t("Owner estimate")}</option><option value="weighted">{t("Weighted units")}</option></select></Field>
     {mode==='estimated'?<Input label="Verified estimated coverage %" name="percent" type="number" min={0} max={100} required/>:<>
-      <Field label="Curriculum version"><select value={version} onChange={e=>setVersion(e.target.value)} required><option value="">Choose…</option>
+      <Field label="Curriculum version"><select value={version} onChange={e=>setVersion(e.target.value)} required><option value="">{t("Choose…")}</option>
         {versions.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
-      <fieldset className="fieldset"><legend>Completed units for all selected learners</legend><Checklist key={version} name="units"
+      <fieldset className="fieldset"><legend>{t("Completed units for all selected learners")}</legend><Checklist key={version} name="units"
         items={units.map(row=>({id:row.id,name:row.title}))}/></fieldset>
     </>}
     <Select label="Preparation phase" name="phase" initial="coverage" items={[{id:'coverage',name:'Coverage'},{id:'revision',name:'Revision'},{id:'exam',name:'Exam preparation'}]}/>
@@ -201,28 +223,31 @@ function BulkProgress({students}:{students:StudentsData['students']}) {
   </FormDialog>
 }
 function ProgressList() {
+  const {t}=useTranslation()
   const [search,setSearch]=useState('')
   const [before,setBefore]=useState('')
   const roster=useApi<StudentsData>('/owner/students?q='+encodeURIComponent(search)+'&before='+encodeURIComponent(before))
-  return <div className="stack"><PageTitle title="Syllabus & revision"><BulkProgress students={roster.data?.students??[]}/></PageTitle><Panel title="Select a student"><div className="filter-bar"><input type="search" placeholder="Search students" aria-label="Search students" value={search} onChange={e=>{setBefore('');setSearch(e.target.value)}}/></div>
+  return <div className="stack"><PageTitle title="Syllabus & revision"><BulkProgress students={roster.data?.students??[]}/></PageTitle><Panel title="Select a student"><div className="filter-bar"><input type="search" placeholder={t("Search students")} aria-label={t("Search students")} value={search} onChange={e=>{setBefore('');setSearch(e.target.value)}}/></div>
     <Load query={roster}>{data=>data.students.length?<div className="list">{data.students.map(row=><Link className="list-row" key={row.id} to={'/portal/academics/progress/'+row.id}><strong className="grow">{row.name}</strong><span>{row.class_name}</span></Link>)}
-    {data.next&&<button className="button outline" onClick={()=>setBefore(data.next??'')}>Next page</button>}</div>:<Empty/>}</Load></Panel></div>
+    {data.next&&<button className="button outline" onClick={()=>setBefore(data.next??'')}>{t("Next page")}</button>}</div>:<Empty/>}</Load></Panel></div>
 }
 function TestDetails() {
+  const {t,i18n}=useTranslation()
   const {id}=useParams()
   const query=useApi<{test:Test;results:{id:string;name:string;status:string;marks:number|null;remarks:string}[]}>('/owner/tests/'+id)
-  return <Load query={query}>{data=><div className="stack"><PageTitle title={data.test.topic} subtitle={asDate(data.test.day)+' · '+data.test.total+' total marks'}>
+  return <Load query={query}>{data=><div className="stack"><PageTitle translateTitle={false} title={data.test.topic} subtitle={asDate(data.test.day,i18n.language)+' · '+t('{{count}} total marks',{count:data.test.total})}>
     <FormDialog title="Publish physical test results" button="Confirm publish" save={()=>api('/owner/tests/'+id+'/publish','POST',{confirmed:true})}>
-      <p>Publish the verified marks and statuses to the selected students and guardians. Draft entries remain private.</p>
+      <p>{t("Publish the verified marks and statuses to the selected students and guardians. Draft entries remain private.")}</p>
     </FormDialog></PageTitle>
     <Panel title="Results"><div className="list">{data.results.map(row=><div className="list-row" key={row.id}>
       <div className="grow"><strong>{row.name}</strong><small>{row.remarks}</small></div>{row.status==='scored'?<strong>{row.marks} / {data.test.total}</strong>:<Status value={row.status}/>}
-      <FormDialog title={'Result for '+row.name} label="Record result" outline save={f=>{
+      {data.test.day<=pkDate()&&<ActionForm key={row.id+':'+row.status+':'+row.marks} className="compact-action" button="Save result" save={f=>{
         const status=val(f,'status')
         return api('/owner/tests/'+id+'/result','PUT',{studentId:row.id,status,marks:status==='scored'&&nullable(f,'marks')!==null?num(f,'marks'):null,remarks:val(f,'remarks')})
-      }}><Select label="Test status" name="status" initial={row.status} items={[{id:'pending',name:'Pending'},{id:'scored',name:'Scored'},{id:'absent',name:'Absent'},{id:'not_assessed',name:'Not assessed'}]}/>
-        <Input label="Obtained marks" name="marks" type="number" min={0} max={data.test.total} initial={row.marks??''}/>
-        <Textarea label="Remarks" name="remarks" initial={row.remarks}/></FormDialog>
+      }}><div className="form-grid"><Input label="Obtained marks" name="marks" type="number" min={0} max={data.test.total} initial={row.marks??''}/>
+        <Select label="Test status" name="status" initial={row.status==='pending'?'scored':row.status} items={[{id:'pending',name:'Pending'},{id:'scored',name:'Scored'},{id:'absent',name:'Absent'},{id:'not_assessed',name:'Not assessed'}]}/></div>
+        <details><summary>{t('Remarks')}</summary><Textarea label="Remarks" name="remarks" initial={row.remarks}/></details>
+      </ActionForm>}
     </div>)}</div></Panel></div>}</Load>
 }
 export default function Academics() {

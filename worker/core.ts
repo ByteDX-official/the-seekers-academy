@@ -24,6 +24,11 @@ export const dayMs = 86_400_000
 export const fail = (status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429, message: string): never => {
   throw new HTTPException(status, { message })
 }
+export class ValidationError extends HTTPException {
+  constructor(public readonly issues:z.ZodError['issues']) {
+    super(422,{message:issues.map(issue=>[issue.path.join('.'),issue.message].filter(Boolean).join(' — ')).join('. ')})
+  }
+}
 
 export function b64(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')
@@ -76,7 +81,7 @@ export async function json<T extends z.ZodType>(c: Ctx, schema: T): Promise<z.ou
   try {
     return schema.parse(JSON.parse(data + decoder.decode()))
   } catch (error) {
-    if (error instanceof z.ZodError) fail(422, error.issues.map(issue => [issue.path.join('.'), issue.message].filter(Boolean).join(' — ')).join('. '))
+    if (error instanceof z.ZodError) throw new ValidationError(error.issues)
     return fail(400, 'Invalid JSON')
   }
 }
