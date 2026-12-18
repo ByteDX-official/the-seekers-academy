@@ -392,3 +392,19 @@ html[lang="ur"] .eyebrow { letter-spacing: 0; }
 .homework-checks .compact-action + .compact-action { border-top: 1px solid var(--line); }
 .compact-action { padding: 8px; flex: 1 1 290px; }
 .compact-action .form-actions { justify-content: flex-start; }
+
+.profile-page { max-width: 550px; margin: 0 auto; padding: 24px 16px max(30px, env(safe-area-inset-bottom)); }
+.profile-choice { flex: 1 0 60%; text-align: start; justify-content: start; min-height: 58px; overflow-wrap: anywhere; }
+.profile-choice small { color: var(--slate); }
+.profile-row .avatar { display: grid; place-items: center; flex: 0 0 auto; }
+.family-contact { width: fit-content; min-height: 48px; }
+.focused-notice { outline: 2px solid var(--gold); outline-offset: 4px; }
+.message-preview { align-content: start; }
+.diary-entry { flex-wrap: wrap; }
+.diary-entry details { flex-basis: 100%; }
+.diary-entry .button { min-height: 46px; }
+.message-inline-preview { display: none; }
+@media (max-width: 760px) {
+  .message-inline-preview { display: block; }
+  .message-desktop-preview { display: none; }
+}

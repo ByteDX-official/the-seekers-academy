@@ -16,7 +16,7 @@ Coverage is cumulative. It uses the owner estimate or completed unit weights for
 
 All amounts are integer paisa. The anchor is the original recurring day. Short months clamp to their last day and recover the original anchor in subsequent months. The cycle ends the day before the next anchor. The due window begins on start day and is capped at cycle end. Existing invoices preserve their amount, discount and due date. Explicit or confirmed oldest-first allocations must sum to the received amount. Receipts may combine siblings and still keep individual allocations. For guardians, receipt rows include authorized children only.
 
-The owner verifies money received separately from a proof attachment. Recording creates immutable payments and allocations. Reversal appends a ledger adjustment and reopens the affected amounts. Duplicate transfer references and changed idempotency-key reuse are rejected.
+Parents pay outside the app. The Owner independently verifies money received before recording payment. Earlier proof attachments remain owner-reviewable. Recording creates immutable payments and allocations. Reversal appends a ledger adjustment and reopens the affected amounts. Duplicate transfer references and changed idempotency-key reuse are rejected.
 
 
 ## Audit refinements
@@ -25,3 +25,9 @@ The owner verifies money received separately from a proof attachment. Recording 
 - A guardian who loses their last active linked learner loses device sessions and unused invitations. A later link provides eligibility for a new invitation. An earlier partially scoped login can still view authorized siblings.
 - Invoices keep their original due dates, amounts and discounts. Cycle-offset reminders and the optional first-day-overdue reminder are calculated separately. If both fall on the same day for an invoice, the overdue reminder is emitted once. Moving across midnight uses the scheduled instant converted to Karachi time.
 - Public achievements can use a dedicated re-encoded image only when photo consent and a valid consent date have been recorded. The photo stops serving immediately on unpublish. The academy retains the actual consent documentation locally.
+
+## Study modes and absence
+
+Examination preparation exposes syllabus and chapter coverage, tests, revision and published learning. School diary support exposes recorded diary work, homework and relevant physical tests. Combined preparation exposes both. Study mode affects presentation and eligibility for new diary entries. Existing rows, enrollment dates and fee plans are preserved. A day without a school diary entry remains unrecorded.
+
+The Parent contacts the Academy to arrange leave. An approved absence is recorded directly by the Owner in attendance. Historical requests remain reviewable. Academy holidays retain their existing calendar behavior.

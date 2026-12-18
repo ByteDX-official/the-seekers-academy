@@ -104,7 +104,7 @@ function DeskPage() {
       ...desk.assignments.flatMap(row=>(JSON.parse(row.selected) as CheckRow[]).map(student=>student.id)),
       ...desk.reports.map(row=>row.student_id),
     ])
-    return <div className="stack"><PageTitle title="Academics" subtitle="Record actual learning, verify homework and publish the day’s reports."><DayChooser day={day} onChange={setDay}/>
+    return <div className="stack"><PageTitle title="Academics" subtitle="Record actual learning, verify homework and publish the day’s reports."><DayChooser day={day} onChange={setDay}/><Link className="button outline" to="/portal/school-diary">{t('School diary')}</Link>
       </PageTitle><div className="two-column"><DiaryForm key={day+':activity'} desk={desk} day={day} kind="activity"/><DiaryForm key={day+':homework'} desk={desk} day={day} kind="homework"/></div>
       <div className="two-column">
         <Panel title="Learning diary" icon={<BookOpen size={20}/>} action={<FormDialog title="Save diary template" label="Templates" outline save={f=>api('/owner/diary-templates','POST',{

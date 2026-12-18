@@ -9,10 +9,14 @@ On built localhost preview, use **Send test alert** to verify the in-app path. F
 
 The audit exercised retry, provider expiry, obsolete announcement versions and accepted-versus-read state against an injected provider response and local relational state. The same code sends real encrypted Web Push only when configured. Fee reminders use PKT Cron dates, configured cycle offsets and an independent optional first-day-overdue rule. Revision reminders and opted-in next-day physical tests are handled by the same bounded scheduler.
 
-## Owner review alerts
+## Shared devices and private messages
 
-A successful guardian payment proof or leave submission creates a private Owner event, its recipient, and configured device outbox work in the same D1 batch as the submission. Event keys incorporate the persisted proof or leave ID. Repeating the same payment proof attachment or the same leave request key reuses the original submission. The Owner badge uses a count-only request every 15 seconds while the page is visible and refetches on focus.
+Profiles on the same installation share one subscription. Each account enables or disables delivery independently. The outbox queues one job per notification and subscription, and checks that at least one current eligible profile still has delivery enabled before sending. Removing one authorized profile keeps the other profiles and their subscription available. Revoking the entire installation invalidates its credentials and deletes its subscription.
 
-The authenticated Owner feed shows the student's name and the proof reference or requested leave dates. Its review links open one exact Owner record. Push uses the generic academy message and opens the authenticated Updates screen. The guardian receives one in-app decision about their own request, even with push disabled. The setting for leave decisions controls push delivery to guardians. Files remain subject to their existing private access checks.
+The service worker renders the Academy name and a fixed, privacy-safe summary appropriate to the event. The payload omits student names, marks, payment amounts, and the Owner’s custom text. It includes an opaque reference that opens an authenticated resolver and chooses an eligible profile on the current installation. The in-app notification shows the authorized details and available translated variant. If no eligible profile remains, the app opens a safe unavailable screen. A private message can link to a published announcement or an approved file without publishing the message itself.
+
+The manifest uses the Academy’s 192 px, 512 px and maskable icons. iOS uses the Apple touch icon. The service worker uses the full-color Academy icon and a transparent Academy monochrome badge. Where supported, the installed app mirrors the active profile’s unread count. The OS has final control over status-bar and lock-screen presentation and the delivery schedule. Denied permissions, expired subscriptions, and intermittent connectivity leave the in-app feed available after sign-in and reconnection.
+
+The Owner records verified payments and authorized leave directly. Old proof and leave entries remain reviewable, and historical decisions still issue the corresponding family update. Collection and leave submission from the Parent app were retired in this release.
 
 [Web Push API](https://developer.mozilla.org/en-US/docs/Web/API/Push_API) · [Web Push on iOS and iPadOS](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)

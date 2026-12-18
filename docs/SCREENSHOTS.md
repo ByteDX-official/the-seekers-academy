@@ -6,6 +6,9 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 
 | Screen | Desktop | Mobile |
 | --- | --- | --- |
+| School diary quick marking | [Desktop](screenshots/owner-school-diary-desktop.png) | [Mobile](screenshots/owner-school-diary-mobile.png) |
+| Custom notification composer and live preview | [Desktop](screenshots/owner-composer-desktop.png) | [Mobile](screenshots/owner-composer-mobile.png) |
+| Verified payment collection | [Desktop](screenshots/owner-quick-payment-desktop.png) | [Mobile](screenshots/owner-quick-payment-mobile.png) |
 | Owner bootstrap | [Desktop](screenshots/owner-bootstrap-desktop.png) | [Mobile](screenshots/owner-bootstrap-mobile.png) |
 | Daily dashboard | [Desktop](screenshots/owner-desktop.png) | [Mobile](screenshots/owner-mobile.png) |
 | Student and family roster | [Desktop](screenshots/owner-students-desktop.png) | [Mobile](screenshots/owner-students-mobile.png) |
@@ -18,7 +21,7 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 | Student syllabus and revision | [Desktop](screenshots/owner-syllabus-desktop.png) | [Mobile](screenshots/owner-syllabus-mobile.png) |
 | Physical test results | [Desktop](screenshots/owner-physical-test-desktop.png) | [Mobile](screenshots/owner-physical-test-mobile.png) |
 | More menu | [Desktop](screenshots/owner-more-desktop.png) | [Mobile](screenshots/owner-more-mobile.png) |
-| Fees and payment proofs | [Desktop](screenshots/owner-billing-desktop.png) | [Mobile](screenshots/owner-billing-mobile.png) |
+| Fees and historical payment proofs | [Desktop](screenshots/owner-billing-desktop.png) | [Mobile](screenshots/owner-billing-mobile.png) |
 | Pending payment proof review | [Desktop](screenshots/owner-proof-review-desktop.png) | [Mobile](screenshots/owner-proof-review-mobile.png) |
 | Owner receipt | [Desktop](screenshots/owner-receipt-desktop.png) | [Mobile](screenshots/owner-receipt-mobile.png) |
 | Announcements and delivery status | [Desktop](screenshots/owner-notices-desktop.png) | [Mobile](screenshots/owner-notices-mobile.png) |
@@ -34,14 +37,16 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 
 | Screen | Desktop | Mobile |
 | --- | --- | --- |
+| School diary support | [Desktop](screenshots/parent-diary-desktop.png) | [Mobile](screenshots/parent-diary-mobile.png) |
+| Combined preparation | [Desktop](screenshots/parent-combined-desktop.png) | [Mobile](screenshots/parent-combined-mobile.png) |
 | Home | [Desktop](screenshots/parent-desktop.png) | [Mobile](screenshots/parent-mobile.png) |
 | Attendance history | [Desktop](screenshots/parent-attendance-desktop.png) | [Mobile](screenshots/parent-attendance-mobile.png) |
 | Learning and coverage | [Desktop](screenshots/parent-learning-desktop.png) | [Mobile](screenshots/parent-learning-mobile.png) |
 | Tests | [Desktop](screenshots/parent-tests-desktop.png) | [Mobile](screenshots/parent-tests-mobile.png) |
-| Fee statement and proof status | [Desktop](screenshots/parent-fees-desktop.png) | [Mobile](screenshots/parent-fees-mobile.png) |
+| Read-only fee statement | [Desktop](screenshots/parent-fees-desktop.png) | [Mobile](screenshots/parent-fees-mobile.png) |
 | Payment receipt | [Desktop](screenshots/parent-receipt-desktop.png) | [Mobile](screenshots/parent-receipt-mobile.png) |
 | Updates | [Desktop](screenshots/parent-updates-desktop.png) | [Mobile](screenshots/parent-updates-mobile.png) |
-| Profile and leave | [Desktop](screenshots/parent-profile-desktop.png) | [Mobile](screenshots/parent-profile-mobile.png) |
+| Profile and preferences | [Desktop](screenshots/parent-profile-desktop.png) | [Mobile](screenshots/parent-profile-mobile.png) |
 | Urdu home | [Desktop](screenshots/parent-urdu-desktop.png) | [Mobile](screenshots/parent-urdu-mobile.png) |
 | Urdu learning | [Desktop](screenshots/parent-urdu-learning-desktop.png) | [Mobile](screenshots/parent-urdu-learning-mobile.png) |
 | Urdu fees | [Desktop](screenshots/parent-urdu-fees-desktop.png) | [Mobile](screenshots/parent-urdu-fees-mobile.png) |
@@ -55,6 +60,8 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 
 | Screen | Desktop | Mobile |
 | --- | --- | --- |
+| School diary support | [Desktop](screenshots/student-diary-desktop.png) | [Mobile](screenshots/student-diary-mobile.png) |
+| Combined preparation | [Desktop](screenshots/student-combined-desktop.png) | [Mobile](screenshots/student-combined-mobile.png) |
 | Home | [Desktop](screenshots/student-desktop.png) | [Mobile](screenshots/student-mobile.png) |
 | Attendance | [Desktop](screenshots/student-attendance-desktop.png) | [Mobile](screenshots/student-attendance-mobile.png) |
 | Study | [Desktop](screenshots/student-study-desktop.png) | [Mobile](screenshots/student-study-mobile.png) |
@@ -67,6 +74,7 @@ The gallery shows a built local Worker running against isolated fictional D1 rec
 
 | Screen | Desktop | Mobile |
 | --- | --- | --- |
+| Shared-phone profile switcher | [Desktop](screenshots/shared-profiles-desktop.png) | [Mobile](screenshots/shared-profiles-mobile.png) |
 | Welcome and reduced-motion fallback | [Desktop](screenshots/public-welcome-desktop.png) | [Mobile](screenshots/public-welcome-mobile.png) |
 | Academy profile | [Desktop](screenshots/public-desktop.png) | [Mobile](screenshots/public-mobile.png) |
 | Code Minor | [Desktop](screenshots/code-minor-desktop.png) | [Mobile](screenshots/code-minor-mobile.png) |

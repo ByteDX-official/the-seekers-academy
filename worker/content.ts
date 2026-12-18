@@ -12,13 +12,15 @@ notices.use('*',async(c,next)=>{requireRole(c,'owner','parent','student');await 
 notices.get('/',async c=>{
   const user=c.get('session')
   const before=cursor(c)
+  const selected=c.req.query('notice')
+  const id=selected?key.parse(selected):null
   const rows=await db(c).all<{page:string}>(`SELECT a.id,a.title,a.body,a.link,a.attachment_id,a.pinned,a.promotional,a.published_at,a.version,
     (SELECT json_group_array(cl.name) FROM announcement_targets at JOIN classes cl ON cl.id=at.class_id WHERE at.announcement_id=a.id) targets,
     (r.version=a.version AND r.read_at IS NOT NULL) acknowledged,
     a.pinned||printf('%015d',a.published_at)||a.id page FROM announcements a
     LEFT JOIN announcement_reads r ON r.announcement_id=a.id AND r.user_id=?
-    WHERE a.status='published' AND (?='' OR a.pinned||printf('%015d',a.published_at)||a.id<?)
-    ORDER BY a.pinned DESC,a.published_at DESC,a.id DESC LIMIT 41`,user.id,before,before)
+    WHERE a.status='published' AND (? IS NULL OR a.id=?) AND (?='' OR a.pinned||printf('%015d',a.published_at)||a.id<?)
+    ORDER BY a.pinned DESC,a.published_at DESC,a.id DESC LIMIT 41`,user.id,id,id,before,before)
   return c.json({rows:rows.slice(0,40),next:rows.length===41?rows[39].page:null})
 })
 notices.post('/:id/read',async c=>{

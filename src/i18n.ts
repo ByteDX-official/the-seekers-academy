@@ -1,4 +1,5 @@
 import i18n from 'i18next'
+import { newRomanUrdu, newUrdu } from "./locales/predeployment"
 import { romanUrdu } from './locales/roman-urdu'
 import { urduRefinements } from './locales/urdu-refinements'
 import { initReactI18next } from 'react-i18next'
@@ -119,7 +120,7 @@ const ur: Record<string,string> = {
 }
 const stored=localStorage.getItem('academy-language')
 void i18n.use(initReactI18next).init({
-  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements}},'ur-Latn':{translation:romanUrdu}},
+  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements,...newUrdu}},'ur-Latn':{translation:{...romanUrdu,...newRomanUrdu}}},
   supportedLngs:['en','ur','ur-Latn'],load:'currentOnly',
   lng:stored==='ur'||stored==='ur-Latn'?stored:'en',fallbackLng:'en',interpolation:{escapeValue:false},keySeparator:false,nsSeparator:false,
 })

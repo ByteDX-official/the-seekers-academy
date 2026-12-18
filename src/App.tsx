@@ -12,6 +12,8 @@ const Public=lazy(()=>import('./Public'))
 const Access=lazy(()=>import('./Access'))
 const Owner=lazy(()=>import('./Owner'))
 const Family=lazy(()=>import('./Family'))
+const Profiles=lazy(()=>import('./Profiles'))
+const OpenUpdate=lazy(()=>import('./Profiles').then(module=>({default:module.OpenUpdate})))
 const Receipt=lazy(()=>import('./Receipt'))
 
 class Boundary extends Component<{children:ReactNode},{error:boolean}> {
@@ -39,8 +41,13 @@ function Shell({user}:{user:Account}) {
   const {t,i18n}=useTranslation()
   const navigate=useNavigate()
   const location=useLocation()
-  const alerts=useApi<{unread:number}>('/notifications/unread',true,user.role==='owner'?15_000:undefined)
-  const nav=user.role==='owner'?ownerNav:relativeNav
+  const alerts=useApi<{unread:number}>('/notifications/unread',true,user.role==='owner'?15_000:30_000)
+  const nav=user.role==='owner'?ownerNav:user.role==='parent'?
+    relativeNav.filter(row=>row.name!=='Tests'&&row.name!=='Profile').concat({path:'/portal/fees',name:'Fees',icon:ClipboardList}):relativeNav
+  useEffect(()=>{
+    if(alerts.data?.unread) void navigator.setAppBadge?.(alerts.data.unread).catch(()=>{})
+    else void navigator.clearAppBadge?.().catch(()=>{})
+  },[alerts.data?.unread])
   const [signoutError,setSignoutError]=useState('')
   const shellRole=t(user.role==='owner'?'Owner portal':user.role==='parent'?'Parent portal':'Student portal')
   const current=nav.find(row=>row.end?location.pathname===row.path:location.pathname.startsWith(row.path))
@@ -53,11 +60,6 @@ function Shell({user}:{user:Account}) {
   async function logout() {
     try {
       await api('/auth/logout','POST')
-      try {
-        const reg=await navigator.serviceWorker?.getRegistration()
-        const sub=await reg?.pushManager.getSubscription()
-        await sub?.unsubscribe()
-      } catch { /* server revocation already succeeded */ }
       sessionStorage.removeItem('academy-child')
       sessionChanged()
       navigate('/',{replace:true})
@@ -76,12 +78,13 @@ function Shell({user}:{user:Account}) {
         <div className="mobile-brand"><Brand compact/></div>
         <div className="top-actions">
           <Link className="icon-button notification-button" aria-label={t('Notifications')+(alerts.data?.unread?' · '+t('Unread notifications: {{count}}',{count:alerts.data.unread}):'')} to="/portal/updates"><Bell size={21}/>{Boolean(alerts.data?.unread)&&<i aria-hidden="true"/>}</Link>
+          {user.role!=='owner'?<Link className="avatar avatar-button" aria-label={t('Profiles on this phone')+' · '+initials(user.name)} to="/profiles">{initials(user.name)}</Link>:
           <DialogBox title={shellRole} trigger={<button className="avatar avatar-button" aria-label={t('Profile')+' · '+initials(user.name)}>{initials(user.name)}</button>}>
             {close=><div className="stack"><div><strong>{user.name}</strong><p className="muted">{shellRole}</p></div>
               <Link className="button outline" to={user.role==='owner'?'/portal/settings':'/portal/profile'} onClick={close}><Settings size={18}/>{t('Settings')}</Link>
               {signoutError&&<Alert error>{signoutError}</Alert>}<button className="button danger" onClick={()=>void logout()}><LogOut size={18}/>{t('Sign out')}</button>
             </div>}
-          </DialogBox>
+          </DialogBox>}
         </div>
       </header>
       <main id="content" className="content" tabIndex={-1}><Outlet/></main>
@@ -91,7 +94,7 @@ function Shell({user}:{user:Account}) {
 }
 function Protected() {
   const session=useAccount()
-  return <Load query={session}>{data=>data.user?<Shell user={data.user}/>:<Navigate to="/access" replace/>}</Load>
+  return <Load query={session}>{data=>data.user?<Shell key={data.scope} user={data.user}/>:<Navigate to={data.sharedDevice?'/profiles':'/access'} replace/>}</Load>
 }
 function Portal() {
   const session=useAccount()
@@ -153,6 +156,8 @@ export function App() {
         <Route path="/academy" element={<Public profile/>}/>
         <Route path="/code-minor" element={<Public code/>}/>
         <Route path="/access" element={<Access mode="access"/>}/>
+        <Route path="/profiles" element={<Profiles/>}/>
+        <Route path="/open-update" element={<OpenUpdate/>}/>
         <Route path="/setup" element={<Access mode="setup"/>}/>
         <Route path="/activate" element={<Access mode="activate"/>}/>
         <Route path="/recover" element={<Access mode="recover"/>}/>

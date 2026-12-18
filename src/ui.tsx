@@ -5,7 +5,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { ApiError, invalidate } from './api'
+import { ApiError, invalidate, useAccount } from './api'
 import { pkDate } from '../shared/calendar'
 import type { JoiningPrecision } from '../shared/domain'
 import type { TFunction } from 'i18next'
@@ -98,7 +98,8 @@ export function FileField({label='File',name='file',imagesOnly=false,onChange}:{
 }
 export function Attachment({id}:{id?:string|null}) {
   const {t}=useTranslation()
-  return id?<a className="button outline compact-button" href={'/api/files/'+encodeURIComponent(id)}><ArrowDownToLine size={16}/>{t('Open attachment')}</a>:null
+  const profile=useAccount().data?.scope
+  return id?<a className="button outline compact-button" href={'/api/files/'+encodeURIComponent(id)+(profile?'?profile='+encodeURIComponent(profile):'')}><ArrowDownToLine size={16}/>{t('Open attachment')}</a>:null
 }
 export function DialogBox({title,trigger,children}:{title:string;trigger:ReactNode;children:(close:()=>void)=>ReactNode}) {
   const [open,setOpen]=useState(false)

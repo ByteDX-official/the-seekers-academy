@@ -1,11 +1,13 @@
 import { buildPushPayload } from '@block65/webcrypto-web-push'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { inboxDestination, notificationRoute, pushMessage } from '../shared/notifications'
+import { activeProfileSql, selectProfile } from './auth'
 import { key } from '../shared/domain'
 import { cursor, db, fail, from64, digest, json, now, requireRole, uid } from './core'
 import type { AppContext, Ctx, Env } from './core'
 
-type Audience = 'family' | 'learning' | 'announcement' | 'self' | 'owner'
+type Audience = 'family' | 'learning' | 'announcement' | 'self' | 'owner' | 'custom' | 'payment'
 type Event = {
   eventKey: string; kind: string; title: string; body: string; path: string; audience: Audience;
   studentId?: string; reference?: string; push?: boolean; userId?: string; sessionId?:string; guard?: { sql: string; params: unknown[] };
@@ -22,6 +24,14 @@ export function alert(c: Ctx | Env, event: Event) {
       eligible="u.role='owner'"; args=[]; break
     case 'self':
       eligible='u.id=?'; args=[event.userId]; break
+    case 'payment':
+      eligible=`u.role='parent' AND EXISTS(SELECT 1 FROM payment_allocations pa JOIN fee_invoices fi ON fi.id=pa.invoice_id
+        JOIN students s ON s.id=fi.student_id AND s.status='active'
+        JOIN guardian_student_links gl ON gl.student_id=s.id WHERE pa.payment_id=? AND gl.guardian_id=u.id)`
+      args=[event.reference]; break
+    case 'custom':
+      eligible=`EXISTS(SELECT 1 FROM custom_messages m WHERE m.id=? AND ${customAudienceSql})`
+      args=[event.reference]; break
     case 'announcement':
       eligible=`EXISTS(SELECT 1 FROM announcements a WHERE a.id=? AND (a.promotional=0 OR u.promotional=1)
         AND (NOT EXISTS(SELECT 1 FROM announcement_targets at WHERE at.announcement_id=a.id) OR EXISTS(
@@ -45,13 +55,34 @@ export function alert(c: Ctx | Env, event: Event) {
       WHERE n.id=? AND u.status='active' AND (${eligible})`,noticeId,...args),
   ]
   if(env.PUSH_ENABLED==='true' && event.push!==false) statements.push(database.stmt(`INSERT INTO outbox_jobs(id,notification_id,subscription_id,available_at)
-    SELECT lower(hex(randomblob(16))),r.notification_id,p.id,? FROM notification_recipients r
-    JOIN device_sessions d ON d.user_id=r.user_id JOIN push_subscriptions p ON p.session_id=d.id
-    WHERE r.notification_id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>? AND (? IS NULL OR d.id=?)`,
-    time,noticeId,time,time,event.sessionId??null,event.sessionId??null))
+    SELECT lower(hex(randomblob(16))),?,p.id,? FROM (
+      SELECT sub.id FROM notification_recipients r JOIN device_sessions d ON d.user_id=r.user_id
+      JOIN push_subscriptions sub ON sub.session_id=d.id
+      WHERE r.notification_id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>? AND (? IS NULL OR d.id=?)
+      UNION
+      SELECT sub.id FROM notification_recipients r JOIN device_sessions d ON d.user_id=r.user_id
+      JOIN installation_profiles ip ON ip.session_id=d.id AND ip.push_enabled=1
+      JOIN installation_subscriptions sub ON sub.installation_id=ip.installation_id
+      WHERE r.notification_id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>? AND (? IS NULL OR d.id=?)
+    ) p`,noticeId,time,noticeId,time,time,event.sessionId??null,event.sessionId??null,noticeId,time,time,event.sessionId??null,event.sessionId??null))
   return statements
 }
 
+// A guardian matches through an explicitly linked active child, never through family membership alone.
+export const customAudienceSql=`u.status='active' AND u.role IN ('parent','student') AND
+  (m.optional=0 OR u.promotional=1) AND (json_extract(m.audience,'$.role') IN ('everyone',u.role))
+  AND (json_array_length(m.audience,'$.parents')=0 OR u.id IN (SELECT value FROM json_each(m.audience,'$.parents')))
+  AND EXISTS(
+    SELECT 1 FROM students s JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
+    WHERE s.status='active' AND (
+      (u.role='student' AND u.id=s.user_id AND s.portal_enabled=1) OR
+      (u.role='parent' AND EXISTS(SELECT 1 FROM guardian_student_links gl WHERE gl.student_id=s.id AND gl.guardian_id=u.id))
+    )
+    AND (json_array_length(m.audience,'$.classes')=0 OR e.class_id IN (SELECT value FROM json_each(m.audience,'$.classes')))
+    AND (json_array_length(m.audience,'$.batches')=0 OR e.batch_id IN (SELECT value FROM json_each(m.audience,'$.batches')))
+    AND (json_array_length(m.audience,'$.students')=0 OR s.id IN (SELECT value FROM json_each(m.audience,'$.students')))
+    AND (json_array_length(m.audience,'$.families')=0 OR s.family_id IN (SELECT value FROM json_each(m.audience,'$.families')))
+  )`
 // Owner review events carry a student ID for context but are never family events.
 const recipientScope=`AND (
   (n.owner_only=1 AND EXISTS(SELECT 1 FROM users a WHERE a.id=r.user_id AND a.role='owner' AND a.status='active'))
@@ -69,10 +100,10 @@ export function trustedEndpoint(value: string) {
         || /^(?:[a-z0-9-]+\.)+notify\.windows\.com$/u.test(url.hostname))
   } catch { return false }
 }
-export function makePush(env:Env, endpoint:string, p256dh:string, auth:string, topic?:string) {
+export function makePush(env:Env, endpoint:string, p256dh:string, auth:string, topic?:string, notice?:string, kind?:string) {
   if(!trustedEndpoint(endpoint) || !env.VAPID_SUBJECT || !env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) throw new Error('Push configuration unavailable')
   return buildPushPayload({
-    data: JSON.stringify({ title:'The Seeker’s Academy', body:'You have a new academy update.', path:'/portal/updates' }),
+    data: JSON.stringify({ title:'The Seeker’s Academy', body:pushMessage(kind), kind, path:notificationRoute,notice }),
     options: { ttl: 3600, urgency: 'normal', ...(topic?{topic}:{}) },
   }, { endpoint, expirationTime:null, keys:{p256dh,auth} }, {
     subject:env.VAPID_SUBJECT, publicKey:env.VAPID_PUBLIC_KEY, privateKey:env.VAPID_PRIVATE_KEY,
@@ -90,11 +121,17 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
       (state='queued' AND available_at<=?) OR (state='attempting' AND lease_until<=?)
       ORDER BY available_at LIMIT 3) RETURNING id,attempts,subscription_id,notification_id`,time+120_000,lease,time,time)
   for (const job of jobs) {
-    const sub=await database.one<{endpoint:string;p256dh:string;auth:string}>(`SELECT p.endpoint,p.p256dh,p.auth
-      FROM push_subscriptions p JOIN device_sessions d ON d.id=p.session_id JOIN users u ON u.id=d.user_id
+    const sub=await database.one<{endpoint:string;p256dh:string;auth:string;kind:string}>(`SELECT p.endpoint,p.p256dh,p.auth,n.kind
+      FROM (
+        SELECT p.id,p.endpoint,p.p256dh,p.auth,p.session_id FROM push_subscriptions p WHERE p.id=?1
+        UNION ALL
+        SELECT p.id,p.endpoint,p.p256dh,p.auth,ip.session_id FROM installation_subscriptions p
+          JOIN installation_profiles ip ON ip.installation_id=p.installation_id AND ip.push_enabled=1 WHERE p.id=?1
+      ) p JOIN device_sessions d ON d.id=p.session_id JOIN users u ON u.id=d.user_id
       JOIN notification_recipients r ON r.user_id=u.id JOIN notifications n ON n.id=r.notification_id
-      WHERE p.id=? AND n.id=? AND d.revoked_at IS NULL AND d.expires_at>? AND d.idle_until>? AND u.status='active'
+      WHERE n.id=?2 AND ${activeProfileSql}
       ${recipientScope}
+      AND (n.kind<>'custom' OR EXISTS(SELECT 1 FROM custom_messages m WHERE m.id=n.reference_id AND (m.optional=0 OR u.promotional=1)))
       AND (n.kind<>'fee' OR EXISTS(SELECT 1 FROM fee_invoices i WHERE i.id=n.reference_id AND i.paid<i.amount))
       AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published'
         AND n.event_key='announcement:'||a.id||':'||a.version AND (a.promotional=0 OR u.promotional=1)
@@ -109,11 +146,14 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
     if (sub && trustedEndpoint(sub.endpoint) && job.attempts<=5) {
       try {
         const topic=(await digest(job.notification_id)).slice(0,32)
-        const request=await makePush(env,sub.endpoint,sub.p256dh,sub.auth,topic)
+        const request=await makePush(env,sub.endpoint,sub.p256dh,sub.auth,topic,job.notification_id,sub.kind)
         const result=await send(sub.endpoint,{...request,redirect:'manual',signal:AbortSignal.timeout(8000)})
         status=result.status
         state=result.ok?'accepted':(status===429 || status>=500)?'queued':'failed'
-        if (status===404 || status===410) await database.run('DELETE FROM push_subscriptions WHERE id=?',job.subscription_id)
+        if (status===404 || status===410) await database.batch([
+          database.stmt('DELETE FROM push_subscriptions WHERE id=?',job.subscription_id),
+          database.stmt('DELETE FROM installation_subscriptions WHERE id=?',job.subscription_id),
+        ])
       } catch { state='queued' }
       if(state==='queued' && job.attempts>=5) state='failed'
     }
@@ -123,43 +163,83 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
 }
 
 export const alerts=new Hono<AppContext>()
-alerts.use('*',async(c,next)=>{requireRole(c,'owner','parent','student');await next()})
-const scope=`${recipientScope}
+
+export const notificationScope=`${recipientScope}
   AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published' AND n.event_key='announcement:'||a.id||':'||a.version
     AND (a.promotional=0 OR EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.promotional=1))))`
 async function unreadCount(c:Ctx) {
+  const user=requireRole(c,'owner','parent','student')
   const row=await db(c).one<{total:number}>(`SELECT COUNT(*) total FROM notification_recipients r JOIN notifications n ON n.id=r.notification_id
-    WHERE r.user_id=? AND r.read_at IS NULL ${scope}`,c.get('session').id)
+    WHERE r.user_id=? AND r.read_at IS NULL ${notificationScope}`,user.id)
   return row?.total??0
 }
 alerts.get('/unread',async c=>c.json({unread:await unreadCount(c)}))
 alerts.get('/',async c=>{
+  const user=requireRole(c,'owner','parent','student')
   const before=cursor(c)
-  const rows=await db(c).all<{page:string}>(`SELECT n.id,n.kind,n.title,n.body,n.path,n.student_id,n.created_at,r.read_at,n.owner_only,
+  const variant='$."'+user.language+'"'
+  const rows=await db(c).all<{page:string}>(`SELECT n.id,n.kind,COALESCE(json_extract(m.variants,?||'.title'),n.title) title,
+    COALESCE(json_extract(m.variants,?||'.body'),n.body) body,m.category,m.attachment_id,m.announcement_id,n.path,n.student_id,n.created_at,r.read_at,n.owner_only,
     CASE WHEN n.owner_only=1 THEN (SELECT u.name FROM students s JOIN users u ON u.id=s.user_id WHERE s.id=n.student_id) END student_name,
     printf('%015d',n.created_at)||n.id page
     FROM notification_recipients r JOIN notifications n ON n.id=r.notification_id
-    WHERE r.user_id=? ${scope} AND (?='' OR printf('%015d',n.created_at)||n.id<?)
-    ORDER BY n.created_at DESC,n.id DESC LIMIT 41`,c.get('session').id,before,before)
+    LEFT JOIN custom_messages m ON n.kind='custom' AND m.id=n.reference_id
+    WHERE r.user_id=? ${notificationScope} AND (?='' OR printf('%015d',n.created_at)||n.id<?)
+    ORDER BY n.created_at DESC,n.id DESC LIMIT 41`,variant,variant,user.id,before,before)
   return c.json({rows:rows.slice(0,40),next:rows.length===41?rows[39].page:null,unread:await unreadCount(c)})
 })
 alerts.post('/:id/read',async c=>{
   const id=key.parse(c.req.param('id'))
-  const user=c.get('session').id
+  const user=requireRole(c,'owner','parent','student').id
   const result=await db(c).run(`UPDATE notification_recipients SET read_at=COALESCE(read_at,?) WHERE user_id=? AND notification_id=?
-    AND EXISTS(SELECT 1 FROM notifications n JOIN notification_recipients r ON r.notification_id=n.id WHERE n.id=? AND r.user_id=? ${scope})`,now(),user,id,id,user)
+    AND EXISTS(SELECT 1 FROM notifications n JOIN notification_recipients r ON r.notification_id=n.id WHERE n.id=? AND r.user_id=? ${notificationScope})`,now(),user,id,id,user)
   if(!result.meta.changes) fail(404,'Notification unavailable')
   return c.json({ok:true})
 })
+alerts.post('/open',async c=>{
+  const {id}=await json(c,z.object({id:key}))
+  const current=c.get('session')
+  const device=c.get('installation')
+  const time=now()
+  const found=await db(c).one<{sessionId:string;role:'owner'|'parent'|'student';path:string;student_id:string|null;user_id:string;announcement_id:string|null}>(`
+    SELECT d.id sessionId,u.role,n.path,n.student_id,u.id user_id,CASE WHEN n.kind='announcement' THEN n.reference_id END announcement_id FROM notification_recipients r
+    JOIN notifications n ON n.id=r.notification_id JOIN users u ON u.id=r.user_id
+    JOIN device_sessions d ON d.user_id=u.id LEFT JOIN installation_profiles ip ON ip.session_id=d.id
+    WHERE n.id=? AND (d.id=? OR (ip.installation_id=? AND u.role IN ('parent','student')))
+      AND ${activeProfileSql} ${notificationScope}
+    ORDER BY (d.id=?) DESC,d.id LIMIT 1`,id,current?.sessionId??null,device??null,time,time,current?.sessionId??null)
+  if(!found || (found.sessionId!==current?.sessionId && !await selectProfile(c,found.sessionId,id))) {
+    return fail(404,'Notification unavailable')
+  }
+  await db(c).run('UPDATE notification_recipients SET read_at=COALESCE(read_at,?) WHERE notification_id=? AND user_id=?',now(),id,found.user_id)
+  return c.json({path:found.announcement_id?notificationRoute+'?announcement='+encodeURIComponent(found.announcement_id):inboxDestination(found.path,found.role,found.student_id)})
+})
 export const push=new Hono<AppContext>()
 push.use('*',async(c,next)=>{requireRole(c,'owner','parent','student');await next()})
-push.get('/config',c=>c.json({enabled:c.env.PUSH_ENABLED==='true' && Boolean(c.env.VAPID_PUBLIC_KEY),publicKey:c.env.PUSH_ENABLED==='true'?c.env.VAPID_PUBLIC_KEY:null}))
+push.get('/config',c=>c.json({enabled:c.env.PUSH_ENABLED==='true' && Boolean(c.env.VAPID_PUBLIC_KEY),publicKey:c.env.PUSH_ENABLED==='true'?c.env.VAPID_PUBLIC_KEY:null,sharedDevice:Boolean(c.get('installation'))}))
 push.put('/subscription',async c=>{
   if(c.env.PUSH_ENABLED!=='true') fail(409,'Push is disabled. Your in-app updates are available.')
   const data=await json(c,z.object({endpoint:z.string().max(2048).refine(trustedEndpoint,'Unsupported push provider'),
     keys:z.object({p256dh:z.string().regex(/^B[A-Za-z0-9_-]{86}$/u),auth:z.string().regex(/^[A-Za-z0-9_-]{22}$/u)})}))
   try { await crypto.subtle.importKey('raw',from64(data.keys.p256dh),{name:'ECDH',namedCurve:'P-256'},false,[]) }
   catch { fail(422,'Invalid subscription key') }
+  const device=c.get('installation')
+  if(device) {
+    const result=await db(c).batch([
+      db(c).stmt(`INSERT INTO installation_subscriptions
+        SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM push_subscriptions WHERE endpoint=?)
+        ON CONFLICT(installation_id) DO UPDATE SET endpoint=excluded.endpoint,p256dh=excluded.p256dh,auth=excluded.auth`,
+        uid(),device,data.endpoint,data.keys.p256dh,data.keys.auth,now(),data.endpoint),
+      db(c).stmt(`UPDATE installation_profiles SET push_enabled=1 WHERE session_id=?
+        AND EXISTS(SELECT 1 FROM installation_subscriptions WHERE installation_id=? AND endpoint=?)`,
+        c.get('session').sessionId,device,data.endpoint),
+    ])
+    if(!result[0].meta.changes) return fail(409,'This push subscription belongs to another browser profile.')
+    return c.json({ok:true})
+  }
+  if(await db(c).one('SELECT id FROM installation_subscriptions WHERE endpoint=?',data.endpoint)) {
+    return fail(409,'This push subscription belongs to another browser profile.')
+  }
   await db(c).batch([
     db(c).stmt('DELETE FROM push_subscriptions WHERE session_id=? AND endpoint<>?',c.get('session').sessionId,data.endpoint),
     db(c).stmt(`INSERT INTO push_subscriptions VALUES(?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
@@ -170,7 +250,8 @@ push.put('/subscription',async c=>{
   return c.json({ok:true})
 })
 push.delete('/subscription',async c=>{
-  await db(c).run('DELETE FROM push_subscriptions WHERE session_id=?',c.get('session').sessionId)
+  if(c.get('installation')) await db(c).run('UPDATE installation_profiles SET push_enabled=0 WHERE session_id=?',c.get('session').sessionId)
+  else await db(c).run('DELETE FROM push_subscriptions WHERE session_id=?',c.get('session').sessionId)
   return c.json({ok:true})
 })
 push.post('/test',async c=>{

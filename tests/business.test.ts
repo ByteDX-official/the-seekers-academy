@@ -4,15 +4,16 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import { alert, runOutbox } from '../worker/alerts'
-import { b64 } from '../worker/core'
+import { b64, digest } from '../worker/core'
+import worker from '../worker/index'
 import type { Env } from '../worker/core'
 import { feeReminders, reconcile } from '../worker/fees'
 import { romanUrdu } from '../src/locales/roman-urdu'
 
-function testDatabase(includeAcceptance=true) {
+function testDatabase(lastMigration=8) {
   const sql=new DatabaseSync(':memory:')
   for(const file of readdirSync('migrations').filter(file=>file.endsWith('.sql')).sort()) {
-    if(includeAcceptance||!file.startsWith('0007')) sql.exec(readFileSync('migrations/'+file,'utf8'))
+    if(Number(file.slice(0,4))<=lastMigration) sql.exec(readFileSync('migrations/'+file,'utf8'))
   }
   function prepare(query:string) {
     return {bind(...values:SQLInputValue[]) {
@@ -37,14 +38,14 @@ function testDatabase(includeAcceptance=true) {
     ('owner','owner','Example owner','en',0),('parent','parent','Example parent','ur',0),('student','student','Example student','en',0);
     INSERT INTO families VALUES('family','Example household');
     INSERT INTO students(id,user_id,family_id,reference,joined_on,baseline_on,status) VALUES('child','student','family','EXAMPLE-1','2027-12-31',NULL,'active');
-    INSERT INTO guardians VALUES('parent',0);
+    INSERT INTO guardians(user_id,verified_at) VALUES('parent',0);
     INSERT INTO guardian_student_links VALUES('parent','child',0);`)
   return {sql,env:{DB,PUSH_ENABLED:'false'} as Env}
 }
 
 describe('owner acceptance migration and localization',()=>{
   it('upgrades the previous schema while preserving passkeys, active sessions, enrollments, and original dates',()=>{
-    const {sql}=testDatabase(false)
+    const {sql}=testDatabase(6)
     try {
       sql.exec(`INSERT INTO passkeys(id,user_id,public_key,counter,transports) VALUES('fictional-key','owner','fictional-public-key',1,'[]');
         INSERT INTO device_sessions VALUES('owner-session','owner-digest','owner','Fictional laptop',0,0,9999999999999,9999999999999,0,NULL);
@@ -63,6 +64,42 @@ describe('owner acceptance migration and localization',()=>{
       expect(sql.prepare("SELECT COALESCE(display_language,language) language FROM users WHERE id='parent'").get()).toEqual({language:'ur-Latn'})
       expect(()=>sql.exec("UPDATE users SET display_language='other' WHERE id='parent'")).toThrow()
       expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {sql.close()}
+  })
+  it('preserves the 0007 rows and credentials when adding shared profiles and study modes',async()=>{
+    const {sql,env}=testDatabase(7)
+    try {
+      sql.exec(`INSERT INTO passkeys(id,user_id,public_key,counter,transports) VALUES('example-key','owner','fictional-public-key',7,'[]');
+        INSERT INTO device_sessions VALUES('owner-session','owner-digest','owner','Fictional laptop',0,0,9999999999999,9999999999999,0,NULL);
+        INSERT INTO device_sessions VALUES('parent-session','parent-digest','parent','Fictional phone',0,0,9999999999999,9999999999999,NULL,NULL);
+        INSERT INTO student_enrollments VALUES('enrollment','child','grade-10',NULL,'2027-12-31',NULL);
+        INSERT INTO fee_plans VALUES('child',31,10,540000,0,'2027-12-31',NULL);
+        INSERT INTO attendance_sessions VALUES('2027-12-31','14:00','18:00','14:30');
+        INSERT INTO attendance_records(day,student_id,status,marked_at,actor) VALUES('2027-12-31','child','present',123,'owner');
+        INSERT INTO notifications(id,event_key,kind,title,body,path,created_at) VALUES('old-notice','old-event','test','Example','Example','/portal/updates',0);
+        INSERT INTO notification_recipients VALUES('old-notice','parent',5);
+        INSERT INTO audit_logs VALUES('old-audit','owner','test','student','child',0);
+        UPDATE users SET display_language='ur-Latn' WHERE id='parent';`)
+      const legacyCredentials={owner:'o'.repeat(43),parent:'p'.repeat(43)}
+      for(const [profile,credential] of Object.entries(legacyCredentials)) {
+        sql.prepare('UPDATE device_sessions SET digest=? WHERE id=?').run(await digest(credential),profile+'-session')
+      }
+      const tables=['users','passkeys','device_sessions','student_enrollments','guardians','guardian_student_links','fee_plans',
+        'attendance_records','notifications','notification_recipients','audit_logs']
+      const before=tables.map(table=>sql.prepare('SELECT '+(table==='guardians'?'user_id,verified_at':'*')+' FROM '+table+' ORDER BY rowid').all())
+      sql.exec(readFileSync('migrations/0008_predeployment.sql','utf8'))
+      expect(tables.map(table=>sql.prepare('SELECT '+(table==='guardians'?'user_id,verified_at':'*')+' FROM '+table+' ORDER BY rowid').all())).toEqual(before)
+      expect(sql.prepare('SELECT study_mode,portal_enabled FROM students').get()).toEqual({study_mode:'exam',portal_enabled:1})
+      expect(sql.prepare('SELECT COUNT(*) total FROM installations').get()).toEqual({total:0})
+      expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+      Object.assign(env,{APP_ORIGIN:'http://localhost:5173',APP_ENV:'development'})
+      for(const [role,credential] of Object.entries(legacyCredentials)) {
+        const response=await worker.fetch(new Request(env.APP_ORIGIN+'/api/auth/session',{
+          headers:{Cookie:'academy-local='+credential},
+        }),env,{} as ExecutionContext)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({user:{role},scope:role+'-session',sharedDevice:false,needsSetup:false})
+      }
     } finally {sql.close()}
   })
   it('keeps Roman Urdu labels in Latin script, with all message placeholders intact',()=>{
@@ -136,6 +173,38 @@ describe('leased Web Push provider adapter',()=>{
       await runOutbox(env,send)
       expect(send).toHaveBeenCalledTimes(1)
       expect(send.mock.calls[0][0]).toBe('https://fcm.googleapis.com/fcm/send/fictional-owner')
+    } finally {sql.close()}
+  })
+  it('queues one push for two authorized recipients on one phone and retains the remaining profile when one is removed',async()=>{
+    const {sql,env}=testDatabase()
+    try {
+      const vapid=pushKeys(),browser=pushKeys()
+      Object.assign(env,{PUSH_ENABLED:'true',VAPID_SUBJECT:'mailto:test@example.invalid',
+        VAPID_PUBLIC_KEY:vapid.publicKey,VAPID_PRIVATE_KEY:vapid.privateKey})
+      const expires=Date.now()+300000
+      const session=sql.prepare("INSERT INTO device_sessions VALUES(?,?,?,'Fictional phone',0,0,?,?,NULL,NULL)")
+      for(const id of ['student','parent']) session.run(id+'-session',id+'-digest',id,expires,expires)
+      sql.exec(`INSERT INTO installations(id,digest,active_session_id,created_at) VALUES('phone','phone-digest','student-session',0);
+        INSERT INTO installation_profiles VALUES('parent-session','phone',1),('student-session','phone',1);`)
+      sql.prepare("INSERT INTO installation_subscriptions VALUES('phone-sub','phone','https://fcm.googleapis.com/fcm/send/fictional',?,?,0)")
+        .run(browser.publicKey,b64(randomBytes(16)))
+      const event={eventKey:'shared-daily',kind:'learning',title:'School diary updated',body:'Fictional report',
+        path:'/portal/learning',audience:'learning' as const,studentId:'child'}
+      await env.DB.batch(alert(env,event))
+      await env.DB.batch(alert(env,event))
+      expect(sql.prepare('SELECT user_id FROM notification_recipients ORDER BY user_id').all()).toEqual([{user_id:'parent'},{user_id:'student'}])
+      expect(sql.prepare('SELECT subscription_id FROM outbox_jobs').all()).toEqual([{subscription_id:'phone-sub'}])
+      sql.exec("UPDATE device_sessions SET revoked_at=1 WHERE id='student-session'; DELETE FROM installation_profiles WHERE session_id='student-session'")
+      const send=vi.fn<typeof fetch>().mockResolvedValue(new Response(null,{status:201}))
+      await runOutbox(env,send)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(sql.prepare('SELECT id FROM installation_subscriptions').all()).toEqual([{id:'phone-sub'}])
+      await env.DB.batch(alert(env,{...event,eventKey:'shared-diary-later'}))
+      sql.exec("UPDATE installation_profiles SET push_enabled=0 WHERE session_id='parent-session'")
+      await runOutbox(env,send)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(sql.prepare('SELECT state FROM outbox_jobs ORDER BY rowid').all()).toEqual([{state:'accepted'},{state:'skipped'}])
+      expect(sql.prepare('SELECT COUNT(*) total FROM notification_recipients').get()).toEqual({total:4})
     } finally {sql.close()}
   })
   it('leases once across workers, retries after backoff, and preserves unread feed on failure and expiry',async()=>{

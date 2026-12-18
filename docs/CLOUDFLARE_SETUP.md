@@ -10,3 +10,19 @@ Perform this only after approving an HTTPS staging or production rollout. Choose
 6. Compare latency, D1 rows written, Worker CPU and subrequests against current free limits. The local emulator verifies behavior only. [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) · [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) · [Local D1](https://developers.cloudflare.com/d1/best-practices/local-development/)
 
 Dashboard labels may vary. The links are official references. No Cloudflare account or dashboard was used during local implementation.
+
+## Configuration for the pre-deployment branch
+
+No new service or binding is needed for shared profiles, school diary or custom messages. Use the existing Worker, Assets binding, D1 binding and Cron. The platform should serve the built assets and same-origin API on the exact HTTPS origin configured for passkeys. Apply the additive migration only after the Owner authorizes the environment and verifies its private backup.
+
+| Variable | Local and eventual staging use |
+| --- | --- |
+| `APP_ENV` | `development` locally. Use `production` with the authorized HTTPS staging or production origin to require secure cookies. |
+| `APP_ORIGIN` | Keep `http://localhost:5173` for the laptop pilot. Supply the exact HTTPS origin for the eventual environment. |
+| `ACADEMY_TIMEZONE` | Keep `Asia/Karachi` for Academy reporting and billing dates. |
+| `OWNER_SETUP_TOKEN` | One-time bootstrap secret for a new environment. Existing activated checkouts keep their configuration and passkeys. |
+| `PUSH_ENABLED` | `false` for local in-app testing. Set `true` only where opted-in device testing has been authorized and VAPID is configured. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Persist a stable key pair per environment and set a valid HTTPS or `mailto:` subject. Store private key material as a secret and keep it out of Git. |
+| `DB` and `ASSETS` | Keep the local D1 placeholder configuration on this branch. An owner-authorized environment binds its own D1 database and serves the existing build assets. |
+
+Review current Worker and D1 free-tier limits and measure the expected audience, attachment traffic, scheduled work, and Worker requests during staging. Check [the physical-device and restore gates](PRE_DEPLOYMENT_CHECKLIST.md) before enabling Web Push for real users.

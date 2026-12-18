@@ -24,12 +24,12 @@ npm.cmd run dev
 
 ### Update an existing checkout
 
-Stop the running dev or preview process with **Ctrl+C**. Run these commands in your existing checkout. They back up local D1 before applying migration 0007. Use the same checkout and the same `http://localhost:5173` origin to retain your passkey, session and records. The upgrade uses your existing `.dev.vars` and VAPID keys. Keep the backup in an encrypted location.
+Stop the running dev or preview process with **Ctrl+C**. Run these commands in your existing checkout. They back up local D1 before applying migration 0008. Use the same checkout and the same `http://localhost:5173` origin to retain your passkey, session and records. The upgrade uses your existing `.dev.vars` and VAPID keys. Keep the backup in an encrypted location.
 
 ```powershell
-$academyBackup = Join-Path (Get-Location) ('backups\before-0007-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$academyBackup = Join-Path (Get-Location) ('backups\before-0008-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 if (Test-Path -LiteralPath .\.wrangler\state -PathType Container) {
-    New-Item -ItemType Directory -Force $academyBackup | Out-Null
+    New-Item -ItemType Directory -Force $academyBackup -ErrorAction Stop | Out-Null
     Copy-Item -LiteralPath .\.wrangler\state -Destination (Join-Path $academyBackup 'd1-state') -Recurse -ErrorAction Stop
 }
 git fetch origin development/academy-pwa
@@ -54,8 +54,8 @@ Open `http://localhost:5173/portal` for an already activated Owner account. If i
 1. Open `http://localhost:5173/setup` in Edge or Chrome on the same laptop. Use that exact origin. Open `.dev.vars` privately in your editor and copy only the value beside `OWNER_SETUP_TOKEN` to the setup form. Keep the file and token private.
 2. Create the owner passkey and save the displayed recovery code offline in a secure place. Bootstrap closes once the first owner exists. Remove the `OWNER_SETUP_TOKEN` entry when finished, then restart the server. Future owner access is at `/access`, and offline recovery is at `/recover`.
 3. Open **More → Academy settings → Setup wizard**. Verify public details and the official WhatsApp contact. Configure working days, holidays, session times, payment instructions, classes, batches, subjects, curricula and exam dates.
-4. Open **Students → Add student**. Enter a fictional student's details, choose a family, record current coverage and add a fee plan if known. After saving, link or add a verified guardian and generate invitations. Keep actual student information out of this pilot.
-5. Click **Invite** by a student or guardian, verify your owner passkey and copy the single-use URL or QR. Redeem each link in a separate browser profile. To choose English, Urdu or Roman Urdu, go to **Profile** in the Parent or Student portal, or **More → Academy settings → Language** in the Owner portal. Parents default to Urdu. Other accounts default to English.
+4. Open **Students → Add student**. Choose the study mode, select or create a family, and enter a parent name and optional contact number. Record what is known about joining history, current coverage and fees. You can link a verified parent already associated with the family. Use fictional records during review.
+5. Use **Activate Parent App** or **Activate Student App**, verify your Owner passkey and copy each single-use invitation. Redeem the first link in a separate browser profile. In the family portal, open **Profiles on this phone → Add a profile** and enter another invitation to test a shared phone. Use **Profile** to change the Parent or Student language. Use **More → Academy settings → Language** for the Owner. Parents default to Urdu. Other accounts default to English.
 6. Stop the server with **Ctrl+C**, then build and test the installable version.
 
 ```powershell
@@ -67,7 +67,9 @@ Preview also uses `http://localhost:5173` and the same local D1 state. Stop the 
 
 For a local in-app notification, open **Profile → Device notifications → Send test alert**, then open **Updates**. Push is disabled by default. Device setup, separate VAPID keys and real HTTPS staging checks are covered in [Notifications](docs/NOTIFICATIONS.md). The local dev server binds only to your laptop. A phone’s `localhost` is the phone itself, and ordinary LAN HTTP is outside secure-context PWA testing.
 
-To try the refined Owner workflows, submit a fictional transfer proof and leave request in a guardian browser profile. On the Owner dashboard, check the notification bell and **Review payment proofs**. Open each alert and review its record. The proof remains pending until you verify and record the transfer or reject it. In **Attendance**, tap the desired status on each student's row. The saved status is highlighted when the update succeeds. Use **Check in** for a live arrival time and **Mark all present** when you intend to mark only the unmarked rows in the current view.
+The Parent home shows announcements, a child selector where applicable, attendance, the applicable daily learning or school diary card, tests, and the fee balance and receipts. Parents arrange payment and leave through the official WhatsApp contact or by phone. The Owner independently verifies transfers before using **Fees → Record verified payment**. Use **Attendance** for one-tap marking and **School Diary** for Completed, Partially completed or No diary assigned. Use **Send notification** for a private audience-specific message. The Owner can still review older proof and leave records.
+
+Use the [manual acceptance checklist](docs/PRE_DEPLOYMENT_CHECKLIST.md) for a complete laptop review, including language and family isolation.
 
 ### Optional fictional demo
 
@@ -119,7 +121,7 @@ The last command is expected to exit non-zero with the local configuration. It c
 - If port 5173 is busy, close your local dev or preview server. `Get-NetTCPConnection -LocalPort 5173 -ErrorAction SilentlyContinue` identifies the listener. Keep the browser origin, passkey and app origin aligned.
 - If a preview shows an old shell, use its update prompt. For a disposable test profile, use browser DevTools → Application → Service Workers to unregister, then reload. Clearing browser storage ends the current login and requires a fresh family invite or owner passkey.
 - If the UI reports a D1 setup error, stop the server, rerun local migrations from the repository root and restart. Keep the supplied placeholder UUID for all local setup.
-- On a shared laptop, use separate OS or browser profiles and sign out before sharing the device.
+- Keep Owner access in a separate OS or browser profile. For family devices, anyone with access to a phone can open the Parent and Student profiles authorized on that phone. Remove an individual profile when access is no longer appropriate.
 
 ### Backup and restore
 

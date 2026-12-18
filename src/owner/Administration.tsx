@@ -215,7 +215,7 @@ function MarketingPage() {
     </div>)}</div>:<Empty/>}</Panel>
   </div>}</Load>
 }
-type Devices={devices:{id:string;name:string;role:string;label:string;seen_at:number;revoked_at:number|null}[];next:string|null;
+type Devices={devices:{id:string;name:string;role:string;label:string;seen_at:number;revoked_at:number|null;installation_id:string|null}[];next:string|null;
   invites:{id:string;name:string;role:string;expires_at:number;consumed_by:string|null;revoked_at:number|null}[]}
 function DevicesPage() {
   const {t,i18n}=useTranslation()
@@ -223,15 +223,20 @@ function DevicesPage() {
   const query=useApi<Devices>('/owner/devices?before='+encodeURIComponent(before))
   return <Load query={query}>{data=><div className="stack"><PageTitle title="Devices & invitations" subtitle="Revoke a lost device or expire an unused link."><Link className="button primary" to="/portal/students">{t("Create invitation")}</Link></PageTitle>
     <Panel title="Device sessions" icon={<Smartphone size={19}/>}>{data.devices.length?<div className="list">{data.devices.map(row=><div className="list-row" key={row.id}>
-      <div className="grow"><strong>{row.name} · {t(row.role==='owner'?'Owner':row.role==='parent'?'Guardian':'Student')}</strong><small>{row.label}</small><small>{t("Last active")} {asDate(row.seen_at,i18n.language)}</small></div>
+      <div className="grow"><strong>{row.name} · {t(row.role==='owner'?'Owner':row.role==='parent'?'Parent':'Student')}</strong><small>{row.label}{row.installation_id?' · '+t('Shared phone'):''}</small><small>{t("Last active")} {asDate(row.seen_at,i18n.language)}</small></div>
       <Status value={row.revoked_at?'archived':'active'} label={row.revoked_at?'Revoked':'Active'}/>
-      {!row.revoked_at&&<FormDialog title={t('Revoke device for {{name}}',{name:row.name})} label="Revoke" outline button="Verify & revoke" save={async()=>{
+      {!row.revoked_at&&<FormDialog title={t('Revoke device for {{name}}',{name:row.name})} label={row.installation_id?'Revoke profile':'Revoke'} outline button="Verify & revoke" save={async()=>{
         await signWithPasskey(true);return api('/owner/devices/'+row.id+'/revoke','POST')
       }}><p>{t("Confirm ending this device’s session and push subscription.")}</p></FormDialog>}
+      {!row.revoked_at&&row.installation_id&&data.devices.find(item=>item.installation_id===row.installation_id&&!item.revoked_at)?.id===row.id&&
+        <FormDialog title="Revoke all profiles on this phone" outline button="Verify & revoke" save={async()=>{
+          await signWithPasskey(true);return api('/owner/installations/'+row.installation_id+'/revoke','POST')
+        }}><p>{t('This removes every approved profile on this phone.')}</p></FormDialog>}
+
     </div>)}</div>:<Empty/>}{data.next&&<button className="button outline" onClick={()=>setBefore(data.next??'')}>{t("Next page")}</button>}</Panel>
     <Panel title="Activation invitations" icon={<KeyRound size={19}/>}>{data.invites.length?<div className="list">{data.invites.map(row=>{
       const current=!row.consumed_by&&!row.revoked_at&&row.expires_at>Date.now()
-      return <div className="list-row" key={row.id}><div className="grow"><strong>{row.name}</strong><small>{t(row.role==='owner'?'Owner':row.role==='parent'?'Guardian':'Student')}{t("· Expires")} {asDate(row.expires_at,i18n.language)}</small></div>
+      return <div className="list-row" key={row.id}><div className="grow"><strong>{row.name}</strong><small>{t(row.role==='owner'?'Owner':row.role==='parent'?'Parent':'Student')}{t("· Expires")} {asDate(row.expires_at,i18n.language)}</small></div>
         <Status value={current?'active':'archived'} label={row.consumed_by?'Used':row.revoked_at?'Revoked':current?'Active':'Expired'}/>
         {current&&<FormDialog title="Revoke invitation" label="Revoke" outline button="Verify & revoke" save={async()=>{
           await signWithPasskey(true);return api('/owner/invites/'+row.id+'/revoke','POST')

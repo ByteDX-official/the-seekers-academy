@@ -20,6 +20,11 @@ export const joiningHistory = z.discriminatedUnion('precision',[
   z.object({precision:z.literal('unknown'),value:z.null()}),
 ])
 export type JoiningPrecision = z.infer<typeof joiningHistory>['precision']
+export const studyMode=z.enum(['exam','diary','combined'])
+export type StudyMode=z.infer<typeof studyMode>
+export const studyNames={exam:'Examination Preparation',diary:'School Diary Support',combined:'Combined Preparation'} as const
+export const diaryStatus=z.enum(['completed','partial','none'])
+export const diaryNames={completed:'Completed',partial:'Partially Completed',none:'No Diary Assigned'} as const
 export const attendance = z.enum(['present', 'late', 'absent', 'leave', 'holiday'])
 export const activityTypes = ['Concept explanation','Written practice','Homework checked','Homework assigned','Physical test','Revision','Past-paper practice','Doubt clearing','Custom note'] as const
 

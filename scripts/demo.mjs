@@ -35,7 +35,7 @@ const statements=[
   "INSERT OR IGNORE INTO users(id,role,name,language,created_at) VALUES "+[
     "('demo-guardian-1','parent','Hira Awan','ur',"+now+")","('demo-guardian-2','parent','Bilal Awan','ur',"+now+")","('demo-guardian-3','parent','Areeba Khan','ur',"+now+")",
   ].join(','),
-  "INSERT OR IGNORE INTO guardians VALUES "+[1,2,3].map(i=>"('demo-guardian-"+i+"',"+now+")").join(','),
+  "INSERT OR IGNORE INTO guardians(user_id,verified_at) VALUES "+[1,2,3].map(i=>"('demo-guardian-"+i+"',"+now+")").join(','),
   "INSERT OR IGNORE INTO attendance_sessions VALUES("+escape(day)+",'15:15','19:00','15:30')",
 ]
 const people=[

@@ -15,10 +15,12 @@ Artifacts default to `test-results/screenshots`. The reviewed set is indexed in 
 ## Owner pilot
 
 1. On the laptop, bootstrap an owner passkey and save its recovery code offline. Restart and unlock with the passkey.
-2. In a separate browser profile, activate each fictional student and guardian. Test sibling switching and a second guardian with a narrower link set.
-3. Record attendance, approve a fictional leave request, publish actual-to-the-fixture learning, verify homework and correct a physical result.
+2. In a separate browser profile, activate a fictional Student and add a separately invited Parent to that phone. In another profile, verify a different family cannot read their records.
+3. Record attendance, mark Approved leave on the roster, publish actual-to-the-fixture learning, verify homework and correct a physical result.
 4. Generate invoices, allocate a fictional partial sibling payment, verify an advance payment and inspect the printed receipt and remaining balance.
 5. In built preview, install the PWA where supported. Try a test alert, disconnect and reconnect, then confirm the Urdu and English presentation.
 6. When approving staging, verify actual Android/iOS installation, native owner passkey and push, live free-tier limits and the owner backup/restore workflow using fictional data.
 
 The [acceptance report](ACCEPTANCE_REPORT.md) records the checks actually run in Cloud.
+
+Follow the [manual pre-deployment checklist](PRE_DEPLOYMENT_CHECKLIST.md) for shared-phone, notice targeting, migration, and native-device cases. The Playwright service-worker test executes the compiled bundle against a simulated notification and click boundary, then checks the linked route in Chromium. An independent Vitest test decrypts AES-128-GCM and verifies the VAPID signature with fixture keys. Physical Android and iPhone delivery require separate staging evidence.

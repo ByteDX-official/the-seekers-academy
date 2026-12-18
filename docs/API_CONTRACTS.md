@@ -40,3 +40,12 @@ All routes use the app origin. Mutations use `Origin` and JSON unless the route 
 | `/api/owner/audit`, `/api/owner/backup-tables`, `/api/owner/backup` | GET; owner with fresh verification for exports | Audit cursor; export table allowlist and `?table=...&after=...` row cursor |
 
 Published community materials can be opened by all signed-in users. Private attachments require a matching report, proof, guardian payment setting or owner scope. Public inquiries and the owner audit are excluded from public profile responses.
+
+## Shared profiles, school diary and custom messages
+
+- `GET /api/auth/session` supplies the active account and its current scope. `GET /api/auth/profiles`, `POST /api/auth/profiles/select` and `DELETE /api/auth/profiles/:id` enumerate, select and remove profiles belonging to the current installation.
+- On a shared installation, private requests present the active scope via `X-Academy-Profile`. The Worker compares it to its own authenticated active session. An outdated scope returns 409. Shared attachment links include the same scope in their site-local URL. An installation cookie and explicit recipient authorization control access.
+- `POST /api/notifications/open` accepts an opaque notification ID. An authorized recipient on the current installation may open the linked destination. Missing or unauthorized items return 404.
+- `GET /api/owner/school-diary` presents the eligible roster. `PUT /api/owner/school-diary/:id` saves a versioned entry. `PATCH /api/owner/students/:id/study` updates the mode or Student portal access. Parent and Student learner responses expose the relevant study mode and authorized diary data.
+- `GET /api/owner/messages` returns composer options and recent history. `POST /api/owner/messages/preview` counts recipients. `POST /api/owner/messages` uses its client-generated request ID and body fingerprint, and stores recipients with the message atomically.
+- The historical Owner proof and leave endpoints still serve past records. New `POST /api/parent/proofs` and `POST /api/parent/leave` requests return 403. Owners record verified payments through `POST /api/owner/fees/payments`.

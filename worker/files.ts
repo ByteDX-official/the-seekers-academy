@@ -10,7 +10,7 @@ const extensions:Record<string,string>={'image/png':'png','image/jpeg':'jpg','im
 type StoredFile={uploader:string;name:string;mime:string;bytes:number;chunks:number;purpose:string}
 export const files=new Hono<AppContext>()
 files.post('/',async c=>{
-  const session=requireRole(c,'owner','parent')
+  const session=requireRole(c,'owner')
   await throttle(c,'upload:'+session.id,15)
   const mime=c.req.header('Content-Type')??''
   const purpose=c.req.header('X-File-Purpose')??'private'
@@ -54,6 +54,8 @@ files.get('/:id',async c=>{
   if(session.role!=='owner') {
     if(file.purpose!=='private') fail(404,'Attachment unavailable')
     const access=await database.one(`SELECT (EXISTS(SELECT 1 FROM announcements WHERE attachment_id=? AND status='published')
+       OR EXISTS(SELECT 1 FROM custom_messages m JOIN notifications n ON n.kind='custom' AND n.reference_id=m.id
+          JOIN notification_recipients r ON r.notification_id=n.id WHERE m.attachment_id=? AND r.user_id=?)
        OR EXISTS(SELECT 1 FROM report_files rf JOIN students s ON s.id=rf.student_id WHERE rf.attachment_id=? AND s.status='active'
         AND (s.user_id=? OR EXISTS(SELECT 1 FROM guardian_student_links WHERE student_id=s.id AND guardian_id=?)))
        OR (?='parent' AND (
@@ -61,7 +63,7 @@ files.get('/:id',async c=>{
          OR EXISTS(SELECT 1 FROM payment_proofs p JOIN students s ON s.id=p.student_id JOIN guardian_student_links g ON g.student_id=s.id
            WHERE p.attachment_id=? AND p.guardian_id=? AND g.guardian_id=? AND s.status='active')
          OR (?=? AND NOT EXISTS(SELECT 1 FROM payment_proofs p WHERE p.attachment_id=?))
-       ))) allowed`,id,id,session.id,session.id,session.role,id,session.id,id,session.id,session.id,session.id,file.uploader,id)
+       ))) allowed`,id,id,session.id,id,session.id,session.id,session.role,id,session.id,id,session.id,session.id,session.id,file.uploader,id)
     if(!(access as {allowed?:number}|null)?.allowed) fail(404,'Attachment unavailable')
   }
   return serveAttachment(c,id,file)

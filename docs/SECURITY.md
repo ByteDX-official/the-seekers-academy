@@ -15,3 +15,9 @@ The audit distinguishes ordinary attachment purpose from a public achievement ph
 A database-batch precondition rejects publication or syllabus writes when the checked diary/source revision or progress version changes concurrently.
 
 The last active guardian link revokes the account's existing device sessions and unused invitations in the same D1 batch. Retaining a second authorized child preserves access to that child only. The SPA clears and refetches in-memory session data on cross-tab sign-out changes and rechecks the account periodically while active.
+
+## Shared installations and private notifications
+
+A shared installation uses a digested, HttpOnly device token and existing exact profile sessions. Only a valid Owner-issued invitation can add an account to that installation. The private application API compares the request scope with the server's selected session. Tab changes clear the in-memory cache and selected child. Profile removal revokes its device session. Whole-installation revocation also invalidates the installation token and removes the push subscription.
+
+The push payload is limited to Academy branding, a privacy-safe category summary and an opaque notification ID. The Worker checks the recipient against current authorization before choosing a profile and a safe relative destination. Private message attachments require an entitled recipient. Historical payment proof files are excluded from the custom composer.

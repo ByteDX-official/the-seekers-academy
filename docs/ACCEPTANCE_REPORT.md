@@ -1,6 +1,38 @@
 # Acceptance report
 
+## Final pre-deployment refinement
+
+This release follows the latest Owner workflow requirements on `development/academy-pwa`. Parents now use the app to read attendance, learning, tests, fees, receipts and announcements. The Owner verifies transfers independently and records payment. Parents arrange leave through the Academy contact and the Owner records Approved leave on the attendance roster. Older proof and leave records stay available for Owner review.
+
+| Check | Result and evidence |
+| --- | --- |
+| Shared phones and identity | Independently activated Parent and Student accounts, one-tap profile selection, isolated stale-tab state, authorized notification routing, and individual or whole-installation revocation. The Owner keeps passkey authentication. |
+| Study modes | Examination preparation, School diary support and Combined preparation. The Owner marks a real dated diary entry inline. Student and Parent views reflect the assigned mode. Old entries and fee data are preserved. |
+| Billing and attendance | Direct Owner review and receipt generation, including partial allocation; disabled new Parent proof, leave and upload requests; existing one-tap attendance and audit safeguards. |
+| Private messages | Owner preview, audience count, optional language text and approved associations. Recipient checks cover role, class, batch, learner and family filters. Service worker uses the Academy icon and Android status-bar badge and sends the user through an authorized in-app destination. |
+| Additive D1 upgrade | Applied 0008 to a backed-up local copy at 0007, and to a populated fictional copy. Compared the existing values in 65 tables and 30 rows on the populated copy. The copied records included an existing fictional transfer, allocation and receipt. SQLite integrity and foreign-key checks passed. A separate test loaded previously issued fictional Owner and Parent cookies through the upgraded Worker. |
+| Automated evidence | Local configuration validation, TypeScript, ESLint, Vitest, the production build and built-application browser runs. See the final results below. |
+| Privacy limits of the test | Browser and provider checks use fictional records, virtual passkeys, simulated transport and a synthetic service-worker event. Device delivery, lock-screen behavior and timing depend on each OS and permission. |
+
+### Final verification results
+
+| Check | Measured result |
+| --- | --- |
+| Local configuration, code checks and build | `config:check`, strict TypeScript, ESLint and the production Vite/Workbox build passed. `deploy:check` rejected the placeholder local configuration as intended. |
+| Vitest | 14 tests passed across two files. Coverage includes old sessions and passkey records, D1 migration, date and payment rules, attachment signatures, RFC Web Push encryption, one push job per shared device, and simulated retry and expiry. |
+| Playwright | Both tests passed in 5.4 minutes on Debian Linux, Node 24.22.3 and Chromium 156.0.8078.79. The portal journey applied all eight migrations to fresh D1 with `PUSH_ENABLED=false`. It covered activation, cross-tab scope, family privacy, study modes, quick collection, inbox targeting, legacy records, receipt access, language persistence, offline behavior and Owner recovery. The separate case calls the compiled service-worker handlers at a simulated OS boundary and checks the routed application request in Chromium. |
+| Accessibility and screenshots | The suite completed 58 axe scans with no reported violations. Gallery routes were checked at 320, 390 and 430 px. The gallery contains 62 verified desktop/mobile pairs, including editable school diary, shared profiles, Roman Urdu and the composer. |
+| Local browser performance | Sample warm public-page navigation was 99 ms with 456 ms LCP and 0 CLS. Gzipped entry JavaScript was 165.98 kB. The optional separately loaded cap and chart were 246.63 kB and 115.42 kB. These are local measurements. |
+
+### Laptop and release gates
+
+Follow the [preserving PowerShell update commands](../README.md#update-an-existing-checkout) and the [manual owner checklist](PRE_DEPLOYMENT_CHECKLIST.md). Physical Android installation, iPhone Safari Home Screen installation, production-class passkeys, real HTTPS Web Push, notification badges, permission handling and device update behavior remain open. Measure Worker/D1 free-tier limits and performance on an affordable device, and rehearse an encrypted restore using the target laptop. Some inherited secondary administration and native browser validation strings can still use English. Some Owner rosters and composer catalogues use bounded lists. Large push audiences can drain over several scheduled runs. App-icon unread counts reflect the active profile while the app is open. Automated axe coverage is a supplement to manual accessibility review.
+
+The [compliance matrix](COMPLIANCE_MATRIX.md) includes the superseding requirements. The [screenshot gallery](SCREENSHOTS.md) shows the tested fictional application. Production deployment and merge remain pending Owner approval.
+
 ## Final Owner acceptance refinements
+
+Historical results from the previous release follow. The latest refinement retires new proof and leave submissions.
 
 The owner confirmed the existing branding, general interface, family portals and in-app updates in a laptop pilot. This round focused on incoming Owner review alerts, faster daily work, Roman Urdu, and enrollment data entry.
 

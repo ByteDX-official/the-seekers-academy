@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { dateOnly, ids, joiningHistory, key, money, name, note, pkDate } from '../shared/domain'
+import { dateOnly, ids, joiningHistory, key, money, name, note, pkDate, studyMode } from '../shared/domain'
 import { activeStudents, audit, cursor, db, digest, fail, json, now, placeholders, requireRecent, requireRole, token, uid } from './core'
 import type { AppContext, Ctx } from './core'
 import { revokeDevice } from './auth'
@@ -106,9 +106,14 @@ owner.post('/catalogue',async c => {
   if (!result[0].meta.changes) fail(409,'The catalogue changed. Refresh before saving.')
   return c.json({id},201)
 })
+const whatsapp=z.string().trim().max(35).transform(value=>value.replace(/[ ()-]/gu,''))
+  .pipe(z.string().regex(/^(?:\+?[1-9]\d{8,14}|03\d{9})?$/u,'Enter a WhatsApp number with country code'))
+  .transform(value=>value.startsWith('03')?'+92'+value.slice(1):value)
 const assignment = z.object({ subjectId:key, versionId:key.nullable().default(null), baseline:z.number().min(0).max(100).nullable().default(null), completedUnits:z.array(key).max(60).default([]) })
 const student = z.object({
-  name, reference:key, familyId:key.optional(), familyName:name.optional(), classId:key, batchId:key.nullable().default(null),
+  name, reference:key, studyMode:studyMode.default('exam'),portalEnabled:z.boolean().default(true),
+  parent:z.object({name,whatsapp:whatsapp.optional(),authorized:z.literal(true)}).optional(),parentId:key.optional(),
+  familyId:key.optional(), familyName:name.optional(), classId:key, batchId:key.nullable().default(null),
   joinedOn:dateOnly.optional(), joiningHistory:joiningHistory.optional(), effectiveSince:dateOnly.optional(),
   baselineOn:dateOnly.nullable().default(null), subjects:z.array(assignment).max(32).default([]),
   status:z.enum(['active','archived']).default('active'),
@@ -116,7 +121,8 @@ const student = z.object({
     marks:z.number().int().min(0),remarks:note.default('')})).max(8).default([]),
   fee:z.object({anchor:z.number().int().min(1).max(31),dueWindow:z.number().int().min(1).max(31),amount:money,discount:money,
     start:dateOnly,paidThrough:dateOnly.nullable(),opening:money}).nullable().default(null),
-}).refine(s => s.familyId || s.familyName,'Choose or name a family')
+}).refine(s => s.familyId || s.familyName || s.parent?.name,'Choose or name a family')
+  .refine(s=>!s.parentId||(Boolean(s.familyId)&&!s.parent),'Select a parent from the existing family')
   .transform(s=>{
     const history=s.joiningHistory??(s.joinedOn?{precision:'exact' as const,value:s.joinedOn}:{precision:'unknown' as const,value:null})
     return {...s,history,effectiveSince:s.effectiveSince??(history.precision==='exact'?history.value:pkDate())}
@@ -128,7 +134,7 @@ const student = z.object({
   .refine(s=>new Set(s.baselineTests.map(test=>JSON.stringify([test.subjectId,test.day,test.topic]))).size===s.baselineTests.length, 'Remove duplicated baseline tests')
   .refine(s => !s.fee || (s.fee.discount<=s.fee.amount && s.fee.start>=s.effectiveSince),'Check fee dates and discount')
 const rosterSql = `SELECT s.id,s.user_id,s.family_id,s.reference,s.joined_on,s.joined_on effective_since,s.joining_precision,
- CASE WHEN s.joining_precision='exact' THEN COALESCE(s.joining_value,s.joined_on) ELSE s.joining_value END joining_value,s.baseline_on,s.status,u.name,f.name family,
+ CASE WHEN s.joining_precision='exact' THEN COALESCE(s.joining_value,s.joined_on) ELSE s.joining_value END joining_value,s.baseline_on,s.status,s.study_mode,s.portal_enabled,u.name,f.name family,
  e.class_id,e.batch_id,cl.name class_name FROM students s JOIN users u ON u.id=s.user_id
  JOIN families f ON f.id=s.family_id LEFT JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
  LEFT JOIN classes cl ON cl.id=e.class_id`
@@ -138,8 +144,8 @@ owner.get('/students', async c => {
   const students = await db(c).all<{id:string}>(rosterSql+" WHERE (?='' OR s.id>?) AND (u.name LIKE ? OR s.reference LIKE ?) ORDER BY s.id LIMIT 51",before,before,search,search)
   const [families, guardians] = await Promise.all([
     db(c).all('SELECT id,name FROM families ORDER BY name LIMIT 200'),
-    db(c).all(`SELECT u.id,u.name,u.status,g.student_id FROM guardians p JOIN users u ON u.id=p.user_id
-      LEFT JOIN guardian_student_links g ON g.guardian_id=u.id ORDER BY u.name LIMIT 400`),
+    db(c).all(`SELECT u.id,u.name,u.status,p.whatsapp,g.student_id,s.family_id FROM guardians p JOIN users u ON u.id=p.user_id
+      LEFT JOIN guardian_student_links g ON g.guardian_id=u.id LEFT JOIN students s ON s.id=g.student_id ORDER BY u.name LIMIT 400`),
   ])
   return c.json({ students: students.slice(0,50), next: students.length===51 ? students[49].id : null, families, guardians })
 })
@@ -181,11 +187,16 @@ async function studentStatements(c:Ctx,data:z.infer<typeof student>) {
   const database=db(c)
   await memberships(c,data.classId,data.batchId)
   if(data.familyId&&!await database.one('SELECT id FROM families WHERE id=?',data.familyId)) fail(422,'Family unavailable')
+  if(data.parentId&&!await database.one(`SELECT 1 FROM guardian_student_links gl JOIN students s ON s.id=gl.student_id
+    JOIN users u ON u.id=gl.guardian_id AND u.status='active' WHERE gl.guardian_id=? AND s.family_id=?`,data.parentId,data.familyId)) {
+    fail(422,'Select a parent from the existing family')
+  }
   const id=uid(), user=uid(), enrollment=uid(), family=data.familyId ?? uid()
+  const guardianId=data.parent?uid():data.parentId
   const statements=[
     database.stmt("INSERT INTO users(id,role,name,language,created_at,status) VALUES(?,'student',?,'en',?,?)", user,data.name,now(),data.status),
-    database.stmt(`INSERT INTO students(id,user_id,family_id,reference,joined_on,baseline_on,status,joining_precision,joining_value)
-      VALUES(?,?,?,?,?,?,?,?,?)`,id,user,family,data.reference,data.effectiveSince,data.baselineOn,data.status,data.history.precision,data.history.value),
+    database.stmt(`INSERT INTO students(id,user_id,family_id,reference,joined_on,baseline_on,status,joining_precision,joining_value,study_mode,portal_enabled)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`,id,user,family,data.reference,data.effectiveSince,data.baselineOn,data.status,data.history.precision,data.history.value,data.studyMode,Number(data.portalEnabled)),
     database.stmt('INSERT INTO student_enrollments VALUES(?,?,?,?,?,NULL)',enrollment,id,data.classId,data.batchId,data.effectiveSince),
     ...await subjectAssignments(c,enrollment,data.classId,data.subjects,data.baselineOn),
     audit(c,'create','student',id),
@@ -200,18 +211,26 @@ async function studentStatements(c:Ctx,data:z.infer<typeof student>) {
       audit(c,'import_baseline','physical_test',testId),
     )
   }
-  if (!data.familyId) statements.unshift(database.stmt('INSERT INTO families VALUES(?,?)',family,data.familyName))
+  if (!data.familyId) statements.unshift(database.stmt('INSERT INTO families VALUES(?,?)',family,data.familyName??data.parent?.name))
   if (data.fee) {
     const fee=data.fee
     statements.push(database.stmt('INSERT INTO fee_plans VALUES(?,?,?,?,?,?,?)',id,fee.anchor,fee.dueWindow,fee.amount,fee.discount,fee.start,fee.paidThrough))
     if(fee.opening) statements.push(database.stmt("INSERT INTO fee_invoices(id,student_id,cycle_start,cycle_end,due_on,amount,kind) VALUES(?,?,?,?,?,?,'opening')",uid(),id,fee.start,fee.start,fee.start,fee.opening))
   }
-  return {id,user,statements}
+  if(data.parent&&guardianId) statements.push(
+    database.stmt("INSERT INTO users(id,role,name,language,created_at) VALUES(?,'parent',?,'ur',?)",guardianId,data.parent.name,now()),
+    database.stmt('INSERT INTO guardians(user_id,verified_at,whatsapp) VALUES(?,?,?)',guardianId,now(),data.parent.whatsapp||null),
+    audit(c,'create','guardian',guardianId),
+    database.stmt(`INSERT INTO guardian_student_links SELECT ?,s.id,? FROM students s WHERE s.family_id=? AND s.status='active'`,
+      guardianId,now(),family),
+  )
+  if(data.parentId) statements.push(database.stmt('INSERT INTO guardian_student_links VALUES(?,?,?)',data.parentId,id,now()))
+  return {id,user,guardianId,statements}
 }
 owner.post('/students',async c => {
   const result=await studentStatements(c,await json(c,student))
   await db(c).batch(result.statements)
-  return c.json({id:result.id,userId:result.user},201)
+  return c.json({id:result.id,userId:result.user,guardianId:result.guardianId},201)
 })
 owner.post('/students/import',async c => {
   const {rows,commit}=await json(c,z.object({rows:z.array(student).min(1).max(12),commit:z.boolean()}))
@@ -272,6 +291,23 @@ function revokeUnlinkedGuardians(c:Ctx, guardian?:string) {
     database.stmt('DELETE FROM push_subscriptions WHERE session_id IN (SELECT id FROM device_sessions WHERE user_id IN ('+where+'))',...ids),
   ]
 }
+owner.patch('/students/:id/study',async c=>{
+  const id=key.parse(c.req.param('id'))
+  const data=await json(c,z.object({studyMode,portalEnabled:z.boolean().optional()}))
+  const database=db(c)
+  const [result]=await database.batch([
+    database.stmt('UPDATE students SET study_mode=?,portal_enabled=COALESCE(?,portal_enabled) WHERE id=?',data.studyMode,
+      data.portalEnabled===undefined?null:Number(data.portalEnabled),id),
+    ...(data.portalEnabled===false?[
+      database.stmt('UPDATE device_sessions SET revoked_at=? WHERE revoked_at IS NULL AND user_id=(SELECT user_id FROM students WHERE id=?)',now(),id),
+      database.stmt('UPDATE activation_invites SET revoked_at=? WHERE revoked_at IS NULL AND user_id=(SELECT user_id FROM students WHERE id=?)',now(),id),
+      database.stmt('DELETE FROM push_subscriptions WHERE session_id IN (SELECT d.id FROM device_sessions d JOIN students s ON s.user_id=d.user_id WHERE s.id=?)',id),
+    ]:[]),
+    database.stmt(`INSERT INTO audit_logs SELECT ?,?,'update','study_mode',?,? WHERE EXISTS(SELECT 1 FROM students WHERE id=?)`,uid(),c.get('session').id,id,now(),id),
+  ])
+  if(!result.meta.changes) return fail(404,'Student unavailable')
+  return c.json({ok:true})
+})
 owner.patch('/students/:id/status',async c=>{
   const id=key.parse(c.req.param('id'))
   const {status}=await json(c,z.object({status:z.enum(['active','archived'])}))
@@ -289,12 +325,12 @@ owner.patch('/students/:id/status',async c=>{
   return c.json({ok:true})
 })
 owner.post('/guardians',async c=>{
-  const data=await json(c,z.object({name,students:ids,verified:z.literal(true)}))
+  const data=await json(c,z.object({name,students:ids,verified:z.literal(true),whatsapp:whatsapp.optional()}))
   await activeStudents(c,data.students)
   const id=uid()
   await db(c).batch([
     db(c).stmt("INSERT INTO users(id,role,name,language,created_at) VALUES(?,'parent',?,'ur',?)",id,data.name,now()),
-    db(c).stmt('INSERT INTO guardians VALUES(?,?)',id,now()),
+    db(c).stmt('INSERT INTO guardians(user_id,verified_at,whatsapp) VALUES(?,?,?)',id,now(),data.whatsapp||null),
     ...data.students.map(student=>db(c).stmt('INSERT INTO guardian_student_links VALUES(?,?,?)',id,student,now())),
     audit(c,'create','guardian',id),
   ])
@@ -333,8 +369,8 @@ owner.put('/guardians/:id/links',async c=>{
 })
 owner.get('/devices',async c=>{
   const before=cursor(c)
-  const devices=await db(c).all<{id:string}>(`SELECT d.id,d.label,d.created_at,d.seen_at,d.expires_at,d.revoked_at,u.name,u.role
-    FROM device_sessions d JOIN users u ON u.id=d.user_id WHERE (?='' OR d.id>?) ORDER BY d.id LIMIT 51`,before,before)
+  const devices=await db(c).all<{id:string}>(`SELECT d.id,d.label,d.created_at,d.seen_at,d.expires_at,d.revoked_at,u.name,u.role,p.installation_id
+    FROM device_sessions d JOIN users u ON u.id=d.user_id LEFT JOIN installation_profiles p ON p.session_id=d.id WHERE (?='' OR d.id>?) ORDER BY d.id LIMIT 51`,before,before)
   const invites=await db(c).all(`SELECT i.id,u.name,i.role,i.expires_at,i.consumed_by,i.revoked_at FROM activation_invites i JOIN users u ON u.id=i.user_id ORDER BY i.created_at DESC LIMIT 50`)
   return c.json({devices:devices.slice(0,50),next:devices.length===51?devices[49].id:null,invites})
 })
@@ -346,13 +382,25 @@ owner.post('/devices/:id/revoke',async c=>{
   await audit(c,'revoke','device',id).run()
   return c.json({ok:true})
 })
+owner.post('/installations/:id/revoke',async c=>{
+  requireRecent(c)
+  const id=key.parse(c.req.param('id'))
+  const database=db(c)
+  await database.batch([
+    database.stmt(`UPDATE device_sessions SET revoked_at=? WHERE revoked_at IS NULL AND id IN (SELECT session_id FROM installation_profiles WHERE installation_id=?)`,now(),id),
+    database.stmt('DELETE FROM installation_subscriptions WHERE installation_id=?',id),
+    database.stmt('UPDATE installations SET active_session_id=NULL,revoked_at=? WHERE id=? AND revoked_at IS NULL',now(),id),
+    audit(c,'revoke','installation',id),
+  ])
+  return c.json({ok:true})
+})
 owner.post('/invites',async c=>{
   requireRecent(c)
   const {userId,hours}=await json(c,z.object({userId:key,hours:z.number().int().min(1).max(168).default(48)}))
   const raw=token(), id=uid(), expiresAt=now()+hours*3_600_000
   const result=await db(c).run(`INSERT INTO activation_invites(id,digest,user_id,role,expires_at,created_at)
     SELECT ?,?,id,role,?,? FROM users WHERE id=? AND status='active' AND (
-      (role='student' AND EXISTS(SELECT 1 FROM students s WHERE s.user_id=users.id AND s.status='active')) OR
+      (role='student' AND EXISTS(SELECT 1 FROM students s WHERE s.user_id=users.id AND s.status='active' AND s.portal_enabled=1)) OR
       (role='parent' AND EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=users.id AND s.status='active'))
     )`,id,await digest(raw),expiresAt,now(),userId)
   if(!result.meta.changes) fail(404,'Active guardian or student unavailable')

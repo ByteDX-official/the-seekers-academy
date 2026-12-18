@@ -4,10 +4,12 @@ import { ZodError } from 'zod'
 import { auth, loadSession } from './auth'
 import { owner } from './owner'
 import { staffAttendance, parentLeave } from './attendance'
+import { schoolDiary } from './school-diary'
 import { academics } from './academics'
 import { fees, parentFees, receipts, runScheduled } from './fees'
 import { alerts, push } from './alerts'
 import { files } from './files'
+import { messages } from './messages'
 import { notices, ownerContent, publicApi } from './content'
 import { portal } from './portal'
 import { audit, db, fail, requireRecent, throttle, ValidationError } from './core'
@@ -22,6 +24,13 @@ app.use('/api/*',async(c,next)=>{
         || c.req.header('Sec-Fetch-Site')==='cross-site') fail(403,'Request must originate from the academy app')
     }
     if(!c.req.path.startsWith('/api/public/')) await loadSession(c)
+    const device=c.get('installation')
+    const session=c.get('session')
+    const deviceAccess=/^\/api\/(?:auth\/(?:session|profiles(?:\/.*)?|activate|owner(?:\/.*)?|bootstrap(?:\/.*)?|recovery(?:\/.*)?)|notifications\/open)$/u
+    if(device && !deviceAccess.test(c.req.path) && !c.req.path.startsWith('/api/public/')) {
+      const profile=c.req.header('X-Academy-Profile')??(readMethods.has(c.req.method)&&c.req.path.startsWith('/api/files/')?c.req.query('profile'):undefined)
+      if(!session || profile!==session.sessionId) fail(409,'The active profile changed. Open Profiles to continue.')
+    }
     if(!readMethods.has(c.req.method) && c.get('session')) await throttle(c,'mutation:'+c.get('session').id,250)
     if(c.req.path.startsWith('/api/owner/') && c.get('session')?.role!=='owner') {
       if(!c.get('session')) fail(401,'Sign in to continue')
@@ -48,8 +57,10 @@ app.route('/api/auth',auth)
 app.route('/api/owner',owner)
 app.route('/api/owner',staffAttendance)
 app.route('/api/owner',academics)
+app.route('/api/owner',schoolDiary)
 app.route('/api/owner',fees)
 app.route('/api/owner',ownerContent)
+app.route('/api/owner',messages)
 app.route('/api/parent',portal)
 app.route('/api/parent',parentFees)
 app.route('/api/parent',parentLeave)
@@ -65,7 +76,7 @@ const backupTables=['academy_settings','holidays','classes','batches','users','f
   'progress_events','revision_events','revision_reminders','exams','teaching_plans','attendance_sessions','attendance_records','leave_requests','learning_activities',
   'activity_recipients','homework_assignments','homework_recipients','homework_checks','daily_reports','report_files','physical_tests','test_results',
   'fee_plans','fee_invoices','payments','payment_allocations','ledger_adjustments','payment_proofs','announcements','announcement_targets',
-  'announcement_reads','notifications','notification_recipients','fee_reminders','attachments','achievements','public_promotions','course_offerings','inquiries','audit_logs']
+  'announcement_reads','notifications','notification_recipients','fee_reminders','attachments','school_diary','custom_messages','achievements','public_promotions','course_offerings','inquiries','audit_logs']
 app.get('/api/owner/backup',async c=>{
   requireRecent(c)
   const table=c.req.query('table')??'academy_settings'

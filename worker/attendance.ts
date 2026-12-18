@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { addDays, attendance, dateOnly, daysBetween, ids, key, note, pkDate, pkTime } from '../shared/domain'
-import { activeStudents, db, fail, json, now, requireRole, studentScope, uid } from './core'
+import { addDays, attendance, dateOnly, ids, key, pkDate, pkTime } from '../shared/domain'
+import { activeStudents, db, fail, json, now, requireRole, uid } from './core'
 import type { AppContext, Ctx } from './core'
 import { alert, runOutbox } from './alerts'
 import { readSettings } from './owner'
@@ -146,39 +146,4 @@ parentLeave.get('/leave',async c=>{
     WHERE l.guardian_id=? AND s.status='active' ORDER BY l.created_at DESC LIMIT 40`,session.id)
   return c.json({rows})
 })
-parentLeave.post('/leave',async c=>{
-  const user=requireRole(c,'parent')
-  const data=await json(c,z.object({studentId:key,from:dateOnly,to:dateOnly,reason:note.default(''),requestKey:key.optional()}))
-  await studentScope(c,data.studentId)
-  const id=uid()
-  const database=db(c)
-  const requestKey=data.requestKey??null
-  const retry=async()=>requestKey ? database.one<{id:string;student_id:string;from_day:string;to_day:string;reason:string}>(
-    'SELECT id,student_id,from_day,to_day,reason FROM leave_requests WHERE guardian_id=? AND request_key=?',user.id,requestKey) : null
-  const checkRetry=(existing:NonNullable<Awaited<ReturnType<typeof retry>>>)=>{
-    if(existing.student_id!==data.studentId||existing.from_day!==data.from||existing.to_day!==data.to||existing.reason!==data.reason) {
-      return fail(409,'This leave request key was already used')
-    }
-    return c.json({id:existing.id})
-  }
-  const existing=await retry()
-  if(existing) return checkRetry(existing)
-  if(data.from>data.to || daysBetween(data.from,data.to)>13 || data.from<pkDate()) fail(422,'Choose up to 14 days beginning today or later')
-  const guard={sql:'EXISTS(SELECT 1 FROM leave_requests WHERE id=?)',params:[id]}
-  const result=await database.batch([
-    database.stmt(`INSERT INTO leave_requests(id,student_id,guardian_id,from_day,to_day,reason,created_at,request_key)
-      SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=? AND g.student_id=? AND s.status='active')
-      AND NOT EXISTS(SELECT 1 FROM leave_requests WHERE student_id=? AND guardian_id=? AND status<>'rejected' AND from_day<=? AND to_day>=?) ON CONFLICT DO NOTHING`,
-      id,data.studentId,user.id,data.from,data.to,data.reason,now(),requestKey,user.id,data.studentId,data.studentId,user.id,data.to,data.from),
-    database.stmt(`INSERT INTO audit_logs SELECT ?,?,'request','leave',?,? WHERE ${guard.sql}`,uid(),user.id,id,now(),id),
-    ...alert(c,{eventKey:'leave-submission:'+id,kind:'owner-leave',title:'Leave request submitted',body:data.from+' · '+data.to,
-      path:'/portal/leave?request='+id,audience:'owner',studentId:data.studentId,reference:id,guard}),
-  ])
-  if(!result[0].meta.changes) {
-    const raced=await retry()
-    if(raced) return checkRetry(raced)
-    fail(409,'A request already covers part of the selected range')
-  }
-  c.executionCtx.waitUntil(runOutbox(c.env))
-  return c.json({id},201)
-})
+parentLeave.post('/leave',c=>{requireRole(c,'parent');return fail(403,'Contact the academy on WhatsApp or by phone for leave.')})

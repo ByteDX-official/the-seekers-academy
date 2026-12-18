@@ -76,6 +76,19 @@ fees.get('/fees',async c=>{
   ])
   return c.json({invoices:invoices.slice(0,60),next:invoices.length===61?invoices[59].page:null,proofs,payments,reminders})
 })
+fees.get('/fees/collect',async c=>{
+  const student=key.safeParse(c.req.query('student'))
+  const database=db(c)
+  if(!student.success) {
+    const students=await database.all(`SELECT s.id,u.name,s.family_id,f.name family FROM students s JOIN users u ON u.id=s.user_id
+      JOIN families f ON f.id=s.family_id WHERE s.status='active' AND u.name LIKE ? ORDER BY u.name,s.id LIMIT 100`,
+      '%'+(c.req.query('q')??'').slice(0,80)+'%')
+    return c.json({students})
+  }
+  const invoices=await database.all(`SELECT i.id,i.student_id,i.cycle_start,i.cycle_end,i.due_on,i.amount,i.paid
+    FROM fee_invoices i WHERE i.student_id=? AND i.paid<i.amount ORDER BY i.due_on,i.id LIMIT 31`,student.data)
+  return c.json({invoices})
+})
 fees.get('/fees/proofs/:id',async c=>{
   const id=key.parse(c.req.param('id'))
   const database=db(c)
@@ -126,10 +139,10 @@ const allocation=z.object({invoiceId:key,amount:money.positive()})
 fees.post('/fees/payments',async c=>{
   const data=await json(c,z.object({
     idempotency:key,familyId:key,amount:money.positive(),receivedOn:dateOnly,method:z.enum(['cash','transfer']),
-    reference:z.string().trim().max(120).optional(),proofId:key.optional(),confirmed:z.literal(true),
+    reference:z.string().trim().max(120).optional(),proofId:key.optional(),studentId:key.optional(),confirmed:z.literal(true),
     allocations:z.array(allocation).max(30).default([]),oldestFirst:z.boolean().default(false),
   }).refine(input=>input.receivedOn<=pkDate(),'Payment date cannot be in the future')
-    .refine(input=>input.method!=='transfer' || Boolean(input.reference),'Enter the verified transfer reference'))
+)
   const database=db(c)
   const fingerprint=await digest(JSON.stringify(data))
   const existing=await database.one<{fingerprint:string;receipt:string}>('SELECT fingerprint,receipt FROM payments WHERE id=?',data.idempotency)
@@ -144,7 +157,8 @@ fees.post('/fees/payments',async c=>{
   let allocations=data.allocations
   if(data.oldestFirst && !allocations.length) {
     const outstanding=await database.all<{id:string;balance:number}>(`SELECT i.id,i.amount-i.paid balance FROM fee_invoices i JOIN students s ON s.id=i.student_id
-      WHERE s.family_id=? AND i.paid<i.amount ORDER BY i.due_on,i.cycle_start,i.id LIMIT 30`,data.familyId)
+      WHERE s.family_id=? AND i.paid<i.amount AND (? IS NULL OR s.id=?) ORDER BY i.due_on,i.cycle_start,i.id LIMIT 30`,data.familyId,
+      data.studentId??null,data.studentId??null)
     let remaining=data.amount
     allocations=[]
     for(const invoice of outstanding) {
@@ -157,7 +171,7 @@ fees.post('/fees/payments',async c=>{
   const keys=allocations.map(row=>row.invoiceId)
   if(!keys.length || new Set(keys).size!==keys.length || allocations.reduce((total,row)=>total+row.amount,0)!==data.amount) fail(422,'Allocate the entire amount across distinct invoices')
   const invoices=await database.all<{id:string;student_id:string;balance:number}>(`SELECT i.id,i.student_id,i.amount-i.paid balance FROM fee_invoices i JOIN students s ON s.id=i.student_id
-    WHERE s.family_id=? AND i.id IN (${placeholders(keys)})`,data.familyId,...keys)
+    WHERE s.family_id=? AND (? IS NULL OR s.id=?) AND i.id IN (${placeholders(keys)})`,data.familyId,data.studentId??null,data.studentId??null,...keys)
   if(invoices.length!==keys.length || invoices.some(row=>(allocations.find(allocation=>allocation.invoiceId===row.id)?.amount??0)>row.balance)) fail(409,'Invoice balances or family selections changed')
   if(proof && !invoices.some(row=>row.student_id===proof.student_id)) fail(422,'Allocate part of the verified payment to the student on the proof')
   const receipt='SA-'+data.receivedOn.replaceAll('-','')+'-'+uid().slice(0,12).toUpperCase()
@@ -168,14 +182,17 @@ fees.post('/fees/payments',async c=>{
     ...proofDecision(c,data.proofId,proof.student_id,proof.guardian_id,'verified',{
       sql:"EXISTS(SELECT 1 FROM payment_proofs WHERE id=? AND status='verified' AND payment_id=?)",params:[data.proofId,data.idempotency],
     }))
-  writes.push(audit(c,'record','payment',data.idempotency))
+  writes.push(audit(c,'record','payment',data.idempotency), ...alert(c,{
+    eventKey:'payment:'+data.idempotency,kind:'payment',title:'Payment recorded',body:'Your receipt is available.',
+    path:'/portal/receipt/'+data.idempotency,audience:'payment',reference:data.idempotency,
+  }))
   try { await database.batch(writes) }
   catch(error) {
     const retry=await database.one<{fingerprint:string;receipt:string}>('SELECT fingerprint,receipt FROM payments WHERE id=?',data.idempotency)
     if(retry?.fingerprint===fingerprint) return c.json({id:data.idempotency,receipt:retry.receipt})
     throw error
   }
-  if(proof) c.executionCtx.waitUntil(runOutbox(c.env))
+  c.executionCtx.waitUntil(runOutbox(c.env))
   return c.json({id:data.idempotency,receipt},201)
 })
 fees.post('/fees/payments/:id/reverse',async c=>{
@@ -203,50 +220,20 @@ fees.post('/fees/proofs/:id/reject',async c=>{
   return c.json({ok:true})
 })
 parentFees.get('/fees/:student',async c=>{
-  const account=requireRole(c,'parent')
+  requireRole(c,'parent')
   const student=key.parse(c.req.param('student'))
   await studentScope(c,student)
   const database=db(c)
-  const [invoices,payments,proofs,details]=await Promise.all([
+  const [invoices,payments,details]=await Promise.all([
     database.all('SELECT id,cycle_start,cycle_end,due_on,amount,paid,discount,kind FROM fee_invoices WHERE student_id=? ORDER BY cycle_start DESC LIMIT 60',student),
     database.all(`SELECT p.id,p.receipt,p.received_on,p.method,SUM(a.amount) amount,(l.id IS NOT NULL) reversed FROM payments p
       JOIN payment_allocations a ON a.payment_id=p.id JOIN fee_invoices i ON i.id=a.invoice_id
       LEFT JOIN ledger_adjustments l ON l.payment_id=p.id WHERE i.student_id=? GROUP BY p.id ORDER BY p.created_at DESC LIMIT 60`,student),
-    database.all('SELECT id,status,reference,attachment_id,created_at FROM payment_proofs WHERE student_id=? AND guardian_id=? ORDER BY created_at DESC LIMIT 40',student,account.id),
     database.one('SELECT payment_details,payment_qr FROM academy_settings WHERE id=1'),
   ])
-  return c.json({invoices,payments,proofs,details})
+  return c.json({invoices,payments,details})
 })
-parentFees.post('/proofs',async c=>{
-  const session=requireRole(c,'parent')
-  const data=await json(c,z.object({studentId:key,attachmentId:key,reference:note.min(1).max(120)}))
-  await studentScope(c,data.studentId)
-  if(!await db(c).one('SELECT id FROM attachments WHERE id=? AND uploader=?',data.attachmentId,session.id)) fail(404,'Attachment unavailable')
-  const id=uid()
-  const database=db(c)
-  const saved=await database.batch([
-    database.stmt(`INSERT INTO payment_proofs(id,student_id,guardian_id,attachment_id,reference,created_at)
-      SELECT ?,g.student_id,g.guardian_id,a.id,?,? FROM guardian_student_links g JOIN students s ON s.id=g.student_id
-      JOIN attachments a ON a.id=? AND a.uploader=g.guardian_id AND a.purpose='private'
-      WHERE g.student_id=? AND g.guardian_id=? AND s.status='active' ON CONFLICT(attachment_id) DO NOTHING`,id,data.reference,now(),data.attachmentId,data.studentId,session.id),
-    database.stmt(`INSERT INTO audit_logs SELECT ?,?,'submit','proof',?,? WHERE EXISTS(SELECT 1 FROM payment_proofs WHERE id=?)`,
-      uid(),session.id,id,now(),id),
-    ...alert(c,{eventKey:'proof-submission:'+id,kind:'owner-proof',title:'Payment proof submitted',body:data.reference,
-      path:'/portal/fees?proof='+id,audience:'owner',studentId:data.studentId,reference:id,
-      guard:{sql:'EXISTS(SELECT 1 FROM payment_proofs WHERE id=?)',params:[id]}}),
-  ])
-  if(!saved[0].meta.changes) {
-    const retry=await database.one<{id:string;reference:string}>(`SELECT p.id,p.reference FROM payment_proofs p
-      JOIN guardian_student_links l ON l.guardian_id=p.guardian_id AND l.student_id=p.student_id
-      JOIN students s ON s.id=p.student_id AND s.status='active'
-      WHERE p.attachment_id=? AND p.student_id=? AND p.guardian_id=?`,data.attachmentId,data.studentId,session.id)
-    if(!retry) return fail(404,'Student or attachment unavailable')
-    if(retry.reference!==data.reference) return fail(409,'This attachment was already submitted')
-    return c.json({id:retry.id})
-  }
-  c.executionCtx.waitUntil(runOutbox(c.env))
-  return c.json({id},201)
-})
+parentFees.post('/proofs',c=>{requireRole(c,'parent');return fail(403,'Send payment proof to the academy on WhatsApp.')})
 export const receipts=new Hono<AppContext>()
 receipts.get('/:id',async c=>{
   const session=requireRole(c,'owner','parent')

@@ -23,3 +23,10 @@
 - Individual attendance uses versioned one-tap buttons. Same-row requests are locked during save and conflicting versions are rejected. Manual attendance applies to the selected student only and records a mark time without creating an arrival. Live actions capture actual timestamps.
 - `users.display_language` stores English, Urdu or Roman Urdu (`ur-Latn`). The old `language` field supplies migrated defaults. Only Urdu script uses RTL. Locale resources translate application copy and preserve content authored by the academy.
 - Migration 0007 keeps `students.joined_on` as the operational effective date, preserves previous exact dates, and adds separately recorded historical precision and value. Registration is a five-step flow. Blank subject coverage remains unknown. The upgrade adds columns without rebuilding users, passkeys, sessions, enrollments or fee plans.
+
+## Final pre-deployment refinement
+
+- Continue on `development/academy-pwa` and draft PR #1. The latest Owner request supersedes new Parent payment-proof and leave submissions. The APIs reject new requests, past records remain available to the Owner, and the approved real-world transfer verification remains manual.
+- Migration 0008 adds shared installations, scoped family profile links, installation push subscriptions, configurable study modes, school diary rows, optional Parent contact and private custom notifications. Existing students default to examination preparation. The update preserves previous state and activation. Read the Windows update instructions before the laptop migration.
+- Owner access remains passkey-only and separate from family switching. A family profile remains an independent authorized account. Shared tabs use active session scope checks, and the SPA clears its profile state before reopening a different identity.
+- The local browser suite uses fictional records and temporary D1. A simulated push event tests the built service worker. Physical Android/iPhone installs, live delivery, staging performance and Owner approval remain release gates.

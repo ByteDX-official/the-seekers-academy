@@ -45,7 +45,7 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
           raw=link.hash.slice(1)
         }
         if(!raw) throw new Error('Your invitation is missing. Open the complete link from the academy.')
-        await api('/auth/activate','POST',{token:raw,label:data.label||'Personal device'})
+        await api('/auth/activate','POST',{token:raw,label:data.label||'Personal device',shared:new URLSearchParams(location.search).has('add')})
         invitation=''
       } else if(mode==='access') {
         await signWithPasskey()
@@ -61,7 +61,7 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
       if(mode==='activate'||mode==='access') navigate('/portal',{replace:true})
     } catch(error) {
       const message=error instanceof Error?error.message:'Unable to continue'
-      setError(i18n.language==='en'||i18n.exists(message)?message:'Passkey could not be used. Try again.')
+      setError(i18n.language==='en'||i18n.exists(message)?message:mode==='activate'?'Unable to continue':'Passkey could not be used. Try again.')
     }
     finally { setBusy(false) }
   }
@@ -74,7 +74,7 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
         <button className="button primary" onClick={()=>{setRecovery('');navigate('/portal',{replace:true})}}>{t('I saved my recovery code')} <ArrowRight size={18}/></button>
       </div>:<div className="stack">
         {mode==='access'&&<><p>{t('Use an invitation from the academy to open your portal.')}</p>{session.data?.user&&<Link className="button primary" to="/portal">{t('Continue')} <ArrowRight size={18}/></Link>}</>}
-        {mode==='activate'&&<><p>{t('Install the app before activation if you plan to use it on your Home Screen. If the installed app uses separate storage, copy your invitation and paste it here from inside the app.')}</p>
+        {mode==='activate'&&<><Alert>{t('Anyone who uses this phone can open the profiles you add. Only add a parent profile if that parent agrees.')}</Alert><p>{t('Install the app before activation if you plan to use it on your Home Screen. If the installed app uses separate storage, copy your invitation and paste it here from inside the app.')}</p>
           {install.ready&&<button className="button outline" onClick={()=>void install.install()}>{t('Install the app')}</button>}
 </>}
         {mode==='setup'&&<p>{t('Use the local setup token and create an owner passkey on this device.')}</p>}

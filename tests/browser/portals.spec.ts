@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync, mkdirSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { expect, test } from '@playwright/test'
 import type { APIRequestContext, BrowserContext, Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
@@ -68,7 +69,7 @@ async function axe(page:Page) {
   expect(results.violations.map(row=>({id:row.id,impact:row.impact,targets:row.nodes.map(node=>({selector:node.target,reason:node.failureSummary}))})),page.url()).toEqual([])
 }
 test('owner, sibling guardians and student use isolated portals and complete the local pilot',async({page,context,browser})=>{
-  test.setTimeout(260_000)
+  test.setTimeout(390_000)
   await virtual(context,page)
   const errors:string[]=[]
   page.on('pageerror',error=>errors.push(error.message))
@@ -149,7 +150,7 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await expect(fastRow.getByRole('button',{name:'Present',exact:true})).toHaveAttribute('aria-pressed','true')
   await page.setViewportSize({width:1440,height:1000})
   await page.goto('/portal/students/demo-s1')
-  await page.getByRole('button',{name:'Invite',exact:true}).click()
+  await page.getByRole('button',{name:'Activate Student App',exact:true}).click()
   await page.getByRole('button',{name:'Verify and create invitation'}).click()
   await expect(page.getByRole('img',{name:'Single-use activation QR'})).toBeVisible()
   await page.getByRole('button',{name:'Close',exact:true}).click()
@@ -233,7 +234,7 @@ test('owner, sibling guardians and student use isolated portals and complete the
   expect((await get<{user:{role:string}}>(restarted.request,'/auth/session')).user.role).toBe('parent')
   await restarted.close()
   await expect(parent.locator('html')).toHaveAttribute('dir','rtl')
-  await expect(parent.getByRole('combobox',{name:'طالب علم تبدیل کریں'})).toBeVisible()
+  await expect(parent.getByRole('group',{name:'طالب علم تبدیل کریں'})).toBeVisible()
   await parent.reload()
   await expect(parent).toHaveURL(origin+'/portal')
   await expect(parent.getByRole('heading',{name:/خوش آمدید/})).toBeVisible()
@@ -265,7 +266,7 @@ test('owner, sibling guardians and student use isolated portals and complete the
   expect(report?.data.homework).toMatchObject([{status:'completed'}])
   expect(report?.data.coverage).toBeTruthy()
   expect(report?.data).not.toHaveProperty('missingSubjects')
-  expect((await write(parent.request,'/parent/leave',{studentId:'demo-s3',from:day,to:day})).status()).toBe(404)
+  expect((await write(parent.request,'/parent/leave',{studentId:'demo-s3',from:day,to:day})).status()).toBe(403)
   expect((await parent.request.get('/api/parent/fees/demo-s3')).status()).toBe(404)
   const late=await get<{attendance:{total:number;attended:number}}>(parent.request,'/parent/children/demo-s2')
   expect(late.attendance).toMatchObject({total:1,attended:1})
@@ -308,37 +309,26 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await post(request,'/owner/invites/'+tokenId+'/revoke')
   expect((await write(third.request,'/auth/activate',{token:spent.link.split('#')[1]})).status()).toBe(401)
   expect((await request.post('/api/owner/attendance',{headers:{Origin:'https://elsewhere.example'},data:{}})).status()).toBe(403)
-  const parentLeave={studentId:'demo-s2',from:day,to:day,reason:'Fictional request',requestKey:'fictional-leave-retry'}
-  const notifyConfig=await get<{enabled:boolean}>(request,'/push/config')
-  expect(notifyConfig.enabled).toBe(false)
-  await page.goto('/portal')
-  await expect(page.getByRole('link',{name:'Notifications',exact:true})).toBeVisible()
-  const submittedLeave=await post<{id:string}>(parent.request,'/parent/leave',parentLeave)
-  expect(await post(parent.request,'/parent/leave',parentLeave)).toEqual(submittedLeave)
-  await expect(page.getByRole('link',{name:/Unread notifications: 1/})).toBeVisible({timeout:21_000})
-  await page.getByRole('link',{name:/Unread notifications: 1/}).click()
-  const leaveAlert=page.locator('article').filter({has:page.getByRole('heading',{name:'Leave request submitted'})})
-  await expect(leaveAlert.getByText('Daniyal Awan')).toBeVisible()
-  await leaveAlert.getByRole('button',{name:'Open record'}).click()
-  await expect(page).toHaveURL(origin+'/portal/leave?request='+submittedLeave.id)
+  expect((await get<{enabled:boolean}>(request,'/push/config')).enabled).toBe(false)
+  type ReviewFeed={rows:{id:string;title:string;kind:string;path:string}[]}
+  const submittedLeave={id:'historical-leave'}
+  const rejectedLeave={id:'historical-leave-rejected'}
+  expect((await write(parent.request,'/parent/leave',{studentId:'demo-s2',from:day,to:day})).status()).toBe(403)
+  fixtureSql(`INSERT INTO leave_requests(id,student_id,guardian_id,from_day,to_day,reason,created_at) VALUES
+    ('${submittedLeave.id}','demo-s2','demo-guardian-1','${day}','${day}','Fictional request',1),
+    ('${rejectedLeave.id}','demo-s2','demo-guardian-1','${addDays(day,1)}','${addDays(day,1)}','Fictional request',2);`)
+  await page.goto('/portal/leave?request='+submittedLeave.id)
   await expect(page.getByText('Fictional request')).toBeVisible()
   await page.getByRole('button',{name:'Approve',exact:true}).click()
   await expect(page.getByText('Approved',{exact:true})).toBeVisible()
   expect((await write(request,'/owner/leave/'+submittedLeave.id,{decision:'approved'})).status()).toBe(409)
-  const rejectedLeave=await post<{id:string}>(parent.request,'/parent/leave',{...parentLeave,from:addDays(day,1),to:addDays(day,1),requestKey:'fictional-rejected-leave'})
   await page.goto('/portal/leave?request='+rejectedLeave.id)
   await page.getByRole('button',{name:'Reject',exact:true}).click()
   await expect(page.getByText('Rejected',{exact:true})).toBeVisible()
-  expect(await post(parent.request,'/parent/leave',{...parentLeave,from:addDays(day,1),to:addDays(day,1),requestKey:'fictional-rejected-leave'})).toEqual(rejectedLeave)
-  type ReviewFeed={rows:{id:string;title:string;kind:string;path:string}[]}
-  const ownerAlerts=await get<ReviewFeed>(request,'/notifications')
-  expect(ownerAlerts.rows.filter(row=>row.path.endsWith(submittedLeave.id))).toHaveLength(1)
-  expect(ownerAlerts.rows.filter(row=>row.path.endsWith(rejectedLeave.id))).toHaveLength(1)
   for(const viewer of [parent,other,student]){
     expect((await get<ReviewFeed>(viewer.request,'/notifications')).rows.some(row=>row.kind==='owner-leave')).toBe(false)
     expect((await viewer.request.get('/api/owner/leave?request='+submittedLeave.id)).status()).toBe(403)
   }
-  expect((await write(other.request,'/notifications/'+ownerAlerts.rows.find(row=>row.path.endsWith(submittedLeave.id))?.id+'/read')).status()).toBe(404)
   const leaveOutcomes=(await get<ReviewFeed>(parent.request,'/notifications')).rows.map(row=>row.title)
   for(const title of ['Leave request approved','Leave request rejected']) expect(leaveOutcomes.filter(value=>value===title)).toHaveLength(1)
 
@@ -347,32 +337,23 @@ test('owner, sibling guardians and student use isolated portals and complete the
   const paid=await post<{id:string;receipt:string}>(request,'/owner/fees/payments',payment)
   expect(await post(request,'/owner/fees/payments',payment)).toEqual(paid)
   expect((await write(request,'/owner/fees/payments',{...payment,amount:250001})).status()).toBe(409)
-  await page.goto('/portal')
-  const beforeProofUnread=(await get<{unread:number}>(request,'/notifications/unread')).unread
-  const proofFile=await parent.request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-bank-proof.png'},data:png})
+  const rejectedUpload=await parent.request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-bank-proof.png'},data:png})
+  expect(rejectedUpload.status()).toBe(403)
+  const proofFile=await request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-bank-proof.png'},data:png})
   expect(proofFile.status()).toBe(201)
   const proofId=(await proofFile.json() as {id:string}).id
-  const proof=await post<{id:string}>(parent.request,'/parent/proofs',{attachmentId:proofId,studentId:'demo-s1',reference:'FICTIONAL-TRANSFER'})
+  const proof={id:'historical-proof'}
+  expect((await write(parent.request,'/parent/proofs',{attachmentId:proofId,studentId:'demo-s1',reference:'FICTIONAL-TRANSFER'})).status()).toBe(403)
+  fixtureSql(`INSERT INTO payment_proofs(id,student_id,guardian_id,attachment_id,reference,created_at)
+    VALUES('${proof.id}','demo-s1','demo-guardian-1','${proofId}','FICTIONAL-TRANSFER',1);`)
   expect((await other.request.get('/api/files/'+proofId)).status()).toBe(404)
   expect((await request.get('/api/files/'+proofId)).status()).toBe(200)
-  expect(await post(parent.request,'/parent/proofs',{attachmentId:proofId,studentId:'demo-s1',reference:'FICTIONAL-TRANSFER'})).toEqual(proof)
-  await expect(page.getByRole('link',{name:new RegExp('Unread notifications: '+(beforeProofUnread+1)+'$')})).toBeVisible({timeout:21_000})
-  await expect(page.getByText('Pending payment proofs: 1',{exact:true})).toBeVisible({timeout:21_000})
-  const ownerProofAlerts=(await get<ReviewFeed>(request,'/notifications')).rows.filter(row=>row.kind==='owner-proof')
-  expect(ownerProofAlerts).toHaveLength(1)
-  expect(ownerProofAlerts[0].path).toBe('/portal/fees?proof='+proof.id)
   for(const viewer of [parent,other,student]){
     expect((await viewer.request.get('/api/owner/fees/proofs/'+proof.id)).status()).toBe(403)
     expect((await get<ReviewFeed>(viewer.request,'/notifications')).rows.some(row=>row.kind==='owner-proof')).toBe(false)
   }
-  expect((await write(student.request,'/notifications/'+ownerProofAlerts[0].id+'/read')).status()).toBe(404)
   expect((await get<{proof:{status:string}}>(request,'/owner/fees/proofs/'+proof.id)).proof.status).toBe('pending')
-  await page.goto('/portal/updates')
-  const proofAlert=page.locator('article').filter({has:page.getByRole('heading',{name:'Payment proof submitted'})})
-  await expect(proofAlert.getByText('Amina Awan')).toBeVisible()
-  await expect(proofAlert.getByText('FICTIONAL-TRANSFER')).toBeVisible()
-  await proofAlert.getByRole('button',{name:'Open record'}).click()
-  await expect(page).toHaveURL(origin+'/portal/fees?proof='+proof.id)
+  await page.goto('/portal/fees?proof='+proof.id)
   await expect(page.getByRole('heading',{name:'Review payment proof',exact:true})).toBeVisible()
   await expect(page.getByText('FICTIONAL-TRANSFER')).toBeVisible()
   await shot(page,'owner-proof-review-desktop')
@@ -387,11 +368,12 @@ test('owner, sibling guardians and student use isolated portals and complete the
   const transfer=await post<{id:string}>(request,'/owner/fees/payments',transferData)
   expect(transfer.id).toBe('fictional-verified-transfer')
   expect(await post(request,'/owner/fees/payments',transferData)).toEqual(transfer)
-  const rejectedFile=await parent.request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-rejected-proof.png'},data:png})
+  const rejectedFile=await request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-rejected-proof.png'},data:png})
   expect(rejectedFile.status()).toBe(201)
-  const rejectedProof=await post<{id:string}>(parent.request,'/parent/proofs',{
-    attachmentId:(await rejectedFile.json() as {id:string}).id,studentId:'demo-s1',reference:'FICTIONAL-REJECTED',
-  })
+  const rejectedProof={id:'historical-proof-rejected'}
+  const rejectedId=(await rejectedFile.json() as {id:string}).id
+  fixtureSql(`INSERT INTO payment_proofs(id,student_id,guardian_id,attachment_id,reference,created_at)
+    VALUES('${rejectedProof.id}','demo-s1','demo-guardian-1','${rejectedId}','FICTIONAL-REJECTED',1);`)
   await post(request,'/owner/fees/proofs/'+rejectedProof.id+'/reject')
   expect((await write(request,'/owner/fees/proofs/'+rejectedProof.id+'/reject')).status()).toBe(409)
   const proofOutcomes=(await get<ReviewFeed>(parent.request,'/notifications')).rows.filter(row=>row.kind==='proof-decision')
@@ -507,6 +489,9 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await expect(wizard.getByRole('combobox',{name:'Joining information',exact:true})).toHaveValue('unknown')
   await wizard.getByRole('button',{name:'Continue'}).click()
   await wizard.getByLabel('New family name').fill('Fictional new family')
+  await wizard.getByLabel('Parent name (optional)').fill('Fictional Parent')
+  await wizard.getByLabel('Parent WhatsApp (optional)').fill('+923000000000')
+  await wizard.getByRole('checkbox',{name:'I confirmed this parent can view these children'}).check()
   await wizard.getByRole('button',{name:'Continue'}).click()
   await wizard.getByRole('checkbox',{name:'Mathematics'}).check()
   await wizard.getByRole('checkbox',{name:'English',exact:true}).check()
@@ -522,13 +507,8 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await page.setViewportSize({width:1440,height:1000})
   await wizard.getByRole('button',{name:'Save student'}).click()
   await expect(wizard.getByText('Student saved.')).toBeVisible()
-  await expect(wizard.getByRole('button',{name:'Invite student'})).toBeVisible()
-  await wizard.getByRole('button',{name:'Add verified guardian'}).click()
-  let guardianDialog=page.getByRole('dialog').last()
-  await guardianDialog.getByLabel('Guardian name').fill('Fictional new guardian')
-  await guardianDialog.getByRole('checkbox').check()
-  await guardianDialog.getByRole('button',{name:'Save',exact:true}).click()
-  await expect(wizard.getByRole('button',{name:'Invite guardian'})).toBeVisible()
+  await expect(wizard.getByRole('button',{name:'Activate Student App'})).toBeVisible()
+  await expect(wizard.getByRole('button',{name:'Activate Parent App'})).toBeVisible()
   const unknownId=(await wizard.getByRole('link',{name:'Open student record'}).getAttribute('href'))!.split('/').at(-1)
   await wizard.getByRole('link',{name:'Open student record'}).click()
   await expect(page.getByText(/Joined information|Joining date unknown/)).toBeVisible()
@@ -549,22 +529,160 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await wizard.getByRole('button',{name:'Continue'}).click()
   await wizard.getByRole('combobox',{name:'Family option',exact:true}).selectOption('existing')
   await wizard.getByRole('combobox',{name:'Existing family',exact:true}).selectOption('demo-family-1')
+  await wizard.getByRole('combobox',{name:'Link Sibling to this parent',exact:true}).selectOption('demo-guardian-1')
   for(let step=0;step<3;step++) await wizard.getByRole('button',{name:'Continue'}).click()
   await expect(wizard.getByText('Joined around November 2022')).toBeVisible()
   await wizard.getByRole('button',{name:'Save student'}).click()
   await expect(wizard.getByText('Student saved.')).toBeVisible()
-  await wizard.getByRole('button',{name:'Link an existing guardian'}).click()
-  guardianDialog=page.getByRole('dialog').last()
-  await guardianDialog.getByRole('combobox',{name:'Guardian',exact:true}).selectOption('demo-guardian-1')
-  await guardianDialog.getByRole('checkbox').check()
-  await guardianDialog.getByRole('button',{name:'Save',exact:true}).click()
-  await expect(wizard.getByRole('button',{name:'Invite guardian'})).toBeVisible()
+  await expect(wizard.getByRole('button',{name:'Activate Parent App'})).toBeVisible()
   const approxId=(await wizard.getByRole('link',{name:'Open student record'}).getAttribute('href'))!.split('/').at(-1)
   await wizard.getByRole('link',{name:'Open student record'}).click()
   await expect(page.getByText(/Joined around November 2022/)).toBeVisible()
   const approximate=await get<{children:{id:string;joining_precision:string;joining_value:string|null;duration_days:number|null}[]}>(parent.request,'/parent/children')
   expect(approximate.children.find(row=>row.id===approxId)).toMatchObject({joining_precision:'month',joining_value:'2022-11',duration_days:null})
   expect(approximate.children.find(row=>row.id==='demo-s1')?.duration_days).toBeGreaterThan(0)
+
+  await page.goto('/portal/fees?collect=1')
+  await page.getByRole('button',{name:/Amina Awan/}).click()
+  await page.getByLabel('Total received (PKR)').fill('150')
+  await page.getByRole('button',{name:'Record verified payment'}).click()
+  const manualReceipt=page.getByRole('link',{name:/Receipt · SA-/})
+  await expect(manualReceipt).toBeVisible()
+  const manualId=(await manualReceipt.getAttribute('href'))!.split('/').at(-1)
+  expect((await get<ReviewFeed>(parent.request,'/notifications')).rows.filter(row=>row.path==='/portal/receipt/'+manualId)).toHaveLength(1)
+  expect((await other.request.get('/api/receipts/'+manualId)).status()).toBe(404)
+  await parent.goto('/portal/fees?child=demo-s1')
+  await expect(parent.getByRole('button',{name:'Submit payment proof'})).toHaveCount(0)
+  await parent.goto('/portal/profile')
+  await expect(parent.getByRole('button',{name:'Request leave'})).toHaveCount(0)
+
+  const modeData=()=>get<{studyMode:string;coverage:unknown;schoolDiary:{status:string;remarks:string}[];examSchedule:unknown[]}>(
+    parent.request,'/parent/children/demo-s1')
+  expect((await modeData()).studyMode).toBe('exam')
+  await post(request,'/owner/students/demo-s1/study',{studyMode:'diary'},'PATCH')
+  await page.goto('/portal/school-diary')
+  const diaryRow=page.getByRole('group',{name:'Amina Awan',exact:true})
+  await diaryRow.getByRole('button',{name:'Completed',exact:true}).click()
+  await expect(diaryRow.getByRole('button',{name:'Completed',exact:true})).toHaveAttribute('aria-pressed','true')
+  expect((await write(request,'/owner/school-diary/demo-s1',{day,status:'partial',expectedVersion:0},'PUT')).status()).toBe(409)
+  expect((await write(other.request,'/owner/school-diary/demo-s1',{day,status:'partial',expectedVersion:1},'PUT')).status()).toBe(403)
+  expect(await modeData()).toMatchObject({studyMode:'diary',coverage:null,schoolDiary:[{status:'completed'}],examSchedule:[]})
+  await gallery(parent,[['/portal?child=demo-s1','parent-diary',/Welcome back/]])
+  await expect(parent.getByRole('heading',{name:'Syllabus coverage'})).toHaveCount(0)
+  await post(request,'/owner/students/demo-s1/study',{studyMode:'combined'},'PATCH')
+  const combined=await modeData()
+  expect(combined).toMatchObject({studyMode:'combined',schoolDiary:[{status:'completed'}]})
+  expect(combined.coverage).toBeTruthy()
+  await gallery(parent,[['/portal?child=demo-s1','parent-combined',/Welcome back/]])
+  await gallery(student,[['/portal','student-combined','Welcome back, Amina.']])
+  await post(request,'/owner/students/demo-s1/study',{studyMode:'diary'},'PATCH')
+  await gallery(student,[['/portal','student-diary','Welcome back, Amina.']])
+  await post(request,'/owner/students/demo-s1/study',{studyMode:'exam'},'PATCH')
+  expect((await modeData()).schoolDiary).toEqual([])
+  expect(fixtureSql("SELECT status FROM school_diary WHERE student_id='demo-s1'")[0].results[0].status).toBe('completed')
+
+  await page.goto('/portal/messages')
+  await page.getByLabel('Notification title',{exact:true}).first().fill('Fictional class update')
+  await page.getByLabel('Notification message',{exact:true}).first().fill('This is a fictional Class 10 message.')
+  await page.getByRole('combobox',{name:'Target audience'}).selectOption('parent')
+  await page.getByText('Choose specific recipients',{exact:true}).click()
+  await page.getByRole('group',{name:'Selected classes'}).getByRole('checkbox',{name:'Class 10',exact:true}).check()
+  await page.getByRole('button',{name:'Send notification',exact:true}).click()
+  await expect(page.getByText('Notification sent to the app.')).toBeVisible()
+  const template={id:'family-message-fixture',title:'Fictional family update',body:'Private exercise details',
+    category:'Custom Message',audience:{role:'parent',families:['demo-family-1'],parents:['demo-guardian-1']},destination:'learning',
+    variants:{'ur-Latn':{title:'Ghar ki ittela',body:'Yeh azmaishi ittela hai.'}}}
+  const sent=await post(request,'/owner/messages',template)
+  expect(await post(request,'/owner/messages',template)).toEqual(sent)
+  const outcome=(await get<ReviewFeed>(parent.request,'/notifications')).rows
+  const customNotice=outcome.find(row=>row.title===template.title)!
+  expect(outcome.filter(row=>row.title===template.title)).toHaveLength(1)
+  expect(outcome.some(row=>row.title==='Fictional class update')).toBe(true)
+  expect((await get<ReviewFeed>(student.request,'/notifications')).rows.some(row=>row.title===template.title)).toBe(false)
+  expect((await get<ReviewFeed>(other.request,'/notifications')).rows.some(row=>row.title===template.title)).toBe(false)
+  expect((await get<ReviewFeed>(other.request,'/announcements')).rows.some(row=>row.title===template.title)).toBe(false)
+  await post(request,'/owner/messages',{...template,id:'one-student-message',title:'Fictional student update',audience:{role:'student',students:['demo-s1']}})
+  expect((await get<ReviewFeed>(student.request,'/notifications')).rows.some(row=>row.title==='Fictional student update')).toBe(true)
+  const batchClass=fixtureSql("SELECT class_id FROM student_enrollments WHERE student_id='demo-s1' AND ended_on IS NULL")[0].results[0].class_id
+  expect(batchClass).toBe('grade-10')
+  fixtureSql("INSERT INTO batches(id,class_id,name) VALUES('fictional-class-10-batch','grade-10','Fictional Batch'); UPDATE student_enrollments SET batch_id='fictional-class-10-batch' WHERE student_id='demo-s1' AND ended_on IS NULL")
+  const byBatch={role:'everyone',classes:['grade-10'],batches:['fictional-class-10-batch']}
+  const batchRecipients=await post<{count:number}>(request,'/owner/messages/preview',{audience:byBatch,category:'Holiday',optional:false})
+  expect(batchRecipients.count).toBe(2)
+  const messageFile=await request.post('/api/files',{headers:{Origin:origin,'Content-Type':'image/png','X-File-Name':'fictional-message.png'},data:png})
+  expect(messageFile.ok()).toBe(true)
+  const attachmentId=(await messageFile.json()).id as string
+  expect((await write(request,'/owner/messages',{...template,id:'protected-payment-file',audience:byBatch,attachment:proofId})).status()).toBe(404)
+  await post(request,'/owner/messages',{...template,id:'batch-message-fixture',title:'Fictional batch update',audience:byBatch,attachment:attachmentId})
+  for(const recipient of [parent,student]) {
+    expect((await get<ReviewFeed>(recipient.request,'/notifications')).rows.some(row=>row.title==='Fictional batch update')).toBe(true)
+  }
+  expect((await get<ReviewFeed>(other.request,'/notifications')).rows.some(row=>row.title==='Fictional batch update')).toBe(false)
+  expect((await parent.request.get('/api/files/'+attachmentId)).status()).toBe(200)
+  expect((await other.request.get('/api/files/'+attachmentId)).status()).toBe(404)
+  await post(parent.request,'/auth/preferences',{language:'ur-Latn',promotional:false},'PATCH')
+  expect((await get<ReviewFeed>(parent.request,'/notifications')).rows.some(row=>row.title==='Ghar ki ittela')).toBe(true)
+  await post(parent.request,'/auth/preferences',{language:'en',promotional:false},'PATCH')
+  expect(await post(request,'/owner/messages/preview',{audience:{role:'parent',parents:['demo-guardian-1']},category:'Study Motivation',optional:false})).toEqual({count:0})
+  await page.goto('/portal/messages')
+  await page.getByRole('combobox',{name:'Use a template'}).selectOption('0')
+  await page.getByRole('combobox',{name:'Target audience'}).selectOption('student')
+  await expect(page.getByText('Live preview').filter({visible:true})).toBeVisible()
+  await axe(page)
+  await shot(page,'owner-composer-desktop')
+  await page.setViewportSize({width:390,height:844})
+  await shot(page,'owner-composer-mobile')
+  await post(request,'/owner/students/demo-s1/study',{studyMode:'combined'},'PATCH')
+  await gallery(page,[['/portal/school-diary','owner-school-diary','School diary'],
+    ['/portal/fees?collect=1','owner-quick-payment','Record payment']])
+  await post(request,'/owner/students/demo-s1/study',{studyMode:'exam'},'PATCH')
+
+  const shared=await browser.newContext({baseURL:origin})
+  const sharedPage=await shared.newPage()
+  await activate(sharedPage,(await invite('demo-guardian-1')).link)
+  const parentScope=(await get<{scope:string}>(shared.request,'/auth/session')).scope
+  const stale=await shared.newPage()
+  await stale.goto('/portal')
+  await expect(stale.getByRole('heading',{name:'Welcome back, Hira.'})).toBeVisible()
+  await sharedPage.goto('/profiles')
+  await sharedPage.getByRole('link',{name:'Add profile'}).click()
+  await sharedPage.getByLabel('Invitation link').fill((await invite('demo-s1-user')).link)
+  await sharedPage.getByRole('button',{name:'Activate and continue'}).click()
+  await expect(sharedPage.getByRole('heading',{name:'Welcome back, Amina.'})).toBeVisible()
+  await expect(stale.getByRole('heading',{name:'Welcome back, Amina.'})).toBeVisible()
+  const studentScope=(await get<{scope:string}>(shared.request,'/auth/session')).scope
+  const scopeHeader=(value:string)=>({headers:{'X-Academy-Profile':value}})
+  expect((await shared.request.get('/api/parent/fees/demo-s1',scopeHeader(parentScope))).status()).toBe(409)
+  expect((await shared.request.get('/api/parent/fees/demo-s1',scopeHeader(studentScope))).status()).toBe(403)
+  expect((await shared.request.get('/api/student/children/demo-s3',scopeHeader(studentScope))).status()).toBe(404)
+  expect((await shared.request.get('/api/student/children/demo-s1')).status()).toBe(409)
+  await gallery(sharedPage,[['/profiles','shared-profiles','Profiles on this phone']])
+  await sharedPage.goto('/open-update?notice='+customNotice.id)
+  await expect(sharedPage).toHaveURL(origin+'/portal/learning')
+  await expect(sharedPage.getByRole('heading',{name:'Learning',level:1})).toBeVisible()
+  const active=(await get<{user:{role:string}}>(shared.request,'/auth/session')).user
+  expect(active.role).toBe('parent')
+  const profiles=(await get<{profiles:{id:string;role:string}[]}>(shared.request,'/auth/profiles')).profiles
+  expect(profiles.map(profile=>profile.role).sort()).toEqual(['parent','student'])
+  await sharedPage.goto('/profiles')
+  await sharedPage.getByRole('button',{name:/Amina Awan/}).click()
+  await expect(sharedPage.getByRole('heading',{name:'Welcome back, Amina.'})).toBeVisible()
+  await sharedPage.goto('/profiles')
+  await sharedPage.getByRole('button',{name:'Manage profiles'}).click()
+  await sharedPage.getByRole('button',{name:'Remove Amina Awan'}).click()
+  await expect(sharedPage.getByText('Amina Awan',{exact:true})).toHaveCount(0)
+  const parentProfile=profiles.find(profile=>profile.role==='parent')!
+  await post(request,'/owner/devices/'+parentProfile.id+'/revoke')
+  expect((await write(shared.request,'/auth/profiles/select',{id:parentProfile.id})).status()).toBe(404)
+  const blocked=await shared.request.get('/api/parent/fees/demo-s1',scopeHeader(parentProfile.id))
+  expect(blocked.status()).toBe(409)
+  const deviceList=await get<{devices:{id:string;installation_id:string|null}[]}>(request,'/owner/devices')
+  const installationId=deviceList.devices.find(row=>row.id===parentProfile.id)?.installation_id
+  expect(installationId).toBeTruthy()
+  await post(request,'/owner/installations/'+installationId+'/revoke')
+  expect((await get<{profiles:unknown[]}>(shared.request,'/auth/profiles')).profiles).toEqual([])
+  expect((await write(shared.request,'/notifications/open',{id:customNotice.id})).status()).toBe(404)
+  await shared.close()
 
   await gallery(page,[
     ['/portal/students','owner-students','Students & families'],
@@ -660,7 +778,8 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await shot(page,'public-desktop')
   await student.pageErrors().then(found=>expect(found).toEqual([]))
   const deviceRows=await get<{devices:{id:string;name:string;role:string}[]}>(request,'/owner/devices')
-  const device=deviceRows.devices.find(row=>row.role==='student'&&row.name==='Amina Awan')
+  const currentStudent=(await get<{scope:string}>(student.request,'/auth/session')).scope
+  const device=deviceRows.devices.find(row=>row.id===currentStudent&&row.role==='student'&&row.name==='Amina Awan')
   expect(device).toBeTruthy()
   await post(request,'/owner/devices/'+device!.id+'/revoke')
   expect((await student.request.get('/api/student/children')).status()).toBe(401)
@@ -710,4 +829,52 @@ test('owner, sibling guardians and student use isolated portals and complete the
   console.log('Local Chromium navigation measurements',measurements)
   expect(errors).toEqual([])
   await Promise.all([parentContext.close(),foreign.close(),studentContext.close(),third.close()])
+})
+
+test('built service worker configures branded privacy-safe notifications and routes a synthetic click',async({page})=>{
+  const handlers=new Map<string,(event:unknown)=>void>()
+  const shown:{title:string;options?:NotificationOptions}[]=[]
+  const clickTargets:string[]=[]
+  const scope={
+    URL,Request,Response,Headers,location:new URL(origin+'/sw.js'),
+    addEventListener(type:string,fn:(event:unknown)=>void){handlers.set(type,fn)},
+    registration:{scope:origin+'/',async showNotification(title:string,options?:NotificationOptions){shown.push({title,options})}},
+    clients:{async matchAll(){return [{
+      url:origin,
+      async navigate(path:string){clickTargets.push(path)},
+      async focus(){clickTargets.push('focused')},
+    }]}},
+  }
+  const bundle=await page.request.get('/sw.js')
+  expect(bundle.ok()).toBe(true)
+  runInNewContext(await bundle.text(),{...scope,self:scope},{filename:'sw.js'})
+  async function dispatch(type:string,properties:Record<string,unknown>) {
+    let pending:Promise<unknown>|undefined
+    const handler=handlers.get(type)
+    expect(handler).toBeDefined()
+    handler!({...properties,waitUntil(promise:Promise<unknown>){pending=promise}})
+    await pending
+  }
+  const id='3de68c6c-5d62-4a5f-83a6-49f404469918'
+  await dispatch('push',{data:{json:()=>({notice:id,kind:'attendance',body:'Private fictional content'})}})
+  await dispatch('push',{data:{json:()=>({notice:'https://example.invalid/'})}})
+  await dispatch('notificationclick',{notification:{data:{notice:id},close(){}}})
+  expect(shown[0]).toMatchObject({title:'The Seeker’s Academy',options:{body:'An attendance update is available.',
+    icon:'/icons/192.png',badge:'/icons/notification-badge.png',tag:'/open-update?notice='+id}})
+  expect(shown[1]).toMatchObject({options:{body:'You have a new academy update.',tag:'/portal/updates'}})
+  expect(clickTargets).toEqual(['/open-update?notice='+id,'focused'])
+  await page.goto('/open-update?notice='+id)
+  await expect(page.getByText('Notification unavailable')).toBeVisible()
+  const manifest=await (await page.request.get('/manifest.webmanifest')).json()
+  expect(manifest).toMatchObject({name:'The Seeker’s Academy',short_name:'Seeker’s Academy',icons:[
+    {src:'/icons/192.png',sizes:'192x192',purpose:'any'},
+    {src:'/icons/512.png',sizes:'512x512',purpose:'any'},
+    {src:'/icons/maskable.png',sizes:'512x512',purpose:'maskable'},
+  ]})
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href','/icons/apple-touch.png')
+  for(const path of ['/icons/apple-touch.png','/icons/notification-badge.png']) {
+    const resource=await page.request.get(path)
+    expect(resource.ok()).toBe(true)
+    expect(resource.headers()['content-type']).toContain('image/png')
+  }
 })

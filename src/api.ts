@@ -2,17 +2,28 @@ import { QueryClient, useQuery } from '@tanstack/react-query'
 import type { Account } from '../shared/domain'
 import i18n from './i18n'
 
+let scope:string|null=null
+let epoch=0
 export class ApiError extends Error {
   constructor(readonly status:number,message:string){super(message)}
 }
 export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:unknown,headers?:HeadersInit,signal?:AbortSignal) {
+  const active=epoch
+  const requestHeaders=new Headers(headers??(payload!==undefined?{'Content-Type':'application/json'}:undefined))
+  if(scope) requestHeaders.set('X-Academy-Profile',scope)
   const response=await fetch('/api'+path,{
     method,credentials:'same-origin',cache:'no-store',signal,
-    headers:headers??(payload!==undefined?{'Content-Type':'application/json'}:undefined),
+    headers:requestHeaders,
     body:payload instanceof Blob?payload:payload===undefined?undefined:JSON.stringify(payload),
   })
   const data=await response.json().catch(()=>null) as {error?:{message?:string;issues?:{code:string;path:string[];message:string}[]}} | null
+  if(active!==epoch) throw new DOMException('Profile changed','AbortError')
   if(!response.ok) {
+    if(response.status===409&&data?.error?.message==='The active profile changed. Open Profiles to continue.') {
+      clearProfileState()
+      location.replace('/profiles')
+      throw new DOMException('Profile changed','AbortError')
+    }
     if(response.status===401 && !path.startsWith('/auth/')) void queryClient.invalidateQueries({queryKey:['/auth/session']})
     const error=data?.error
     const messages=error?.issues?.map(issue=>{
@@ -30,17 +41,38 @@ export const queryClient=new QueryClient({defaultOptions:{queries:{retry:false,s
 export function useApi<T>(path:string,enabled=true,refetchInterval?:number) {
   return useQuery({queryKey:[path],queryFn:({signal})=>api<T>(path,'GET',undefined,undefined,signal),enabled,refetchInterval})
 }
-type AccountState={user:Account|null;needsSetup:boolean}
+type AccountState={user:Account|null;needsSetup:boolean;scope:string|null;sharedDevice:boolean}
 export const useAccount=()=>useQuery({
-  queryKey:['/auth/session'],queryFn:({signal})=>api<AccountState>('/auth/session','GET',undefined,undefined,signal),refetchInterval:60_000,
+  queryKey:['/auth/session'],queryFn:async({signal})=>{
+    const session=await api<AccountState>('/auth/session','GET',undefined,undefined,signal)
+    if(scope&&scope!==session.scope) {
+      clearProfileState()
+      location.replace(session.user?'/portal':session.sharedDevice?'/profiles':'/access')
+      throw new DOMException('Profile changed','AbortError')
+    }
+    scope=session.scope
+    return session
+  },refetchInterval:30_000,
 })
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('academy-session'):null
-sessionChannel?.addEventListener('message',()=>{
-  void queryClient.resetQueries()
-})
-export function sessionChanged() {
+function clearProfileState() {
+  epoch++
+  scope=null
+  sessionStorage.removeItem('academy-child')
   queryClient.clear()
-  sessionChannel?.postMessage('changed')
+}
+function refreshProfileTab() {
+  clearProfileState()
+  if(/^\/portal(?:\/|$)/u.test(location.pathname)) location.replace('/portal')
+  else location.reload()
+}
+sessionChannel?.addEventListener('message',refreshProfileTab)
+window.addEventListener('storage',event=>{if(!sessionChannel&&event.key==='academy-profile-changed') refreshProfileTab()})
+window.addEventListener('pageshow',event=>{if(event.persisted) refreshProfileTab()})
+export function sessionChanged() {
+  clearProfileState()
+  if(sessionChannel) sessionChannel.postMessage('changed')
+  else localStorage.setItem('academy-profile-changed',crypto.randomUUID())
 }
 export async function invalidate() { await queryClient.invalidateQueries() }
 export async function upload(file:File,purpose:'private'|'achievement_photo'='private') {

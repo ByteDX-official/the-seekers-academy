@@ -6,6 +6,34 @@ Audit of [Master Development Specification v1.0](../The_Seekers_Academy_Codex_Ma
 
 **Evidence abbreviations** — Browser is the [Playwright pilot](../tests/browser/portals.spec.ts). Unit is the [domain and cryptography suite](../tests/domain.test.ts). Business is the [billing/outbox suite](../tests/business.test.ts). Gallery is the [screen index](SCREENSHOTS.md). Inspect identifies code or artifacts examined directly. The [acceptance report](ACCEPTANCE_REPORT.md) records actual execution results.
 
+## Final pre-deployment refinement
+
+These rows apply the latest Owner instructions where they supersede the original specification. The older audit below records what was verified for those releases. See the [latest acceptance report](ACCEPTANCE_REPORT.md) for commands, test limits, and release gates.
+
+| Requirement | Status | Implementation evidence and test coverage |
+| --- | --- | --- |
+| 1. Preserve stack, branding and historical data | PASS | Worker, React, original design, Cloudflare D1 and original media remain. Migration 0008 was rehearsed on a private D1 copy. Vitest compares preserved credential and history values. |
+| 2. Simple responsive flows in all three languages | PARTIAL | Parent home is a scrollable summary. Student learning and Owner quick actions use existing components and themes. Browser checks cover 320–430 px layouts, keyboard semantics, axe, and RTL/LTR. Manual WCAG review and some inherited fallback strings remain. |
+| 3. Separate Parent/Student activation and shared-phone profile selector | PASS | Exact invitation-to-account and installation-to-session bindings in `worker/auth.ts`. Playwright adds two independently authorized identities, switches across tabs, and checks scoped requests. Owner retains passkey access in a separate browser profile. |
+| 3. Privacy, profile removal, stale state and revocation | PASS | HttpOnly cookies, server scope checks, in-memory query resets, cross-tab invalidation and no API service-worker caching. Tests cover mismatched scope, private receipt/child isolation, profile removal, Owner revocation and offline private views. |
+| 4. Parent and family management | PASS | Registration accepts a verified parent with optional contact, or an existing authorized parent linked to a sibling in the selected family. Existing explicit links remain authoritative. Browser checks new and existing family onboarding. |
+| 5. Exam, school diary and combined modes | PASS | `worker/school-diary.ts` and `worker/portal.ts` implement real diary states and mode-aware dashboards. Browser checks diary quick marking, visible mode-dependent data and preservation after mode changes. |
+| 6. Read-only Parent portal | PASS | Parent home shows notices, siblings, attendance, learning, tests, fee status, receipt and contact. Parent/Student direct-request checks cover privacy. Preferences, document viewing and profile switching remain. |
+| 7. Verified payments, receipts and legacy proof history | PASS | New Parent form and API submission removed. Owner quick payment defaults to the actual open invoice. Browser verifies partial collection, invoice allocation, payment notification, receipts and legacy reviews. Accounting unit tests cover advance billing and due dates. |
+| 8. One-tap attendance, direct leave and existing holidays | PASS | Attendance keeps inline statuses, row conflicts, live timestamps and bulk safeguards. Browser checks one-tap marking and corrections, failed saves and disabled Parent leave submission. Legacy leaves remain reviewable. |
+| 9. Daily Owner efficiency and publication controls | PASS | Quick fee collection, one-tap diary, family onboarding and composer supplement inline attendance, existing academics, homework and tests. Browser drives major operations and checks draft, confirmation and correction safeguards. |
+| 10. Student learning portal and privacy | PASS | Dashboard presents mode-relevant diary, learning, attendance, homework, tests, material and authorized contact. Browser/API checks deny Parent finances and unrelated profiles. |
+| 11. Private custom messages, role and audience intersection | PASS | `worker/messages.ts` stores audience snapshots, language variants and attachments. Composer provides templates, count, preview, history and idempotency. Browser verifies role/class, batch, family and individual matching, optional preferences and recipient access. |
+| 12. OS notification branding, safe private delivery and shared profiles | PASS | Existing VAPID/Web Push, distinct icon and monochrome badge, manifest and private record resolver. Playwright exercises the compiled service worker against a simulated notification and click boundary. Node tests independently verify encryption, one shared-device job, opt-out, retry and expiry. |
+| 12. Physical Android/iPhone and live provider delivery | UNVERIFIED | Requires approved HTTPS staging and physical devices. Fixture transport and simulated service-worker events provide local evidence. |
+| 13. Brand, motion and mobile performance | PARTIAL | Preserved typography, posters and theme. Browser verifies widths, assets and a local timing sample. Affordable Android performance and platform installation require direct measurement. |
+| 14. Additive migration and data preservation | PASS | Wrangler applied 0008 to new D1 and to a copy at 0007. Sorted legacy values and SQLite integrity were compared. Account/passkey fixture tests checked original values and migration defaults. |
+| 15. Automated tests and accessibility | PASS | TypeScript, ESLint, production build, Vitest, Playwright, axe and synthetic images. See the acceptance report for the measured results. |
+| 16. Docs and PowerShell instructions | PASS | README covers fresh install and database-safe updates. The [manual checklist](PRE_DEPLOYMENT_CHECKLIST.md) covers review from first launch through physical devices. Windows execution remains a laptop review gate. |
+| 17. Project restrictions | PASS | Development branch and draft PR only. Local emulated database and fictional fixtures. Production setup remains subject to Owner authorization. |
+| 18. Handover | PASS | Draft review, acceptance report, this matrix, reviewed screenshots and PowerShell commands. |
+
+
 ## 0–2. Delivery constraints, product and architecture
 
 | ID | Spec | Requirement | Status | Implementation evidence and test coverage |

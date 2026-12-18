@@ -16,7 +16,7 @@ export interface Env {
   PUSH_ENABLED?: string
 }
 export type Session = Account & { sessionId: string; reauthAt: number | null; idleUntil: number; expiresAt: number }
-export type AppContext = { Bindings: Env; Variables: { session: Session } }
+export type AppContext = { Bindings: Env; Variables: { session: Session; installation: string | undefined } }
 export type Ctx = Context<AppContext>
 export const uid = () => crypto.randomUUID()
 export const now = () => Date.now()

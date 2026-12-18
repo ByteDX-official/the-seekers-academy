@@ -13,19 +13,36 @@ const cookieName = (c: Ctx) => c.env.APP_ENV === 'production' ? '__Host-academy'
 const cookieOptions = (c: Ctx) => ({ httpOnly: true, secure: c.env.APP_ENV === 'production', sameSite: 'Strict' as const, path: '/' })
 const lifetime = (owner: boolean) => owner ? { idle: 7 * dayMs, absolute: 30 * dayMs } : { idle: 90 * dayMs, absolute: 365 * dayMs }
 const origin = (c: Ctx) => new URL(c.env.APP_ORIGIN)
-const sessionSelect = `SELECT u.id,u.role,u.name,COALESCE(u.display_language,u.language) language,u.promotional,d.id sessionId,d.reauth_at reauthAt,d.idle_until idleUntil,d.expires_at expiresAt
-  FROM device_sessions d JOIN users u ON u.id=d.user_id WHERE d.digest=? AND d.revoked_at IS NULL AND d.idle_until>? AND d.expires_at>? AND u.status='active'
-  AND (u.role<>'student' OR EXISTS(SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active'))
+export const activeProfileSql = `d.revoked_at IS NULL AND d.idle_until>? AND d.expires_at>? AND u.status='active'
+  AND (u.role<>'student' OR EXISTS(SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active' AND s.portal_enabled=1))
   AND (u.role<>'parent' OR EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id
     WHERE g.guardian_id=u.id AND s.status='active'))`
-
+const sessionFields = `SELECT u.id,u.role,u.name,COALESCE(u.display_language,u.language) language,u.promotional,d.id sessionId,
+  d.reauth_at reauthAt,d.idle_until idleUntil,d.expires_at expiresAt FROM device_sessions d JOIN users u ON u.id=d.user_id`
+const installCookie = (c:Ctx)=>c.env.APP_ENV==='production'?'__Host-academy-device':'academy-device'
+async function installFromCookie(c:Ctx) {
+  const raw=getCookie(c,installCookie(c))
+  if(!raw || !tokenSchema.safeParse(raw).success) return null
+  return db(c).one<{id:string}>('SELECT id FROM installations WHERE digest=? AND revoked_at IS NULL',await digest(raw))
+}
 export async function loadSession(c: Ctx) {
-  const raw = getCookie(c, cookieName(c))
-  if (!raw || !tokenSchema.safeParse(raw).success) return
-  const time = now()
-  const session = await db(c).one<Session>(sessionSelect, await digest(raw), time, time)
-  if (!session) return
-  c.set('session', session)
+  const raw=getCookie(c,cookieName(c))
+  const time=now()
+  const database=db(c)
+  let session=raw&&tokenSchema.safeParse(raw).success?
+    await database.one<Session>(sessionFields+` WHERE d.digest=? AND NOT EXISTS(
+      SELECT 1 FROM installation_profiles WHERE session_id=d.id) AND ${activeProfileSql}`,await digest(raw),time,time):null
+  if(session?.role!=='owner') {
+    const device=await installFromCookie(c)
+    if(device) {
+      c.set('installation',device.id)
+      session=await database.one<Session>(sessionFields+` JOIN installation_profiles ip ON ip.session_id=d.id
+        JOIN installations i ON i.id=ip.installation_id AND i.active_session_id=d.id
+        WHERE i.id=? AND u.role IN ('parent','student') AND ${activeProfileSql}`,device.id,time,time)
+    }
+  }
+  if(!session) return
+  c.set('session',session)
   const life = lifetime(session.role === 'owner')
   const renewal = Math.min(session.expiresAt, time + life.idle)
   if (session.idleUntil < renewal - dayMs) {
@@ -78,7 +95,8 @@ async function verifyRegistration(c: Ctx, kind: string, data: z.infer<typeof res
 }
 auth.get('/session', async c => {
   const session = c.get('session')
-  return c.json({ user: session ? account(session) : null, needsSetup: !(await ownerUser(c)) })
+  return c.json({ user: session ? account(session) : null, needsSetup: !(await ownerUser(c)),
+    scope:session?.sessionId??null, sharedDevice:Boolean(c.get('installation')) })
 })
 auth.post('/bootstrap/options', async c => {
   await throttle(c, 'setup:'+client(c), 15)
@@ -150,7 +168,7 @@ auth.post('/owner', async c => {
     writes.push(database.stmt(`INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at,reauth_at)
       SELECT ?,?,?,?,?,?,?,?,? WHERE ${authGuard}`,sessionId,await digest(credentialToken),saved.user_id,
       c.req.header('User-Agent')?.slice(0,160)??'Unknown device',at,at,at+life.idle,at+life.absolute,at,...guard))
-    const previous=c.get('session')?.sessionId
+    const previous=c.get('session')?.role==='owner'||!c.get('installation')?c.get('session')?.sessionId:null
     if(previous) {
       writes.push(database.stmt(`UPDATE device_sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL AND ${authGuard}`,at,previous,...guard),
         database.stmt(`DELETE FROM push_subscriptions WHERE session_id=? AND ${authGuard}`,previous,...guard))
@@ -200,28 +218,98 @@ auth.post('/recovery', async c => {
 })
 auth.post('/activate', async c => {
   await throttle(c, 'activate:'+client(c), 20)
-  const data = await json(c, z.object({ token: tokenSchema, label: name.default('Personal device') }))
-  const hash = await digest(data.token)
-  const raw = token()
-  const sessionId = uid()
-  const time = now()
-  const previous = c.get('session')?.sessionId ?? null
-  const result = await db(c).batch([
-    db(c).stmt(`INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at)
+  const data = await json(c,z.object({token:tokenSchema,label:name.default('Personal device'),shared:z.boolean().default(false)}))
+  const previous=c.get('session')
+  if(previous?.role==='owner') return fail(403,'Sign out of Owner access before adding a family profile.')
+  const hash=await digest(data.token)
+  const raw=token(), sessionId=uid()
+  const time=now(), life=lifetime(false), database=db(c)
+  const existing=c.get('installation')
+  const grouped=Boolean(existing||data.shared||previous)
+  const deviceId=existing??uid()
+  const deviceToken=grouped&&!existing?token():null
+  const created='EXISTS(SELECT 1 FROM device_sessions WHERE id=?)'
+  const writes=[
+    database.stmt(`INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at)
       SELECT ?,?,u.id,?,?,?,?,? FROM activation_invites i JOIN users u ON u.id=i.user_id
-      WHERE i.digest=? AND i.role=u.role AND u.status='active' AND i.expires_at>? AND i.revoked_at IS NULL AND i.consumed_by IS NULL
-      AND ((u.role='parent' AND EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=u.id AND s.status='active'))
-      OR (u.role='student' AND EXISTS(SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active')))`,
-      sessionId, await digest(raw), data.label, time, time, time + lifetime(false).idle, time + lifetime(false).absolute, hash, time),
-    db(c).stmt('UPDATE activation_invites SET consumed_by=? WHERE digest=? AND EXISTS(SELECT 1 FROM device_sessions WHERE id=?)', sessionId, hash, sessionId),
-    ...previous ? [
-      db(c).stmt('UPDATE device_sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM device_sessions WHERE id=?)', time, previous, sessionId),
-      db(c).stmt('DELETE FROM push_subscriptions WHERE session_id=? AND EXISTS(SELECT 1 FROM device_sessions WHERE id=?)', previous, sessionId),
-    ] : [],
+      WHERE i.digest=? AND i.role=u.role AND i.expires_at>? AND i.revoked_at IS NULL AND i.consumed_by IS NULL
+      AND ${activeInviteSql} AND (? IS NULL OR u.id<>?) AND (? IS NULL OR EXISTS(SELECT 1 FROM installations WHERE id=? AND revoked_at IS NULL))
+      AND NOT EXISTS(SELECT 1 FROM installation_profiles p JOIN device_sessions d ON d.id=p.session_id
+        WHERE p.installation_id=? AND d.user_id=u.id AND d.revoked_at IS NULL AND d.idle_until>? AND d.expires_at>?)
+      AND (SELECT COUNT(*) FROM installation_profiles p JOIN device_sessions d ON d.id=p.session_id
+        WHERE p.installation_id=? AND d.revoked_at IS NULL AND d.idle_until>? AND d.expires_at>?)<12`,
+      sessionId,await digest(raw),data.label,time,time,time+life.idle,time+life.absolute,hash,time,previous?.id??null,previous?.id??null,existing??null,existing??null,deviceId,time,time,deviceId,time,time),
+    database.stmt('UPDATE activation_invites SET consumed_by=? WHERE digest=? AND '+created,sessionId,hash,sessionId),
+  ]
+  if(grouped) {
+    if(deviceToken) writes.push(database.stmt('INSERT INTO installations(id,digest,active_session_id,created_at) SELECT ?,?,NULL,? WHERE '+created,
+      deviceId,await digest(deviceToken),time,sessionId))
+    if(deviceToken&&previous) {
+      writes.push(database.stmt(`INSERT INTO installation_profiles SELECT ?,?,EXISTS(SELECT 1 FROM push_subscriptions WHERE session_id=?) WHERE ${created}`,
+        previous.sessionId,deviceId,previous.sessionId,sessionId),
+      database.stmt(`INSERT INTO installation_subscriptions SELECT id,?,endpoint,p256dh,auth,created_at FROM push_subscriptions WHERE session_id=? AND ${created}
+        ORDER BY created_at DESC LIMIT 1`,deviceId,previous.sessionId,sessionId),
+      database.stmt('DELETE FROM push_subscriptions WHERE session_id=? AND '+created,previous.sessionId,sessionId))
+    }
+    writes.push(database.stmt('INSERT INTO installation_profiles SELECT ?,?,0 WHERE '+created,sessionId,deviceId,sessionId),
+      database.stmt('UPDATE installations SET active_session_id=? WHERE id=? AND '+created,sessionId,deviceId,sessionId))
+  }
+  const results=await database.batch(writes)
+  if(!results[0].meta.changes) return fail(401,'Invitation expired, was revoked, or has already been used')
+  if(grouped) {
+    if(deviceToken) setCookie(c,installCookie(c),deviceToken,{...cookieOptions(c),maxAge:life.absolute/1000})
+    deleteCookie(c,cookieName(c),cookieOptions(c))
+  } else writeCookie(c,raw,false)
+  return c.json({ok:true})
+})
+const activeInviteSql=`u.status='active' AND ((u.role='student' AND EXISTS(
+  SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active' AND s.portal_enabled=1))
+  OR (u.role='parent' AND EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id
+    WHERE g.guardian_id=u.id AND s.status='active')))`
+auth.get('/profiles',async c=>{
+  const session=c.get('session')
+  if(session?.role==='owner') return fail(403,'Access denied')
+  const device=c.get('installation')
+  if(!device) return c.json({profiles:session?[{id:session.sessionId,name:session.name,role:session.role}]:[],active:session?.sessionId??null})
+  const time=now()
+  const profiles=await db(c).all(`SELECT d.id,u.name,u.role FROM installation_profiles p
+    JOIN device_sessions d ON d.id=p.session_id JOIN users u ON u.id=d.user_id
+    WHERE p.installation_id=? AND u.role IN ('parent','student') AND ${activeProfileSql} ORDER BY u.name,d.id LIMIT 12`,device,time,time)
+  return c.json({profiles,active:session?.sessionId??null})
+})
+export async function selectProfile(c:Ctx, id:string, notification?:string) {
+  const device=c.get('installation')
+  const current=c.get('session')
+  if(current?.role==='owner') return false
+  const time=now()
+  if(!device) {
+    return Boolean(current?.sessionId===id && (!notification || await db(c).one(
+      'SELECT 1 FROM notification_recipients WHERE notification_id=? AND user_id=?',notification,current.id)))
+  }
+  const result=await db(c).run(`UPDATE installations SET active_session_id=? WHERE id=? AND revoked_at IS NULL AND EXISTS(
+    SELECT 1 FROM installation_profiles p JOIN device_sessions d ON d.id=p.session_id JOIN users u ON u.id=d.user_id
+    WHERE p.session_id=? AND p.installation_id=installations.id AND u.role IN ('parent','student') AND ${activeProfileSql}
+    AND (? IS NULL OR EXISTS(SELECT 1 FROM notification_recipients WHERE notification_id=? AND user_id=u.id)))`,
+    id,device,id,time,time,notification??null,notification??null)
+  return Boolean(result.meta.changes)
+}
+auth.post('/profiles/select',async c=>{
+  const {id}=await json(c,z.object({id:key}))
+  if(!await selectProfile(c,id)) return fail(404,'Profile unavailable on this device')
+  return c.json({ok:true})
+})
+auth.delete('/profiles/:id',async c=>{
+  const id=key.parse(c.req.param('id'))
+  const device=c.get('installation')
+  if(!device||c.get('session')?.role==='owner') return fail(404,'Profile unavailable on this device')
+  const database=db(c)
+  const [result]=await database.batch([
+    database.stmt(`UPDATE device_sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL
+      AND EXISTS(SELECT 1 FROM installation_profiles WHERE installation_id=? AND session_id=?)`,now(),id,device,id),
+    database.stmt('UPDATE installations SET active_session_id=NULL WHERE id=? AND active_session_id=?',device,id),
   ])
-  if (!result[0].meta.changes) fail(401, 'Invitation expired, was revoked, or has already been used')
-  writeCookie(c, raw, false)
-  return c.json({ ok: true })
+  if(!result.meta.changes) return fail(404,'Profile unavailable on this device')
+  return c.json({ok:true})
 })
 export async function revokeDevice(c: Ctx, id: string, userId?: string) {
   const check = userId ? ' AND user_id=?' : ''
@@ -232,7 +320,9 @@ export async function revokeDevice(c: Ctx, id: string, userId?: string) {
 }
 auth.post('/logout', async c => {
   const session = c.get('session')
-  if (session) await revokeDevice(c, session.sessionId, session.id)
+  if(session) await revokeDevice(c,session.sessionId,session.id)
+  if(c.get('installation')&&session) await db(c).run('UPDATE installations SET active_session_id=NULL WHERE id=? AND active_session_id=?',
+    c.get('installation'),session.sessionId)
   deleteCookie(c, cookieName(c), cookieOptions(c))
   return c.json({ ok: true })
 })
