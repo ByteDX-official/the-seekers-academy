@@ -1,0 +1,8 @@
+APP_ENV=development
+APP_ORIGIN=http://localhost:5173
+ACADEMY_TIMEZONE=Asia/Karachi
+PUSH_ENABLED=false
+VAPID_SUBJECT=mailto:owner@example.invalid
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+OWNER_SETUP_TOKEN=

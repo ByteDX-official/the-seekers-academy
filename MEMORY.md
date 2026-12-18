@@ -1,0 +1,32 @@
+# Development memory
+
+- The repository started with a README, the master specification and two original PNGs. Their bytes are preserved under `public/assets/branding`. Code Minor is the square cyan/magenta poster. The academy is the portrait navy/gold poster with Sir Hamza.
+- Local URL is `http://localhost:5173`. Wrangler migrations and Vite preview share `.wrangler/state`. Browser tests use a separate temporary D1 store.
+- The official Cloudflare Vite plugin is pinned to the 1.x line to retain native Wrangler configuration support. Plugin 2.0.3 rejected the approved Wrangler-only configuration. The lockfile records all tested versions.
+- Owner access uses WebAuthn with required user verification and a one-time high-entropy offline recovery code. Activation invitations use QR plus fragment links and an in-app paste flow for isolated installed browsers.
+- Fees use a family-level receipt scoped down to authorized allocations for each guardian. Paid-through suppresses whole cycles beginning on or before the supplied date. Set the billing start or record an explicit opening balance for a mid-cycle migration.
+- Public achievements and course offerings start empty. The supplied posters remain promotional artwork. Course and class listings in the application are populated only through owner settings.
+- See [docs/ACCEPTANCE_REPORT.md](docs/ACCEPTANCE_REPORT.md) for tested checks, remaining work and staging evidence required.
+
+## Review audit
+
+- The E2E runner now generates its own temporary bootstrap token and uses the built Worker in an isolated Wrangler D1 session. It runs after the original laptop setup token is deleted.
+- Removing a guardian’s last active link revokes old sessions and invites. Keeping one link preserves access only to that learner and their allocations.
+- Fee reminders can independently use one day after the actual invoice due date. Tests simulate provider outcomes locally and leave real provider enrollment to approved staging.
+- Dedicated public achievement photos use a separate upload purpose and explicit owner/guardian consent attestation. The browser re-encodes photos to strip embedded metadata and every public read checks publication.
+- The [compliance matrix](docs/COMPLIANCE_MATRIX.md) traces remaining coverage limits against the original version 1.0 specification.
+
+## Owner acceptance refinements
+
+- Payment proof and leave submissions insert the record, gated audit entry, Owner-only inbox alert and optional outbox work in one D1 batch. Review links use exact private record IDs. The Owner unread count polls every 15 seconds in a visible browser. Proof submission never posts money to the ledger.
+- Same-attachment proof retries and explicit leave request keys return the prior submission. Owner decisions generate one private update for the submitting guardian. The leave setting controls guardian push for a decision. The guardian inbox still receives the decision.
+- Individual attendance uses versioned one-tap buttons. Same-row requests are locked during save and conflicting versions are rejected. Manual attendance applies to the selected student only and records a mark time without creating an arrival. Live actions capture actual timestamps.
+- `users.display_language` stores English, Urdu or Roman Urdu (`ur-Latn`). The old `language` field supplies migrated defaults. Only Urdu script uses RTL. Locale resources translate application copy and preserve content authored by the academy.
+- Migration 0007 keeps `students.joined_on` as the operational effective date, preserves previous exact dates, and adds separately recorded historical precision and value. Registration is a five-step flow. Blank subject coverage remains unknown. The upgrade adds columns without rebuilding users, passkeys, sessions, enrollments or fee plans.
+
+## Final pre-deployment refinement
+
+- Continue on `development/academy-pwa` and draft PR #1. The latest Owner request supersedes new Parent payment-proof and leave submissions. The APIs reject new requests, past records remain available to the Owner, and the approved real-world transfer verification remains manual.
+- Migration 0008 adds shared installations, scoped family profile links, installation push subscriptions, configurable study modes, school diary rows, optional Parent contact and private custom notifications. Existing students default to examination preparation. The update preserves previous state and activation. Read the Windows update instructions before the laptop migration.
+- Owner access remains passkey-only and separate from family switching. A family profile remains an independent authorized account. Shared tabs use active session scope checks, and the SPA clears its profile state before reopening a different identity.
+- The local browser suite uses fictional records and temporary D1. A simulated push event tests the built service worker. Physical Android/iPhone installs, live delivery, staging performance and Owner approval remain release gates.
