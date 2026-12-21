@@ -155,3 +155,11 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+.dev.vars*
+!.dev.vars.example
+!.env.production.example
+.wrangler/
+backups/
+test-results/
+playwright-report/
