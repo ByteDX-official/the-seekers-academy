@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { BookOpen, ClipboardCheck, GraduationCap, Plus } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { Link, Route, Routes, useParams } from 'react-router-dom'
+import { Link, Route, Routes, useParams, useSearchParams } from 'react-router-dom'
 import { activityTypes } from '../../shared/domain'
 import { pkDate } from '../../shared/calendar'
 import { api, upload, useApi } from '../api'
@@ -96,7 +96,9 @@ function NewTest({desk}:{desk:Desk}) {
 }
 function DeskPage() {
   const {t,i18n}=useTranslation()
-  const [day,setDay]=useState(pkDate())
+  const [params]=useSearchParams()
+  const requestedDay=params.get('day')
+  const [day,setDay]=useState(requestedDay&&/^\d{4}-\d{2}-\d{2}$/u.test(requestedDay)?requestedDay:pkDate())
   const query=useApi<Desk>('/owner/academics?day='+day)
   return <Load query={query}>{desk=>{
     const targets=new Set([
@@ -144,7 +146,7 @@ function DeskPage() {
     </div>
   }}</Load>
 }
-type StudentProgress={subjects:{id:string;subject:string;percent:number|null;mode:string|null;phase:string|null;baseline_on:string|null;ended_on:string|null;version:string|null}[];
+type StudentProgress={editable:boolean;subjects:{id:string;subject:string;percent:number|null;mode:string|null;phase:string|null;baseline_on:string|null;ended_on:string|null;version:string|null}[];
   units:{id:string;student_subject_id:string;title:string;weight:number;completed:number}[];
   revision:{day:string;subject:string;remarks:string}[];overall:{percent:number|null;known:number;total:number}}
 function ProgressDetails() {
@@ -152,24 +154,25 @@ function ProgressDetails() {
   const {id}=useParams()
   const query=useApi<StudentProgress>('/owner/progress/'+id)
   return <Load query={query}>{data=><div className="stack"><PageTitle title="Syllabus & revision"><Link className="button outline" to="/portal/academics/progress">{t("Select student")}</Link>
-      <FormDialog title="Schedule revision reminder" save={f=>api('/owner/revision-reminders','POST',{studentId:id,day:val(f,'day'),title:val(f,'title')})}>
+      {data.editable&&<FormDialog title="Schedule revision reminder" save={f=>api('/owner/revision-reminders','POST',{studentId:id,day:val(f,'day'),title:val(f,'title')})}>
         <Input label="Reminder date" name="day" type="date" initial={pkDate()} min={pkDate()} required/>
         <Input label="Reminder title" name="title" required/>
-      </FormDialog>
+      </FormDialog>}
     </PageTitle>
     <Panel title="Current coverage"><p className="panel-copy">{t('Weighted average: {{percent}} · {{known}}/{{total}} subjects with known coverage',{percent:data.overall.percent===null?t('Unknown'):data.overall.percent+'%',known:data.overall.known,total:data.overall.total})}</p>
-      {data.subjects.length?<div className="list">{data.subjects.map(row=><div key={row.id} className="list-row">
-        <div className="grow"><strong>{row.subject}{row.ended_on?' · '+t('Prior enrollment'):''}</strong><small>{t(row.mode==='estimated'?'Estimated':row.mode==='weighted'?'Weighted units':'Unknown')}{row.version?' · '+row.version:''}{row.baseline_on?' · '+t('Baseline')+' '+asDate(row.baseline_on,i18n.language):''}</small></div>
-        <span>{row.percent===null?t('Unknown'):row.percent+'%'}</span>
-        {!row.ended_on&&row.mode!=='weighted'&&row.percent!==100&&<ActionForm key={row.id+':'+row.percent} className="compact-action" button="Save coverage" save={f=>api('/owner/progress','POST',{
+      {data.subjects.length?<div className="list">{data.subjects.map(row=><div key={row.id} className="coverage-row">
+        <div className="coverage-identity"><div><strong><bdi>{row.subject}</bdi>{row.ended_on?' · '+t('Prior enrollment'):''}</strong><small>{t(row.mode==='estimated'?'Estimated':row.mode==='weighted'?'Weighted units':'Unknown')}{row.version?' · '+row.version:''}{row.baseline_on?' · '+t('Baseline')+' '+asDate(row.baseline_on,i18n.language):''}</small></div>
+        <strong>{row.percent===null?t('Unknown'):row.percent+'%'}</strong></div>
+        <div className="coverage-actions">
+        {data.editable&&!row.ended_on&&row.mode!=='weighted'&&row.percent!==100&&<ActionForm key={row.id+':'+row.percent} className="compact-action" button="Save coverage" save={f=>api('/owner/progress','POST',{
           assignments:[row.id],mode:'estimated',percent:nullable(f,'percent')===null?null:num(f,'percent'),phase:row.phase==='completed'?'coverage':row.phase??'coverage',
         })}><Input label="Estimated % (empty for unknown)" name="percent" type="number" min={0} max={100} initial={row.percent??''}/></ActionForm>}
-        {!row.ended_on&&<FormDialog title={t('Update {{subject}}',{subject:row.subject})} label="Update" outline save={f=>api('/owner/progress','POST',{
+        {data.editable&&!row.ended_on&&<FormDialog title={t('Update {{subject}}',{subject:row.subject})} label="Coverage details" outline save={f=>api('/owner/progress','POST',{
           assignments:[row.id],mode:val(f,'mode'),percent:nullable(f,'percent')===null?null:num(f,'percent'),
           completed:many(f,'completed'),phase:val(f,'phase'),correct:check(f,'correct'),revision:val(f,'revision'),baseline:nullable(f,'baseline'),
         })}>
           <Select label="Coverage mode" name="mode" initial="preserve" items={[{id:'preserve',name:'Keep verified coverage'},{id:'estimated',name:'Owner estimate'},{id:'weighted',name:'Completed weighted units'}]}/>
-          <Input label="Estimated % (empty for unknown)" name="percent" type="number" min={0} max={100} initial={row.percent??''}/>
+          <Input label="New estimate (used only in estimate mode)" name="percent" type="number" min={0} max={100} initial={row.percent??''}/>
           {data.units.some(unit=>unit.student_subject_id===row.id)&&<fieldset className="fieldset"><legend>{t("Completed units")}</legend><Checklist name="completed"
             items={data.units.filter(unit=>unit.student_subject_id===row.id).map(unit=>({id:unit.id,name:unit.title+' · '+t('Weight')+' '+unit.weight}))}
             selected={data.units.filter(unit=>unit.student_subject_id===row.id&&unit.completed).map(unit=>unit.id)}/></fieldset>}
@@ -177,6 +180,7 @@ function ProgressDetails() {
           <Input label="Documented baseline date" name="baseline" type="date" initial={row.baseline_on??''} max={pkDate()}/>
           <Textarea label="Actual revision or practice" name="revision"/><Check label="Confirm a coverage correction or change of mode" name="correct"/>
         </FormDialog>}
+        </div>
       </div>)}</div>:<Empty>No subjects assigned.</Empty>}
     </Panel>
     <Panel title="Revision history">{data.revision.length?<div className="list">{data.revision.map((row,index)=><div className="list-row" key={row.day+index}>

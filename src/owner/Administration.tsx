@@ -1,3 +1,4 @@
+import SubjectCatalogue from './SubjectCatalogue'
 import { useTranslation } from 'react-i18next'
 import { Bell, BookOpen, CalendarDays, Download, ExternalLink, KeyRound, Megaphone, Plus, Settings, Shield, Smartphone, Wallet } from 'lucide-react'
 import { useState } from 'react'
@@ -17,7 +18,7 @@ function SettingsForm({settings,onSave}:{settings:AcademySettings;onSave?:()=>vo
     return api('/owner/settings','PUT',{
       name:val(f,'name'),director:val(f,'director'),introduction:val(f,'introduction'),whatsapp:val(f,'whatsapp'),address:val(f,'address'),
       working_days:many(f,'days').map(Number),session_start:val(f,'sessionStart'),session_end:val(f,'sessionEnd'),
-      late_at:val(f,'lateAt'),absent_review:val(f,'absentReview'),checkout:check(f,'checkout'),notify_checkout:check(f,'notifyCheckout'),notify_leave:check(f,'notifyLeave'),payment_details:val(f,'paymentDetails'),
+      late_at:[val(f,'sessionStart'),settings.late_at,val(f,'absentReview')].sort()[1],absent_review:val(f,'absentReview'),checkout:settings.checkout,notify_checkout:settings.notify_checkout,notify_leave:check(f,'notifyLeave'),payment_details:val(f,'paymentDetails'),
       payment_qr:qr?(await upload(qr)).id:check(f,'removeQr')?null:settings.payment_qr,
       reminder_days:val(f,'reminders').split(',').map(x=>x.trim()).filter(Boolean).map(Number),overdue_reminder:check(f,'overdue'),
     })
@@ -27,9 +28,7 @@ function SettingsForm({settings,onSave}:{settings:AcademySettings;onSave?:()=>vo
     <Textarea label="Public introduction" name="introduction" initial={settings.introduction}/>
     <fieldset className="fieldset"><legend>{t("Working days")}</legend><Checklist translateItems name="days" items={weekdays.map((name,index)=>({id:String(index),name}))} selected={settings.working_days.map(String)}/></fieldset>
     <div className="form-grid"><Input label="Session start (PKT)" name="sessionStart" type="time" initial={settings.session_start} required/><Input label="Session end (PKT)" name="sessionEnd" type="time" initial={settings.session_end} required/>
-      <Input label="Late threshold" name="lateAt" type="time" initial={settings.late_at} required/><Input label="Absence review time" name="absentReview" type="time" initial={settings.absent_review} required/></div>
-    <Check name="checkout" label="Enable check-out" initial={settings.checkout}/>
-    <Check name="notifyCheckout" label="Send check-out alerts to guardians" initial={settings.notify_checkout}/>
+      <Input label="Absence review time" name="absentReview" type="time" initial={settings.absent_review} required/></div>
     <Check name="notifyLeave" label="Send leave decision alerts to guardians" initial={settings.notify_leave}/>
     <Textarea label="Verified bank / Raast instructions"  name="paymentDetails" initial={settings.payment_details}/><FileField label="Official bank QR image"/>
     {settings.payment_qr&&<><Attachment id={settings.payment_qr}/><Check name="removeQr" label="Remove current QR"/></>}
@@ -37,7 +36,7 @@ function SettingsForm({settings,onSave}:{settings:AcademySettings;onSave?:()=>vo
     <Check name="overdue" label="Remind one day after the invoice due date" initial={settings.overdue_reminder}/>
   </ActionForm>
 }
-const catalogueTypes=[['class','Class'],['batch','Batch'],['subject','Subject'],['version','Curriculum version'],['unit','Curriculum unit'],['exam','Exam date'],['holiday','Holiday'],['plan','Private teaching plan']] as const
+const catalogueTypes=[['class','Class'],['batch','Batch'],['version','Curriculum version'],['unit','Curriculum unit'],['exam','Exam date'],['holiday','Holiday'],['plan','Private teaching plan']] as const
 function CatalogueEditor({data}:{data:Catalogue}) {
   const {t}=useTranslation()
   const [kind,setKind]=useState('class')
@@ -48,10 +47,10 @@ function CatalogueEditor({data}:{data:Catalogue}) {
   })}>
     <Field label="Entry type"><select value={kind} onChange={e=>setKind(e.target.value)}>{catalogueTypes.map(([id,name])=><option key={id} value={id}>{t(name)}</option>)}</select></Field>
     <Input label="Name or title" name="name" required/>
-    {['batch','subject','exam','plan'].includes(kind)&&<Select label="Class" name="classId" translateItems={false} items={data.classes}/>}
+    {['batch','exam','plan'].includes(kind)&&<Select label="Class" name="classId" translateItems={false} items={data.classes}/>}
     {kind==='version'&&<Select label="Subject" name="subjectId" translateItems={false} items={data.subjects.map(row=>({...row,name:row.name+' · '+data.classes.find(c=>c.id===row.class_id)?.name}))}/>}
     {kind==='unit'&&<Select label="Curriculum version" name="versionId" translateItems={false} items={data.versions.map(row=>({...row,name:row.name+' · '+data.subjects.find(s=>s.id===row.subject_id)?.name}))}/>}
-    {['subject','unit'].includes(kind)&&<Input label="Weight" name="weight" type="number" min={1} initial={1} required/>}
+    {kind==='unit'&&<Input label="Weight" name="weight" type="number" min={1} initial={1} required/>}
     {['exam','holiday'].includes(kind)&&<Input label="Date" name="day" type="date" required/>}
     {kind==='class'&&<Check name="listed" label="Show in the public academy profile"/>}
     {kind==='plan'&&<Textarea label="Internal notes" name="notes" required/>}
@@ -91,14 +90,9 @@ function SettingsPage() {
             <Input label="Class name" name="name" initial={row.name} required/><Check name="listed" label="Show in the public academy profile" initial={Boolean(row.listed)}/>
           </FormDialog></div>)}</div>
       </Panel></div>
-    <div className="two-column"><Panel title="Subjects and curriculum" action={<CatalogueEditor data={data}/>}>
-      {data.subjects.length?<div className="list">{data.subjects.map(row=><details key={row.id}><summary>{row.name} · {data.classes.find(c=>c.id===row.class_id)?.name}</summary>
-        <p>{t("Subject ID")} <code>{row.id}</code>{t("· Weight")} {row.weight}</p>
-        {data.versions.filter(version=>version.subject_id===row.id).map(version=><div className="stack" key={version.id}>
-          <strong>{version.name}</strong><small>{version.id}</small>
-          <ul>{data.units.filter(unit=>unit.version_id===version.id).map(unit=><li key={unit.id}>{unit.title} · {unit.weight}</li>)}</ul>
-        </div>)}</details>)}</div>:<Empty/>}
-      <h3 className="panel-copy">{t("Batches")}</h3><div className="list">{data.batches.map(batch=><div className="list-row" key={batch.id}><span>{batch.name}</span><small>{data.classes.find(row=>row.id===batch.class_id)?.name}</small></div>)}</div>
+    <SubjectCatalogue catalogue={data} curriculumAction={<CatalogueEditor data={data}/>}/>
+    <div className="two-column"><Panel title="Batches">
+      <div className="list">{data.batches.map(batch=><div className="list-row" key={batch.id}><span>{batch.name}</span><small>{data.classes.find(row=>row.id===batch.class_id)?.name}</small></div>)}</div>
     </Panel><Panel title="Calendar and private plans" icon={<CalendarDays size={20}/>} action={<CatalogueEditor data={data}/>}>
       <div className="list">{data.holidays.map(row=><div key={row.day} className="list-row"><strong className="grow">{row.label}</strong><span>{asDate(row.day,i18n.language)}</span></div>)}
         {data.exams.map(row=><div key={row.id} className="list-row"><div className="grow"><strong>{row.title}</strong><small>{data.classes.find(cl=>cl.id===row.class_id)?.name}</small></div><span>{asDate(row.day,i18n.language)}</span></div>)}

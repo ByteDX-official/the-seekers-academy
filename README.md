@@ -1,6 +1,6 @@
 # The Seeker’s Academy
 
-An installable PWA for the academy owner, guardians and students. The same-origin React application and Hono Worker use Cloudflare D1. This branch is intended for local evaluation with fictional records.
+An installable PWA for the academy owner, guardians and students. The same-origin React application and Hono Worker use Cloudflare D1. Use fictional records for local evaluation. The existing production service is updated separately by the Owner.
 
 [Approved specification](The_Seekers_Academy_Codex_Master_Prompt.md) · [Acceptance report](docs/ACCEPTANCE_REPORT.md) · [Compliance matrix](docs/COMPLIANCE_MATRIX.md) · [Screenshots](docs/SCREENSHOTS.md) · [Business rules](docs/BUSINESS_RULES.md)
 
@@ -24,10 +24,10 @@ npm.cmd run dev
 
 ### Update an existing checkout
 
-Stop the running dev or preview process with **Ctrl+C**. Run these commands in your existing checkout. They back up local D1 before applying migration 0008. Use the same checkout and the same `http://localhost:5173` origin to retain your passkey, session and records. The upgrade uses your existing `.dev.vars` and VAPID keys. Keep the backup in an encrypted location.
+Stop the running dev or preview process with **Ctrl+C**. Run these commands in your existing checkout. They back up local D1 before applying migration 0009. Use the same checkout and the same `http://localhost:5173` origin to retain your passkey, session and records. The upgrade uses your existing `.dev.vars` and VAPID keys. Keep the backup in an encrypted location.
 
 ```powershell
-$academyBackup = Join-Path (Get-Location) ('backups\before-0008-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$academyBackup = Join-Path (Get-Location) ('backups\before-0009-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 if (Test-Path -LiteralPath .\.wrangler\state -PathType Container) {
     New-Item -ItemType Directory -Force $academyBackup -ErrorAction Stop | Out-Null
     Copy-Item -LiteralPath .\.wrangler\state -Destination (Join-Path $academyBackup 'd1-state') -Recurse -ErrorAction Stop
@@ -63,13 +63,17 @@ npm.cmd run build
 npm.cmd run preview
 ```
 
-Preview also uses `http://localhost:5173` and the same local D1 state. Stop the dev server before starting preview. Use the browser’s install menu or **Profile → Install the app** where supported. Activate from the installed app if it uses separate storage. Copy the unredeemed link, open **Enter invitation link** in the installed app, and paste it. On supported iPhones, use Safari **Share → Add to Home Screen** first. iOS Web Push requires a supported Home Screen web app and a user gesture.
+Preview also uses `http://localhost:5173` and the same local D1 state. Stop the dev server before starting preview. Use **Install Academy App** when your browser offers a prompt, or open **Installation help** for its browser-specific steps. Activate from the installed app if it uses separate storage. Copy the unredeemed link, open **Enter invitation link** in the installed app, and paste it. On supported iPhones, use Safari **Share → Add to Home Screen** first. iOS Web Push requires a supported Home Screen web app and a user gesture.
 
 For a local in-app notification, open **Profile → Device notifications → Send test alert**, then open **Updates**. Push is disabled by default. Device setup, separate VAPID keys and real HTTPS staging checks are covered in [Notifications](docs/NOTIFICATIONS.md). The local dev server binds only to your laptop. A phone’s `localhost` is the phone itself, and ordinary LAN HTTP is outside secure-context PWA testing.
 
 The Parent home shows announcements, a child selector where applicable, attendance, the applicable daily learning or school diary card, tests, and the fee balance and receipts. Parents arrange payment and leave through the official WhatsApp contact or by phone. The Owner independently verifies transfers before using **Fees → Record verified payment**. Use **Attendance** for one-tap marking and **School Diary** for Completed, Partially completed or No diary assigned. Use **Send notification** for a private audience-specific message. The Owner can still review older proof and leave records.
 
 Use the [manual acceptance checklist](docs/PRE_DEPLOYMENT_CHECKLIST.md) for a complete laptop review, including language and family isolation.
+
+## Production update
+
+Use the [existing-production PowerShell runbook](docs/PRODUCTION_0009_UPDATE.md) to back up the current database, apply only the reviewed additive migration, and deploy to the existing Worker after approval. It uses a separate worktree to preserve local production settings. The [device checklist](docs/DEVICE_TESTING.md) covers activation, installed sessions and Web Push.
 
 ### Optional fictional demo
 

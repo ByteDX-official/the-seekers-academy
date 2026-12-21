@@ -1,7 +1,8 @@
+import { saveLegacySubject } from './subjects'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { dateOnly, ids, joiningHistory, key, money, name, note, pkDate, studyMode } from '../shared/domain'
-import { activeStudents, audit, cursor, db, digest, fail, json, now, placeholders, requireRecent, requireRole, token, uid } from './core'
+import { activeStudents, operationalStudent, audit, cursor, db, digest, fail, json, now, placeholders, requireRecent, requireRole, token, uid } from './core'
 import type { AppContext, Ctx } from './core'
 import { revokeDevice } from './auth'
 
@@ -27,10 +28,10 @@ owner.get('/overview', async c => {
   const day = pkDate()
   const database = db(c)
   const [stats, activity, notice, settings] = await Promise.all([
-    database.one(`SELECT (SELECT COUNT(*) FROM students WHERE status='active') roster,
+    database.one(`SELECT (SELECT COUNT(*) FROM students s WHERE ${operationalStudent()}) roster,
       (SELECT EXISTS(SELECT 1 FROM students WHERE id LIKE 'demo-%')) demo,
-      (SELECT COUNT(*) FROM attendance_records a JOIN students s ON s.id=a.student_id WHERE day=? AND a.status IN ('present','late') AND s.status='active') attended,
-      (SELECT COUNT(*) FROM attendance_records a JOIN students s ON s.id=a.student_id WHERE day=? AND s.status='active') marked,
+      (SELECT COUNT(*) FROM attendance_records a JOIN students s ON s.id=a.student_id WHERE day=? AND a.status IN ('present','late') AND ${operationalStudent()}) attended,
+      (SELECT COUNT(*) FROM attendance_records a JOIN students s ON s.id=a.student_id WHERE day=? AND ${operationalStudent()}) marked,
       (SELECT COUNT(*) FROM daily_reports WHERE day=?) reports,
       (SELECT COUNT(*) FROM fee_invoices WHERE paid<amount AND due_on<=?) fees,
       (SELECT COUNT(*) FROM leave_requests WHERE status='pending') leave_count,
@@ -52,7 +53,9 @@ owner.get('/settings', async c => {
     db(c).all('SELECT day,label FROM holidays ORDER BY day LIMIT 100'),
     db(c).all('SELECT id,name,listed FROM classes ORDER BY name LIMIT 100'),
     db(c).all('SELECT id,class_id,name FROM batches ORDER BY name LIMIT 100'),
-    db(c).all('SELECT id,class_id,name,weight FROM subjects ORDER BY name LIMIT 100'),
+    db(c).all(`SELECT s.id,s.class_id,COALESCE(m.name,s.name) name,s.weight,COALESCE(a.assignment,'default') assignment,a.master_id
+      FROM subjects s LEFT JOIN class_subject_assignments a ON a.subject_id=s.id LEFT JOIN master_subjects m ON m.id=a.master_id
+      ORDER BY name COLLATE NOCASE`),
     db(c).all('SELECT id,subject_id,name FROM curriculum_versions ORDER BY name LIMIT 100'),
     db(c).all('SELECT id,version_id,title,weight FROM curriculum_units ORDER BY rowid LIMIT 300'),
     db(c).all('SELECT id,class_id,title,day FROM exams ORDER BY day LIMIT 100'),
@@ -87,12 +90,15 @@ owner.post('/catalogue',async c => {
   const data = await json(c,catalogue)
   const database = db(c)
   const id = uid()
+  if(data.kind==='subject') {
+    await database.batch([...saveLegacySubject(c,id,data.classId,data.name,data.weight),audit(c,'save','subject',id)])
+    return c.json({id},201)
+  }
   let statement: D1PreparedStatement
   switch(data.kind) {
     case 'class': statement = data.id ? database.stmt('UPDATE classes SET name=?,listed=? WHERE id=?',data.name,Number(data.listed),data.id)
       : database.stmt('INSERT INTO classes VALUES(?,?,?)',id,data.name,Number(data.listed)); break
     case 'batch': statement = database.stmt('INSERT INTO batches VALUES(?,?,?)',id,data.classId,data.name); break
-    case 'subject': statement = database.stmt('INSERT INTO subjects VALUES(?,?,?,?)',id,data.classId,data.name,data.weight); break
     case 'version': statement = database.stmt('INSERT INTO curriculum_versions VALUES(?,?,?)',id,data.subjectId,data.name); break
     case 'unit':
       if (await database.one("SELECT 1 FROM student_subjects WHERE version_id=?",data.versionId)) fail(409,'Create a new curriculum version before adding units')
@@ -134,14 +140,17 @@ const student = z.object({
   .refine(s=>new Set(s.baselineTests.map(test=>JSON.stringify([test.subjectId,test.day,test.topic]))).size===s.baselineTests.length, 'Remove duplicated baseline tests')
   .refine(s => !s.fee || (s.fee.discount<=s.fee.amount && s.fee.start>=s.effectiveSince),'Check fee dates and discount')
 const rosterSql = `SELECT s.id,s.user_id,s.family_id,s.reference,s.joined_on,s.joined_on effective_since,s.joining_precision,
- CASE WHEN s.joining_precision='exact' THEN COALESCE(s.joining_value,s.joined_on) ELSE s.joining_value END joining_value,s.baseline_on,s.status,s.study_mode,s.portal_enabled,u.name,f.name family,
+ CASE WHEN s.joining_precision='exact' THEN COALESCE(s.joining_value,s.joined_on) ELSE s.joining_value END joining_value,s.baseline_on,CASE WHEN s.status='archived' THEN 'archived' WHEN l.kind='inactive' THEN 'inactive' ELSE 'active' END status,l.id lifecycle_id,l.starts_on lifecycle_on,l.reason lifecycle_reason,s.study_mode,s.portal_enabled,u.name,f.name family,
  e.class_id,e.batch_id,cl.name class_name FROM students s JOIN users u ON u.id=s.user_id
  JOIN families f ON f.id=s.family_id LEFT JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
- LEFT JOIN classes cl ON cl.id=e.class_id`
+ LEFT JOIN classes cl ON cl.id=e.class_id LEFT JOIN student_lifecycle_intervals l ON l.student_id=s.id AND l.ends_on IS NULL`
 owner.get('/students', async c => {
   const before = cursor(c)
   const search = '%'+(c.req.query('q') ?? '').slice(0,100)+'%'
-  const students = await db(c).all<{id:string}>(rosterSql+" WHERE (?='' OR s.id>?) AND (u.name LIKE ? OR s.reference LIKE ?) ORDER BY s.id LIMIT 51",before,before,search,search)
+  const filter=z.enum(['active','inactive','archived','all']).parse(c.req.query('status')??'active')
+  const students = await db(c).all<{id:string}>(`SELECT r.* FROM (${rosterSql}) r
+    WHERE (?='all' OR r.status=?) AND (?='' OR r.id>?) AND (r.name LIKE ? OR r.reference LIKE ?) ORDER BY r.id LIMIT 51`,
+    filter,filter,before,before,search,search)
   const [families, guardians] = await Promise.all([
     db(c).all('SELECT id,name FROM families ORDER BY name LIMIT 200'),
     db(c).all(`SELECT u.id,u.name,u.status,p.whatsapp,g.student_id,s.family_id FROM guardians p JOIN users u ON u.id=p.user_id
@@ -158,7 +167,8 @@ export async function subjectAssignments(c:Ctx,enrollment:string,classId:string,
   const database = db(c)
   if (new Set(choices.map(s=>s.subjectId)).size!==choices.length) fail(422,'Select each subject once')
   const checks = await Promise.all(choices.map(async choice => {
-    const subject = await database.one<{ weight:number }>('SELECT weight FROM subjects WHERE id=? AND class_id=?',choice.subjectId,classId)
+    const subject = await database.one<{ weight:number }>(`SELECT s.weight FROM subjects s LEFT JOIN class_subject_assignments a ON a.subject_id=s.id
+      WHERE s.id=? AND s.class_id=? AND (a.assignment IS NULL OR a.assignment<>'removed')`,choice.subjectId,classId)
     if (!subject || (choice.versionId && !await database.one('SELECT id FROM curriculum_versions WHERE id=? AND subject_id=?',choice.versionId,choice.subjectId))) {
       return fail(422,'Subject or curriculum does not match the class')
     }
@@ -246,15 +256,16 @@ owner.get('/students/:id',async c=>{
   const id=key.parse(c.req.param('id'))
   const student = await db(c).one(rosterSql+' WHERE s.id=?',id)
   if (!student) fail(404,'Student unavailable')
-  const [enrollments,subjects,fee]=await Promise.all([
+  const [enrollments,subjects,fee,lifecycle]=await Promise.all([
     db(c).all(`SELECT e.id,e.started_on,e.ended_on,cl.name class_name FROM student_enrollments e
       JOIN classes cl ON cl.id=e.class_id WHERE e.student_id=? ORDER BY started_on DESC LIMIT 100`,id),
     db(c).all(`SELECT ss.id,ss.subject_id,ss.version_id,su.name,p.percent,p.mode,p.phase
       FROM student_subjects ss JOIN student_enrollments e ON e.id=ss.enrollment_id JOIN subjects su ON su.id=ss.subject_id
       LEFT JOIN syllabus_progress p ON p.student_subject_id=ss.id WHERE e.student_id=? AND e.ended_on IS NULL`,id),
     db(c).one('SELECT * FROM fee_plans WHERE student_id=?',id),
+    db(c).all('SELECT id,kind,starts_on,ends_on,reason FROM student_lifecycle_intervals WHERE student_id=? ORDER BY starts_on DESC,created_at DESC LIMIT 50',id),
   ])
-  return c.json({student,enrollments,subjects,fee})
+  return c.json({student,enrollments,subjects,fee,lifecycle})
 })
 owner.post('/students/:id/promote',async c=>{
   const id=key.parse(c.req.param('id'))
@@ -279,12 +290,13 @@ owner.post('/students/:id/subjects',async c=>{
   return c.json({ok:true})
 })
 // Run after the relationship or student change, in the same D1 batch.
-function revokeUnlinkedGuardians(c:Ctx, guardian?:string) {
+function revokeUnlinkedGuardians(c:Ctx, guardian?:string, student?:string) {
   const database=db(c)
   const where=`SELECT u.id FROM users u WHERE u.role='parent' AND (? IS NULL OR u.id=?)
+    AND (? IS NULL OR EXISTS(SELECT 1 FROM guardian_student_links WHERE student_id=? AND guardian_id=u.id))
     AND NOT EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id
       WHERE g.guardian_id=u.id AND s.status='active')`
-  const ids=[guardian??null,guardian??null]
+  const ids=[guardian??null,guardian??null,student??null,student??null]
   return [
     database.stmt('UPDATE device_sessions SET revoked_at=? WHERE revoked_at IS NULL AND user_id IN ('+where+')',now(),...ids),
     database.stmt('UPDATE activation_invites SET revoked_at=? WHERE revoked_at IS NULL AND consumed_by IS NULL AND user_id IN ('+where+')',now(),...ids),
@@ -310,18 +322,83 @@ owner.patch('/students/:id/study',async c=>{
 })
 owner.patch('/students/:id/status',async c=>{
   const id=key.parse(c.req.param('id'))
-  const {status}=await json(c,z.object({status:z.enum(['active','archived'])}))
-  await db(c).batch([
-    db(c).stmt('UPDATE students SET status=? WHERE id=?',status,id),
-    db(c).stmt('UPDATE users SET status=? WHERE id=(SELECT user_id FROM students WHERE id=?)',status,id),
-    ...status==='archived'?[
-      ...revokeUnlinkedGuardians(c),
-      db(c).stmt('UPDATE device_sessions SET revoked_at=? WHERE user_id=(SELECT user_id FROM students WHERE id=?)',now(),id),
-      db(c).stmt('UPDATE activation_invites SET revoked_at=? WHERE user_id=(SELECT user_id FROM students WHERE id=?)',now(),id),
-      db(c).stmt('DELETE FROM push_subscriptions WHERE session_id IN (SELECT d.id FROM device_sessions d JOIN students s ON s.user_id=d.user_id WHERE s.id=?)',id),
-    ]:[],
-    audit(c,status,'student',id),
-  ])
+  const data=await json(c,z.object({status:z.enum(['active','inactive','archived']),effectiveOn:dateOnly.default(pkDate),reason:note.default('')}))
+  const database=db(c)
+  const student=await database.one<{status:string;joined_on:string;user_id:string;interval:string|null;starts_on:string|null}>(`
+    SELECT s.status,s.joined_on,s.user_id,l.id interval,l.starts_on FROM students s
+    LEFT JOIN student_lifecycle_intervals l ON l.student_id=s.id AND l.ends_on IS NULL WHERE s.id=?`,id)
+  if(!student) return fail(404,'Student unavailable')
+  const status=student.status==='archived'?'archived':student.interval?'inactive':'active'
+  if(data.status===status) return c.json({ok:true})
+  if((data.status==='active'&&data.effectiveOn!==pkDate()) || data.effectiveOn>pkDate() || data.effectiveOn<student.joined_on || (student.starts_on&&data.effectiveOn<student.starts_on)) {
+    return fail(422,'Choose an effective date between enrollment and today, in lifecycle order.')
+  }
+  if(data.status==='inactive'&&status==='archived') return fail(409,'Restore this student before pausing attendance.')
+  if(status==='archived') requireRecent(c)
+  const operation=uid(), actor=c.get('session').id, time=now()
+  const writes=[
+    database.stmt(`INSERT INTO write_preconditions SELECT ?,EXISTS(SELECT 1 FROM students s
+      LEFT JOIN student_lifecycle_intervals l ON l.student_id=s.id AND l.ends_on IS NULL WHERE s.id=? AND s.status=? AND l.id IS ?
+      AND NOT EXISTS(SELECT 1 FROM student_lifecycle_intervals p WHERE p.student_id=s.id AND p.ends_on>?))`,
+      operation,id,student.status,student.interval,data.effectiveOn),
+    database.stmt('UPDATE student_lifecycle_intervals SET ends_on=? WHERE id=? AND ends_on IS NULL',data.effectiveOn,student.interval),
+  ]
+  if(data.status!=='active') writes.push(database.stmt('INSERT INTO student_lifecycle_intervals VALUES(?,?,?,?,NULL,?,?,?)',
+    uid(),id,data.status==='inactive'?'inactive':'withdrawn',data.effectiveOn,data.reason,actor,time))
+  if(status==='archived'&&!student.interval) {
+    // An archive predating this release has no known archive date. Record the restoration boundary only.
+    writes.push(database.stmt("INSERT INTO student_lifecycle_intervals VALUES(?,?,'withdrawn',?,?,'',?,?)",
+      uid(),id,data.effectiveOn,data.effectiveOn,actor,time))
+  }
+  writes.push(
+    database.stmt('UPDATE students SET status=? WHERE id=?',data.status==='archived'?'archived':'active',id),
+    database.stmt('UPDATE users SET status=? WHERE id=?',data.status==='archived'?'archived':'active',student.user_id),
+  )
+  if(data.status==='archived') writes.push(
+    ...revokeUnlinkedGuardians(c,undefined,id),
+    database.stmt('UPDATE device_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL',time,student.user_id),
+    database.stmt('UPDATE activation_invites SET revoked_at=? WHERE user_id=? AND consumed_by IS NULL AND revoked_at IS NULL',time,student.user_id),
+    database.stmt('DELETE FROM push_subscriptions WHERE session_id IN (SELECT id FROM device_sessions WHERE user_id=?)',student.user_id),
+  )
+  writes.push(audit(c,data.status==='inactive'?'pause':data.status==='archived'?'withdraw':status==='archived'?'restore':'reactivate','student',id),
+    database.stmt('DELETE FROM write_preconditions WHERE id=?',operation))
+  await database.batch(writes)
+  return c.json({ok:true})
+})
+
+const retainedStudentTables=['guardian_student_links','attendance_records','leave_requests','activity_recipients','homework_recipients',
+  'homework_checks','daily_reports','test_results','fee_plans','fee_invoices','payment_proofs','notifications','revision_reminders','school_diary','student_lifecycle_intervals']
+owner.delete('/students/:id',async c=>{
+  requireRecent(c)
+  const id=key.parse(c.req.param('id'))
+  const {reference}=await json(c,z.object({reference:key}))
+  const database=db(c)
+  const student=await database.one<{user_id:string;reference:string}>('SELECT user_id,reference FROM students WHERE id=?',id)
+  if(!student) return fail(404,'Student unavailable')
+  if(reference!==student.reference) return fail(422,'Enter the exact student reference to confirm deletion.')
+  const operation=uid(),time=now()
+  const retained=retainedStudentTables.map(table=>`EXISTS(SELECT 1 FROM ${table} WHERE student_id=s.id)`).join(' OR ')
+  const eligible=`SELECT 1 FROM students s WHERE s.id=? AND s.reference=? AND s.baseline_on IS NULL
+    AND NOT (${retained})
+    AND NOT EXISTS(SELECT 1 FROM student_enrollments e WHERE e.student_id=s.id AND
+      (e.ended_on IS NOT NULL OR EXISTS(SELECT 1 FROM student_subjects ss WHERE ss.enrollment_id=e.id)))
+    AND NOT EXISTS(SELECT 1 FROM device_sessions WHERE user_id=s.user_id)`
+  try {
+    await database.batch([
+      database.stmt(`INSERT INTO write_preconditions SELECT ?,EXISTS(${eligible})`,operation,id,reference),
+      database.stmt('UPDATE activation_invites SET revoked_at=? WHERE user_id=? AND consumed_by IS NULL AND revoked_at IS NULL',time,student.user_id),
+      database.stmt("UPDATE users SET status='archived' WHERE id=?",student.user_id),
+      database.stmt('DELETE FROM student_enrollments WHERE student_id=?',id),
+      database.stmt('DELETE FROM students WHERE id=?',id),
+      audit(c,'delete','unused_student',id),
+      database.stmt('DELETE FROM write_preconditions WHERE id=?',operation),
+    ])
+  } catch(error) {
+    if(error instanceof Error&&/CONSTRAINT|FOREIGN KEY/iu.test(error.message)) {
+      return fail(409,'This student has linked records or devices and cannot be deleted. Archive the student instead.')
+    }
+    throw error
+  }
   return c.json({ok:true})
 })
 owner.post('/guardians',async c=>{
@@ -396,15 +473,20 @@ owner.post('/installations/:id/revoke',async c=>{
 })
 owner.post('/invites',async c=>{
   requireRecent(c)
-  const {userId,hours}=await json(c,z.object({userId:key,hours:z.number().int().min(1).max(168).default(48)}))
+  const {userId,hours,replace}=await json(c,z.object({userId:key,hours:z.number().int().min(1).max(168).default(48),replace:z.boolean().default(false)}))
   const raw=token(), id=uid(), expiresAt=now()+hours*3_600_000
-  const result=await db(c).run(`INSERT INTO activation_invites(id,digest,user_id,role,expires_at,created_at)
+  const database=db(c)
+  const [result]=await database.batch([database.stmt(`INSERT INTO activation_invites(id,digest,user_id,role,expires_at,created_at)
     SELECT ?,?,id,role,?,? FROM users WHERE id=? AND status='active' AND (
       (role='student' AND EXISTS(SELECT 1 FROM students s WHERE s.user_id=users.id AND s.status='active' AND s.portal_enabled=1)) OR
       (role='parent' AND EXISTS(SELECT 1 FROM guardian_student_links g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=users.id AND s.status='active'))
-    )`,id,await digest(raw),expiresAt,now(),userId)
+    )`,id,await digest(raw),expiresAt,now(),userId),
+    ...(replace?[database.stmt(`UPDATE activation_invites SET revoked_at=? WHERE user_id=? AND id<>?
+      AND revoked_at IS NULL AND consumed_by IS NULL AND EXISTS(SELECT 1 FROM activation_invites WHERE id=?)`,now(),userId,id,id)]:[]),
+    database.stmt("INSERT INTO audit_logs SELECT ?,?,?,'invite',?,? WHERE EXISTS(SELECT 1 FROM activation_invites WHERE id=?)",
+      uid(),c.get('session').id,replace?'replace':'create',id,now(),id),
+  ])
   if(!result.meta.changes) fail(404,'Active guardian or student unavailable')
-  await audit(c,'create','invite',id).run()
   return c.json({id,expiresAt,link:c.env.APP_ORIGIN+'/activate#'+raw},201)
 })
 owner.post('/invites/:id/revoke',async c=>{

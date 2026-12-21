@@ -1,7 +1,8 @@
+import { AddMasterSubject } from './SubjectCatalogue'
 import { ArrowRight, CirclePlus, Clipboard, QrCode, Upload, UserPlus, Users } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Route, Routes, useParams } from 'react-router-dom'
+import { Link, Route, Routes, useParams, useNavigate } from 'react-router-dom'
 import { anchorDay, pkDate } from '../../shared/calendar'
 import { api, invalidate, useApi } from '../api'
 import { signWithPasskey } from '../Access'
@@ -11,17 +12,18 @@ import type { JoiningPrecision, StudyMode } from '../../shared/domain'
 import type { Catalogue, Student, StudentsData } from './model'
 
 type Enrollment={id:string;class_name:string;started_on:string;ended_on:string|null}
-type Detail={student:Student;enrollments:Enrollment[];subjects:{id:string;subject_id:string;name:string;percent:number|null}[];fee:FeePlan|null}
+type LifecycleEntry={id:string;kind:'inactive'|'withdrawn';starts_on:string;ends_on:string|null;reason:string}
+type Detail={student:Student;lifecycle:LifecycleEntry[];enrollments:Enrollment[];subjects:{id:string;subject_id:string;name:string;percent:number|null}[];fee:FeePlan|null}
 type FeePlan={anchor:number;due_window:number;amount:number;discount:number;starts_on:string;paid_through:string|null}
 function selectedSubjects(f:FormData) {
   return many(f,'subjects').map(subjectId=>({
     subjectId,versionId:nullable(f,'version-'+subjectId),baseline:nullable(f,'baseline-'+subjectId)===null?null:num(f,'baseline-'+subjectId),completedUnits:many(f,'units-'+subjectId),
   }))
 }
-function SubjectFields({catalogue,row,baseline}:{catalogue:Catalogue;row:Catalogue['subjects'][number];baseline:boolean}) {
+function SubjectFields({catalogue,row,baseline,initiallySelected}:{catalogue:Catalogue;row:Catalogue['subjects'][number];baseline:boolean;initiallySelected:boolean}) {
   const {t}=useTranslation()
   const [version,setVersion]=useState('')
-  const [selected,setSelected]=useState(false)
+  const [selected,setSelected]=useState(initiallySelected)
   const versions=catalogue.versions.filter(candidate=>candidate.subject_id===row.id)
   const units=catalogue.units.filter(candidate=>candidate.version_id===version)
   const curriculum=versions.length>0&&<Field label="Curriculum version"><select name={'version-'+row.id} value={version} onChange={event=>setVersion(event.target.value)}>
@@ -39,12 +41,15 @@ function SubjectFields({catalogue,row,baseline}:{catalogue:Catalogue;row:Catalog
     </>)}
   </div>
 }
-function Subjects({catalogue,classId,baseline=false,excluded=[]}:{catalogue:Catalogue;classId:string;baseline?:boolean;excluded?:string[]}) {
+function Subjects({catalogue,classId,baseline=false,excluded=[],defaults=false,additional=false}:{catalogue:Catalogue;classId:string;baseline?:boolean;excluded?:string[];defaults?:boolean;additional?:boolean}) {
   const {t}=useTranslation()
-  const subjects=catalogue.subjects.filter(row=>row.class_id===classId&&!excluded.includes(row.id))
-  return subjects.length?<fieldset className="stack fieldset"><legend>{t("Assigned subjects")}</legend>{subjects.map(row=>
-    <SubjectFields catalogue={catalogue} row={row} baseline={baseline} key={row.id}/>
-  )}</fieldset>:<p className="muted">{t("Add class subjects in Academy settings.")}</p>
+  const [added,setAdded]=useState<string[]>([])
+  const subjects=catalogue.subjects.filter(row=>row.class_id===classId&&row.assignment!=='removed'&&!excluded.includes(row.id))
+  return <div className="stack">{subjects.length?<fieldset className="stack fieldset"><legend>{t('Assigned subjects')}</legend>{subjects.map(row=>
+    <SubjectFields catalogue={catalogue} row={row} baseline={baseline} initiallySelected={added.includes(row.id)||(defaults&&row.assignment==='default')} key={row.id}/>
+  )}</fieldset>:<p className="muted">{t('No subjects assigned.')}</p>}
+    {additional&&<AddMasterSubject classId={classId} onAdded={id=>setAdded(current=>[...current,id])}/>}
+  </div>
 }
 function BaselineTests({subjects}:{subjects:Catalogue['subjects']}) {
   const {t}=useTranslation()
@@ -93,10 +98,11 @@ export function Invite({userId,name,label='Invite'}:{userId:string;name:string;l
       <button className="button outline" onClick={()=>void navigator.clipboard.writeText(invite.link).then(()=>setCopy(true)).catch(()=>setCopy(false))}><Clipboard size={17}/>{t(copy?'Copied':'Copy link')}</button>
     </div>:<ActionForm button="Verify and create invitation" save={async f=>{
       await signWithPasskey(true)
-      const {link}=await api<{link:string}>('/owner/invites','POST',{userId,hours:num(f,'hours')})
+      const {link}=await api<{link:string}>('/owner/invites','POST',{userId,hours:num(f,'hours'),replace:check(f,'replace')})
       const qr=await (await import('qrcode')).toDataURL(link,{width:220,margin:2})
       setInvite({link,qr})
-    }}><Input label="Expires in hours" name="hours" type="number" min={1} max={168} initial={48} required/></ActionForm>}
+    }}><Input label="Expires in hours" name="hours" type="number" min={1} max={168} initial={48} required/>
+      <Check name="replace" label="Cancel previous unused links"/></ActionForm>}
   </DialogBox>
 }
 function CsvImport() {
@@ -267,7 +273,7 @@ function RegistrationForm({catalogue,data,close}:{catalogue:Catalogue;data:Stude
         <input type="date" name="baselineOn" defaultValue={pkDate()} min={effectiveSince} max={pkDate()}/>
       </Field>}
       <p>{study==='diary'?t('Select subjects for school work and tests.'):t('Select the subjects this student takes. Leave coverage blank if unknown. Enter 0 only if none has been taught.')}</p>
-      {classId&&<Subjects key={classId} catalogue={catalogue} classId={classId} baseline={study!=='diary'}/>}
+      {classId&&<Subjects key={classId+study} catalogue={catalogue} classId={classId} baseline={study!=='diary'} defaults={study!=='diary'} additional/>}
       {classId&&study!=='diary'&&<BaselineTests key={'tests-'+classId} subjects={catalogue.subjects.filter(row=>row.class_id===classId)}/>}
     </div>
     <div className="stack" data-step="3" hidden={step!==3}>
@@ -336,28 +342,40 @@ function Roster({catalogue}:{catalogue:Catalogue}) {
   const {t}=useTranslation()
   const [search,setSearch]=useState('')
   const [before,setBefore]=useState('')
-  const query=useApi<StudentsData>('/owner/students?q='+encodeURIComponent(search)+'&before='+encodeURIComponent(before))
+  const [status,setStatus]=useState('active')
+  const query=useApi<StudentsData>('/owner/students?q='+encodeURIComponent(search)+'&before='+encodeURIComponent(before)+'&status='+status)
   return <Load query={query}>{data=>{
     const guardians=[...new Map(data.guardians.map(row=>[row.id,row])).values()]
+    const eligibleStudents=data.students.filter(row=>row.status==='active')
     return <div className="stack"><PageTitle title="Students & families" subtitle="Manage enrolments, documented baselines and authorized guardians.">
       <CsvImport/><Registration catalogue={catalogue} data={data}/></PageTitle>
       <Panel title="Student records" icon={<Users size={20}/>}>
-        <div className="filter-bar"><input type="search" aria-label={t("Search students")} placeholder={t("Search by name or reference")} value={search} onChange={event=>{setSearch(event.target.value);setBefore('')}}/></div>
-        {data.students.length?<div className="list">{data.students.map(row=><div key={row.id} className="list-row roster-row"><span className="avatar">{initials(row.name)}</span>
-          <div className="grow"><strong>{row.name}</strong><small>{row.reference} · {row.class_name} · {row.family}</small></div><Status value={row.status}/>
-          <Invite userId={row.user_id} name={row.name} label="Activate Student App"/><Link className="button outline" to={'/portal/students/'+row.id}>{t("View")} <ArrowRight size={17}/></Link></div>)}</div>:<Empty>No students match your search.</Empty>}
+        <div className="filter-bar"><input type="search" aria-label={t('Search students')} placeholder={t('Search by name or reference')} value={search} onChange={event=>{setSearch(event.target.value);setBefore('')}}/>
+          <select value={status} aria-label={t('Student status filter')} onChange={event=>{setStatus(event.target.value);setBefore('')}}>
+            {[['active','Active'],['inactive','Inactive'],['archived','Withdrawn / archived'],['all','All students']].map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}
+          </select></div>
+        {data.students.length?<div className="list">{data.students.map(row=><article key={row.id} className="list-row roster-row">
+          <div className="roster-identity"><span className="avatar">{initials(row.name)}</span>
+            <div className="roster-copy"><strong><bdi>{row.name}</bdi></strong><small>{row.class_name} · {row.family}</small><small className="student-reference"><bdi>{row.reference}</bdi></small></div>
+            <Status value={row.status}/>
+          </div>
+          <div className="button-group roster-actions">
+            {row.status==='active'&&Boolean(row.portal_enabled)&&<Invite userId={row.user_id} name={row.name} label="Activate Student App"/>}
+            <Link className="button outline" to={'/portal/students/'+row.id}>{t('View profile')} <ArrowRight size={17}/></Link>
+          </div>
+        </article>)}</div>:<Empty>No students match your search.</Empty>}
         {data.next&&<button className="button outline" onClick={()=>setBefore(data.next??'')}>{t("Next page")}</button>}{before&&<button className="text-button" onClick={()=>setBefore('')}>{t("First page")}</button>}
       </Panel>
       <Panel title="Parent / Family Information" action={<FormDialog title="Add parent" icon={<UserPlus size={17}/>} save={f=>api('/owner/guardians','POST',{
         name:val(f,'name'),students:many(f,'students'),verified:check(f,'verified'),whatsapp:val(f,'whatsapp'),
-      })}><Input label="Parent name" name="name" required/><fieldset className="fieldset"><legend>{t("Link students")}</legend><Checklist name="students" items={data.students}/></fieldset>
+      })}><Input label="Parent name" name="name" required/><fieldset className="fieldset"><legend>{t("Link students")}</legend><Checklist name="students" items={eligibleStudents}/></fieldset>
         <Check name="verified" label="I verified this guardian’s identity and authorization"/></FormDialog>}>
         {guardians.length?<div className="list">{guardians.map(row=>{
           const ids=data.guardians.filter(link=>link.id===row.id&&link.student_id).map(link=>link.student_id!)
           return <div key={row.id} className="list-row"><div className="grow"><strong>{row.name}</strong><small>{t('Linked students: {{count}}',{count:ids.length})}</small></div><Invite userId={row.id} name={row.name} label="Activate Parent App"/>
             <FormDialog title={t('Manage links for {{name}}',{name:row.name})} label="Edit links" outline save={f=>api('/owner/guardians/'+row.id+'/links','PUT',{
-              students:[...new Set([...ids.filter(id=>!data.students.some(student=>student.id===id)),...many(f,'students')])],verified:check(f,'verified'),
-            })}><Checklist name="students" items={data.students} selected={ids}/><Check name="verified" label="I confirmed this guardian’s authorization"/></FormDialog></div>
+              students:[...new Set([...ids.filter(id=>!eligibleStudents.some(student=>student.id===id)),...many(f,'students')])],verified:check(f,'verified'),
+            })}><Checklist name="students" items={eligibleStudents} selected={ids}/><Check name="verified" label="I confirmed this guardian’s authorization"/></FormDialog></div>
         })}</div>:<Empty>No guardians have been linked.</Empty>}
       </Panel>
     </div>
@@ -369,11 +387,10 @@ function StudentDetail({catalogue}:{catalogue:Catalogue}) {
   const query=useApi<Detail>('/owner/students/'+id)
   return <Load query={query}>{data=><div className="stack">
     <PageTitle translateTitle={false} title={data.student.name} subtitle={data.student.class_name+' · '+joiningLabel(data.student,t,i18n.language)}>
-      <Link className="button outline" to="/portal/students">{t("Student records")}</Link>{Boolean(data.student.portal_enabled)&&<Invite name={data.student.name} userId={data.student.user_id} label="Activate Student App"/>}
-      <FormDialog title="Change student status" label={data.student.status==='active'?'Archive':'Reactivate'} outline save={()=>api('/owner/students/'+id+'/status','PATCH',{status:data.student.status==='active'?'archived':'active'})}>
-        <p>{t("Confirm changing the current enrollment’s access. The student’s history remains available to the owner.")}</p>
-      </FormDialog>
+      <Link className="button outline" to="/portal/students">{t('Student records')}</Link>
+      {data.student.status==='active'&&Boolean(data.student.portal_enabled)&&<Invite name={data.student.name} userId={data.student.user_id} label="Activate Student App"/>}
     </PageTitle>
+    <StudentLifecycle student={data.student} history={data.lifecycle}/>
     <Panel title="Study mode">
       <ActionForm save={f=>api('/owner/students/'+id+'/study','PATCH',{studyMode:val(f,'studyMode'),portalEnabled:check(f,'portalEnabled')})}>
         <Select name="studyMode" label="Study mode" initial={data.student.study_mode} items={studyOptions}/>
@@ -398,6 +415,59 @@ function StudentDetail({catalogue}:{catalogue:Catalogue}) {
       <button className="button outline" onClick={()=>void api('/owner/fees/reconcile','POST',{studentId:id,months:1}).then(invalidate)}>{t("Generate current and next invoice")}</button>
     </Panel>
   </div>}</Load>
+}
+function StudentLifecycle({student,history}:{student:Student;history:LifecycleEntry[]}) {
+  const {t,i18n}=useTranslation()
+  const navigate=useNavigate()
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const path='/owner/students/'+student.id
+  async function resume() {
+    if(busy) return
+    setBusy(true);setError('')
+    try {
+      if(student.status==='archived') await signWithPasskey(true)
+      await api(path+'/status','PATCH',{status:'active'})
+      await invalidate()
+    } catch(error) {setError(error instanceof Error?error.message:'The request could not be completed')}
+    finally {setBusy(false)}
+  }
+  return <Panel title="Student lifecycle">
+    <div className="inner stack"><div className="row-between"><Status value={student.status}/>
+      {student.lifecycle_on&&<time>{asDate(student.lifecycle_on,i18n.language)}</time>}</div>
+      {student.lifecycle_reason&&<p>{student.lifecycle_reason}</p>}
+      <div className="button-group">
+        {student.status==='active'&&<FormDialog title="Pause attendance" label="Pause" outline save={f=>api(path+'/status','PATCH',{
+          status:'inactive',effectiveOn:val(f,'day'),reason:val(f,'reason'),
+        })}><p>{t('Existing reports and balances stay available. Future attendance and automatic fees pause.')}</p>
+          <Input label="Effective date" name="day" type="date" initial={pkDate()} min={student.effective_since} max={pkDate()} required/>
+          <Input label="Reason (optional)" name="reason"/>
+        </FormDialog>}
+        {student.status!=='active'&&<button className="button primary" disabled={busy} onClick={()=>void resume()}>{t(student.status==='inactive'?'Reactivate':'Restore student')}</button>}
+        {student.status!=='archived'&&<FormDialog title="Withdraw student" label="Withdraw" outline save={f=>api(path+'/status','PATCH',{
+          status:'archived',effectiveOn:val(f,'day'),reason:val(f,'reason'),
+        })}><p>{t('Withdrawal stops routine activity and closes this student’s portal. It preserves Academy records and sibling access.')}</p>
+          <Input label="Effective date" name="day" type="date" initial={pkDate()} min={student.lifecycle_on??student.effective_since} max={pkDate()} required/>
+          <Input label="Reason (optional)" name="reason"/>
+        </FormDialog>}
+      </div>
+      {student.status==='inactive'&&<p>{t('After reactivation, billing resumes at the next eligible anchor. Earlier balances remain unchanged.')}</p>}
+      {error&&<Alert error>{error}</Alert>}
+      {history.length>0&&<details><summary>{t('Status history')}</summary><div className="list">{history.map(row=>
+        <div className="list-row" key={row.id}><div className="grow"><strong>{t(row.kind==='inactive'?'Inactive':'Withdrawn / archived')}</strong>
+          <small>{asDate(row.starts_on,i18n.language)}{row.ends_on?' – '+asDate(row.ends_on,i18n.language):''}</small>{row.reason&&<p>{row.reason}</p>}</div></div>)}</div></details>}
+      <details><summary>{t('Permanent deletion')}</summary>
+        <p>{t('Only unused student records can be deleted. Linked records and activated devices require archival.')}</p>
+        <FormDialog title="Permanently delete unused student" label="Delete unused record" outline button="Permanently delete" save={async f=>{
+          await signWithPasskey(true)
+          await api(path,'DELETE',{reference:val(f,'reference')})
+          navigate('/portal/students',{replace:true})
+        }}><p>{t('This removes the student and empty enrollment. Family accounts and audit history are retained.')}</p>
+          <p><bdi>{student.reference}</bdi></p><Input label="Enter the student reference" name="reference" required/>
+        </FormDialog>
+      </details>
+    </div>
+  </Panel>
 }
 export default function Students() {
   const catalogue=useApi<Catalogue>('/owner/settings')

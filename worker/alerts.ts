@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { inboxDestination, notificationRoute, pushMessage } from '../shared/notifications'
 import { activeProfileSql, selectProfile } from './auth'
 import { key } from '../shared/domain'
-import { cursor, db, fail, from64, digest, json, now, requireRole, uid } from './core'
+import { cursor, db, fail, from64, digest, json, now, operationalStudent, requireRole, uid } from './core'
 import type { AppContext, Ctx, Env } from './core'
 
 type Audience = 'family' | 'learning' | 'announcement' | 'self' | 'owner' | 'custom' | 'payment'
@@ -34,14 +34,16 @@ export function alert(c: Ctx | Env, event: Event) {
       args=[event.reference]; break
     case 'announcement':
       eligible=`EXISTS(SELECT 1 FROM announcements a WHERE a.id=? AND (a.promotional=0 OR u.promotional=1)
+        AND (u.role='owner' OR EXISTS(SELECT 1 FROM students s WHERE ${operationalStudent()}
+          AND (s.user_id=u.id OR EXISTS(SELECT 1 FROM guardian_student_links gl WHERE gl.student_id=s.id AND gl.guardian_id=u.id))))
         AND (NOT EXISTS(SELECT 1 FROM announcement_targets at WHERE at.announcement_id=a.id) OR EXISTS(
           SELECT 1 FROM announcement_targets at JOIN student_enrollments e ON e.class_id=at.class_id
-          JOIN students s ON s.id=e.student_id WHERE at.announcement_id=a.id AND e.ended_on IS NULL AND s.status='active'
+          JOIN students s ON s.id=e.student_id WHERE at.announcement_id=a.id AND e.ended_on IS NULL AND ${operationalStudent()}
           AND (s.user_id=u.id OR EXISTS(SELECT 1 FROM guardian_student_links gl WHERE gl.student_id=s.id AND gl.guardian_id=u.id))
         )))`; args=[event.reference]; break
     case 'family':
     case 'learning':
-      eligible=`EXISTS(SELECT 1 FROM students s WHERE s.id=? AND s.status='active' AND
+      eligible=`EXISTS(SELECT 1 FROM students s WHERE s.id=? AND ${operationalStudent()} AND
         ((? AND s.user_id=u.id) OR EXISTS(SELECT 1 FROM guardian_student_links l WHERE l.student_id=s.id AND l.guardian_id=u.id)))`
       args=[event.studentId,Number(event.audience==='learning')]; break
   }
@@ -74,7 +76,7 @@ export const customAudienceSql=`u.status='active' AND u.role IN ('parent','stude
   AND (json_array_length(m.audience,'$.parents')=0 OR u.id IN (SELECT value FROM json_each(m.audience,'$.parents')))
   AND EXISTS(
     SELECT 1 FROM students s JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
-    WHERE s.status='active' AND (
+    WHERE ${operationalStudent()} AND (
       (u.role='student' AND u.id=s.user_id AND s.portal_enabled=1) OR
       (u.role='parent' AND EXISTS(SELECT 1 FROM guardian_student_links gl WHERE gl.student_id=s.id AND gl.guardian_id=u.id))
     )
@@ -131,13 +133,15 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
       JOIN notification_recipients r ON r.user_id=u.id JOIN notifications n ON n.id=r.notification_id
       WHERE n.id=?2 AND ${activeProfileSql}
       ${recipientScope}
-      AND (n.kind<>'custom' OR EXISTS(SELECT 1 FROM custom_messages m WHERE m.id=n.reference_id AND (m.optional=0 OR u.promotional=1)))
+      AND (n.kind<>'custom' OR EXISTS(SELECT 1 FROM custom_messages m WHERE m.id=n.reference_id AND ${customAudienceSql}))
+      AND (n.kind NOT IN ('fee','attendance','test','learning') OR n.student_id IS NULL OR EXISTS(
+        SELECT 1 FROM students s WHERE s.id=n.student_id AND ${operationalStudent()}))
       AND (n.kind<>'fee' OR EXISTS(SELECT 1 FROM fee_invoices i WHERE i.id=n.reference_id AND i.paid<i.amount))
       AND (n.kind<>'announcement' OR EXISTS(SELECT 1 FROM announcements a WHERE a.id=n.reference_id AND a.status='published'
         AND n.event_key='announcement:'||a.id||':'||a.version AND (a.promotional=0 OR u.promotional=1)
         AND (NOT EXISTS(SELECT 1 FROM announcement_targets t WHERE t.announcement_id=a.id) OR EXISTS(
           SELECT 1 FROM announcement_targets t JOIN student_enrollments e ON e.class_id=t.class_id AND e.ended_on IS NULL
-          JOIN students s ON s.id=e.student_id AND s.status='active' WHERE t.announcement_id=a.id
+          JOIN students s ON s.id=e.student_id AND ${operationalStudent()} WHERE t.announcement_id=a.id
             AND (s.user_id=u.id OR EXISTS(SELECT 1 FROM guardian_student_links g WHERE g.student_id=s.id AND g.guardian_id=u.id))
         ))))`,
       job.subscription_id,job.notification_id,time,time)

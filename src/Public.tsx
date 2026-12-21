@@ -1,3 +1,4 @@
+import { InstallAction } from './Install'
 import { LanguagePicker } from './Language'
 import { ArrowDownRight, ArrowRight, BookOpen, GraduationCap, MessageCircle, CalendarDays, Code2, MapPin } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
@@ -70,6 +71,7 @@ export default function Public({profile=false,code=false}:{profile?:boolean;code
         <p>{t(profile?'Explore the academy, offered classes and verified student achievements.':'Attendance, learning progress and academy updates in one place for students and their families.')}</p>
         <div className="button-group">{profile?<Inquiry/>:<Link className="button primary" to="/portal">{t('Open your portal')} <ArrowRight size={19}/></Link>}
         {!profile&&<Link className="button outline light-outline" to="/academy">{t('Explore the academy')}</Link>}</div>
+        {!profile&&<div className="public-install"><InstallAction compact/></div>}
       </div>{profile?<img className="public-poster academy-poster" src={poster} alt={t("Original The Seeker’s Academy admissions poster")}/>:<BookScene/>}</section>
       <section className="public-section"><Load query={query}>{data=><>
         <div className="public-overview"><div><span className="eyebrow">{t('About the academy')}</span><h2>{t('Focus. Learn. Achieve.')}</h2>

@@ -39,7 +39,7 @@ if (action === 'check' || action === 'setup') {
   console.log('Local configuration validated.')
 }
 if (action === 'production') {
-  const config = JSON.parse(readFileSync('wrangler.jsonc','utf8'))
+  const config = JSON.parse(readFileSync(process.argv[3]??'wrangler.jsonc','utf8'))
   const origin = new URL(config.vars.APP_ORIGIN)
   const id = config.d1_databases[0].database_id
   if (config.vars.APP_ENV !== 'production' || origin.protocol !== 'https:' ||

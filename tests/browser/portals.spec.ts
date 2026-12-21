@@ -24,7 +24,7 @@ async function gallery(page:Page,screens:Screen[]) {
     await expect(page.getByRole('heading',{name:heading,level:1,exact:typeof heading==='string'})).toBeVisible()
     await axe(page)
     await shot(page,name+'-desktop')
-    for(const width of [320,430,390]) {
+    for(const width of [320,360,375,412,430,768,1024,1440,390]) {
       await page.setViewportSize({width,height:844})
       await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth),{message:name+' at '+width+' px'}).toBeLessThanOrEqual(width)
     }
@@ -69,7 +69,7 @@ async function axe(page:Page) {
   expect(results.violations.map(row=>({id:row.id,impact:row.impact,targets:row.nodes.map(node=>({selector:node.target,reason:node.failureSummary}))})),page.url()).toEqual([])
 }
 test('owner, sibling guardians and student use isolated portals and complete the local pilot',async({page,context,browser})=>{
-  test.setTimeout(390_000)
+  test.setTimeout(520_000)
   await virtual(context,page)
   const errors:string[]=[]
   page.on('pageerror',error=>errors.push(error.message))
@@ -121,6 +121,8 @@ test('owner, sibling guardians and student use isolated portals and complete the
   await shot(page,'owner-mobile')
   await page.goto('/portal/attendance')
   await expect(page.getByRole('heading',{name:'Student roll'})).toBeVisible()
+  await expect(page.getByRole('button',{name:/^Check (in|out)$/})).toHaveCount(0)
+  expect((await write(request,'/owner/attendance',{day,students:['demo-s1'],mode:'checkin'})).status()).toBe(422)
   await expect(page.getByText('Amina Awan',{exact:true})).toBeVisible()
   const fastRow=page.getByRole('group',{name:'Talha Malik',exact:true})
   let attendanceWrites=0
@@ -145,7 +147,7 @@ test('owner, sibling guardians and student use isolated portals and complete the
     .records.find(row=>row.id==='demo-s6')).toMatchObject({status:'present',arrival_at:null,version:2})
   expect((await write(request,'/owner/attendance',{day,students:['demo-s6'],status:'holiday',expectedVersion:1})).status()).toBe(409)
   await page.route('**/api/owner/attendance',route=>route.fulfill({status:503,json:{error:{message:'Attendance could not be saved'}}}),{times:1})
-  await fastRow.getByRole('button',{name:'Holiday',exact:true}).click()
+  await fastRow.getByRole('button',{name:'Late',exact:true}).click()
   await expect(fastRow.getByRole('alert')).toHaveText('Attendance could not be saved')
   await expect(fastRow.getByRole('button',{name:'Present',exact:true})).toHaveAttribute('aria-pressed','true')
   await page.setViewportSize({width:1440,height:1000})
@@ -277,7 +279,9 @@ test('owner, sibling guardians and student use isolated portals and complete the
   fixtureSql("UPDATE activation_invites SET expires_at=0 WHERE user_id='demo-s2-user';")
   const privateOther=await get<{tests:{id:string;marks:number|null;status:string}[]}>(other.request,'/parent/children/demo-s4')
   expect(privateOther.tests.find(row=>row.id===timetable.id)).toMatchObject({marks:null,status:'absent'})
-  expect((await write(other.request,'/auth/activate',{token:expired.link.split('#')[1]})).status()).toBe(401)
+  const expiredResponse=await write(other.request,'/auth/activate',{token:expired.link.split('#')[1]})
+  expect(expiredResponse.status()).toBe(401)
+  expect(await expiredResponse.json()).toMatchObject({error:{diagnostic:'ACT-03'}})
   const studentContext=await browser.newContext({baseURL:origin,viewport:{width:1440,height:1000}})
   const student=await studentContext.newPage()
   await activate(student,studentInvite.link)
@@ -684,6 +688,139 @@ test('owner, sibling guardians and student use isolated portals and complete the
   expect((await write(shared.request,'/notifications/open',{id:customNotice.id})).status()).toBe(404)
   await shared.close()
 
+  const master=await post<{id:string}>(request,'/owner/master-subjects',{name:'Fictional Chemistry'})
+  expect((await write(request,'/owner/master-subjects',{name:'fictional   CHEMISTRY'})).status()).toBe(409)
+  await post(request,'/owner/classes/grade-9/subjects',{masters:[master.id]},'PUT')
+  await page.goto('/portal/settings')
+  await page.getByLabel('Assignment class').selectOption('grade-10')
+  await page.getByLabel('Copy subjects from class').selectOption('grade-9')
+  await expect(page.getByRole('checkbox',{name:'Fictional Chemistry',exact:true})).toBeChecked()
+  await Promise.all([
+    page.waitForResponse(response=>response.url().endsWith('/api/owner/classes/grade-10/subjects')&&response.ok()),
+    page.getByRole('button',{name:'Save class subjects'}).click(),
+  ])
+  const mapped=await get<{assignments:{class_id:string;master_id:string;subject_id:string}[]}>(request,'/owner/master-subjects')
+  const subjects=mapped.assignments.filter(row=>row.master_id===master.id)
+  expect(subjects.map(row=>row.class_id).sort()).toEqual(['grade-10','grade-9'])
+  expect(new Set(subjects.map(row=>row.subject_id)).size).toBe(2)
+  const ninth=subjects.find(row=>row.class_id==='grade-9')!.subject_id
+  const tenth=subjects.find(row=>row.class_id==='grade-10')!.subject_id
+  expect((await write(request,'/owner/master-subjects/'+master.id,{archived:true},'PATCH')).status()).toBe(409)
+  const version=await post<{id:string}>(request,'/owner/catalogue',{kind:'version',name:'Fictional Grade 9 Chemistry',subjectId:ninth})
+  const chapter=await post<{id:string}>(request,'/owner/catalogue',{kind:'unit',name:'Matter and change',versionId:version.id,weight:1})
+  const general=await post<{id:string}>(request,'/owner/master-subjects',{name:'Fictional Computer Science'})
+  const optional=await post<{id:string}>(request,'/owner/classes/grade-9/subjects/'+general.id)
+  await page.goto('/portal/students')
+  await page.getByRole('button',{name:'Add student',exact:true}).click()
+  const onboarding=page.getByRole('dialog')
+  await onboarding.getByLabel('Student name').fill('Fictional Inline Subject Learner')
+  await onboarding.getByRole('combobox',{name:'Class',exact:true}).selectOption('grade-9')
+  await onboarding.getByRole('button',{name:'Continue'}).click()
+  await onboarding.getByLabel('New family name').fill('Fictional inline family')
+  await onboarding.getByRole('button',{name:'Continue'}).click()
+  await expect(onboarding.getByRole('checkbox',{name:'Fictional Chemistry',exact:true})).toBeChecked()
+  await expect(onboarding.getByRole('checkbox',{name:'Fictional Computer Science',exact:true})).not.toBeChecked()
+  await onboarding.getByText('Add a subject for this student',{exact:true}).click()
+  await onboarding.getByLabel('New master subject').fill('Fictional General Science')
+  await onboarding.getByRole('button',{name:'Create and add subject'}).click()
+  await expect(onboarding.getByRole('checkbox',{name:'Fictional General Science',exact:true})).toBeChecked()
+  await onboarding.getByRole('button',{name:'Back',exact:true}).click()
+  await expect(onboarding.getByLabel('New family name')).toHaveValue('Fictional inline family')
+  await onboarding.getByRole('button',{name:'Close',exact:true}).click()
+  const baseLearner={name:'Fictional Extended Student Name',familyId:'demo-family-1',parentId:'demo-guardian-1',classId:'grade-9',joinedOn:addDays(day,-35)}
+  expect((await write(request,'/owner/students',{...baseLearner,reference:'CROSS-CURRICULUM',subjects:[{subjectId:tenth}]})).status()).toBe(422)
+  const lifecycle=await post<{id:string;userId:string}>(request,'/owner/students',{
+    ...baseLearner,reference:'FICTIONAL-LIFECYCLE-REFERENCE-WITHOUT-SPACES',subjects:[{subjectId:ninth,versionId:version.id},{subjectId:optional.id}],
+    fee:{anchor:Number(day.slice(-2)),dueWindow:10,amount:400000,discount:0,start:addDays(day,-35),paidThrough:null,opening:0},
+  })
+  const otherChem=await post<{id:string}>(request,'/owner/students',{
+    name:'Fictional Grade Ten Learner',familyName:'Fictional Grade Ten Family',classId:'grade-10',reference:'CHEM-GRADE-TEN',joinedOn:day,subjects:[{subjectId:tenth}],
+  })
+  const info=await get<{subjects:{id:string;subject_id:string}[]}>(request,'/owner/students/'+lifecycle.id)
+  await post(request,'/owner/progress',{
+    assignments:[info.subjects.find(row=>row.subject_id===ninth)!.id],mode:'weighted',percent:null,completed:[chapter.id],phase:'completed',correct:true,
+  })
+  const chemProgress=await get<{subjects:{percent:number|null}[]}>(request,'/owner/progress/'+otherChem.id)
+  expect(chemProgress.subjects[0].percent).toBeNull()
+  await post(request,'/owner/classes/grade-9/subjects',{masters:[]},'PUT')
+  expect((await get<typeof info>(request,'/owner/students/'+lifecycle.id)).subjects.map(row=>row.subject_id).sort()).toEqual([ninth,optional.id].sort())
+  await post(request,'/owner/classes/grade-9/subjects/'+general.id,{},'DELETE')
+  expect((await get<typeof info>(request,'/owner/students/'+lifecycle.id)).subjects.some(row=>row.subject_id===optional.id)).toBe(true)
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/portal/settings')
+  await page.getByRole('heading',{name:'Master subject catalogue',exact:true}).scrollIntoViewIfNeeded()
+  await shot(page,'owner-subject-catalogue-mobile',false)
+  await page.getByRole('heading',{name:'Class subject assignments',exact:true}).scrollIntoViewIfNeeded()
+  await shot(page,'owner-class-subjects-mobile',false)
+
+
+  const firstDevice=await browser.newContext({baseURL:origin})
+  const lostResponseDevice=await browser.newContext({baseURL:origin})
+  const oldLink=await invite(lifecycle.userId)
+  const freshLink=await post<{link:string}>(request,'/owner/invites',{userId:lifecycle.userId,replace:true})
+  const attempt='z'.repeat(43)
+  const cancelled=await write(firstDevice.request,'/auth/activate',{token:oldLink.link.split('#')[1],attempt})
+  expect(cancelled.status()).toBe(401)
+  expect(await cancelled.json()).toMatchObject({error:{diagnostic:'ACT-01'}})
+  const validToken=freshLink.link.split('#')[1]
+  const firstActivation=await post<{scope:string}>(firstDevice.request,'/auth/activate',{token:validToken,attempt})
+  const lost=await post<{scope:string}>(lostResponseDevice.request,'/auth/activate',{token:validToken,attempt})
+  expect(firstActivation.scope).toBe(lost.scope)
+  expect((await get<{scope:string}>(lostResponseDevice.request,'/auth/session')).scope).toBe(firstActivation.scope)
+  const used=await write(lostResponseDevice.request,'/auth/activate',{token:validToken,attempt:'a'.repeat(43)})
+  expect(used.status()).toBe(401)
+  expect(await used.json()).toMatchObject({error:{diagnostic:'ACT-02'}})
+
+  await post(request,'/owner/students/'+lifecycle.id+'/status',{status:'inactive',reason:'Fictional temporary absence'},'PATCH')
+  expect((await get<{students:{id:string}[]}>(request,'/owner/students')).students.some(row=>row.id===lifecycle.id)).toBe(false)
+  expect((await get<{students:{id:string}[]}>(request,'/owner/students?status=inactive')).students.some(row=>row.id===lifecycle.id)).toBe(true)
+  expect((await get<{records:{id:string}[]}>(request,'/owner/attendance?day='+day)).records.some(row=>row.id===lifecycle.id)).toBe(false)
+  expect((await write(request,'/owner/attendance',{day,students:[lifecycle.id],status:'present',expectedVersion:0})).status()).toBe(422)
+  expect((await lostResponseDevice.request.get('/api/student/children/'+lifecycle.id)).status()).toBe(200)
+  await post(request,'/owner/fees/reconcile',{months:2,studentId:lifecycle.id})
+  expect((await get<{invoices:unknown[]}>(request,'/owner/fees/collect?student='+lifecycle.id)).invoices).toEqual([])
+  await gallery(page,[['/portal/students/'+lifecycle.id,'owner-student-lifecycle','Fictional Extended Student Name']])
+  await page.getByRole('button',{name:'Reactivate',exact:true}).click()
+  await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeVisible()
+  await post(request,'/owner/fees/reconcile',{months:2,studentId:lifecycle.id})
+  const resumed=fixtureSql("SELECT cycle_start FROM fee_invoices WHERE student_id='"+lifecycle.id+"' ORDER BY cycle_start")[0].results
+  expect(resumed.length).toBeGreaterThan(0)
+  for(const invoice of resumed) expect(String(invoice.cycle_start)>=day).toBe(true)
+  expect((await get<{scope:string}>(firstDevice.request,'/auth/session')).scope).toBe(firstActivation.scope)
+  await post(request,'/owner/students/'+lifecycle.id+'/status',{status:'archived'},'PATCH')
+  expect((await firstDevice.request.get('/api/student/children')).status()).toBe(401)
+  expect((await parent.request.get('/api/parent/children/'+lifecycle.id)).status()).toBe(404)
+  expect((await parent.request.get('/api/parent/children/demo-s1')).status()).toBe(200)
+  expect((await write(request,'/owner/students/'+lifecycle.id,{reference:'FICTIONAL-LIFECYCLE-REFERENCE-WITHOUT-SPACES'},'DELETE')).status()).toBe(409)
+  await post(request,'/owner/students/'+lifecycle.id+'/status',{status:'active'},'PATCH')
+  expect((await firstDevice.request.get('/api/student/children')).status()).toBe(401)
+  const unused=await post<{id:string}>(request,'/owner/students',{name:'Fictional duplicate entry',familyName:'Fictional review family',classId:'grade-9',
+    reference:'FICTIONAL-UNUSED',joiningHistory:{precision:'unknown',value:null}})
+  expect((await write(request,'/owner/students/'+unused.id,{reference:'WRONG'},'DELETE')).status()).toBe(422)
+  await post(request,'/owner/students/'+unused.id,{reference:'FICTIONAL-UNUSED'},'DELETE')
+  expect((await request.get('/api/owner/students/'+unused.id)).status()).toBe(404)
+  await firstDevice.close()
+  await lostResponseDevice.close()
+
+  await gallery(page,[['/portal/academics/progress/'+lifecycle.id,'owner-long-syllabus','Syllabus & revision']])
+  await page.setViewportSize({width:320,height:780})
+  await page.addStyleTag({content:'html {font-size: 125% !important;}'})
+  await expect(page.getByText('Fictional Computer Science',{exact:true})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  const brokenWords=await page.locator('.coverage-identity strong bdi').evaluateAll(labels=>labels.flatMap(label=>{
+    const text=label.firstChild
+    if(!text) return []
+    const value=text.textContent??''
+    return [...value.matchAll(/\p{L}{4,}/gu)].filter(match=>{
+      const range=document.createRange()
+      range.setStart(text,match.index)
+      range.setEnd(text,match.index+match[0].length)
+      return range.getClientRects().length>1
+    }).map(match=>match[0])
+  }))
+  expect(brokenWords).toEqual([])
+  await page.setViewportSize({width:390,height:844})
+  await shot(page,'owner-syllabus-large-text-mobile')
   await gallery(page,[
     ['/portal/students','owner-students','Students & families'],
     ['/portal/students/demo-s1','owner-student-detail','Amina Awan'],
@@ -877,4 +1014,52 @@ test('built service worker configures branded privacy-safe notifications and rou
     expect(resource.ok()).toBe(true)
     expect(resource.headers()['content-type']).toContain('image/png')
   }
+})
+
+test('installation offers native prompting, safe browser guidance and an installed state',async({page,browser})=>{
+  await page.goto('/access')
+  await expect(page.getByRole('button',{name:'Install Academy App'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Installation help'}).click()
+  await expect(page.getByText(/look for Install in the address bar/)).toBeVisible()
+  await page.evaluate(()=>{
+    const event=new Event('beforeinstallprompt',{cancelable:true})
+    Object.defineProperties(event,{prompt:{value:async()=>{}},userChoice:{value:Promise.resolve({outcome:'dismissed'})}})
+    window.dispatchEvent(event)
+  })
+  await page.getByRole('button',{name:'Install Academy App'}).click()
+  await expect(page.getByText(/Installation cancelled/)).toBeVisible()
+  await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')))
+  await expect(page.getByRole('button',{name:'Installation help'})).toHaveCount(0)
+
+  const devices=[
+    ['Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/129.0.0.0 Mobile Safari/537.36',/three-dot menu/],
+    ['Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36',/In Samsung Internet/],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',/In Safari, tap Share/],
+    ['Mozilla/5.0 (Linux; Android 13; Pixel; wv) AppleWebKit/537.36 Chrome/129.0.0.0 Mobile Safari/537.36 Instagram',/using the chat menu/],
+  ] as const
+  for(const [userAgent,guidance] of devices) {
+    const context=await browser.newContext({baseURL:origin,userAgent,viewport:{width:390,height:844}})
+    const mobile=await context.newPage()
+    await mobile.goto('/access')
+    await mobile.getByRole('button',{name:'Installation help'}).click()
+    await expect(mobile.getByText(guidance)).toBeVisible()
+    if(userAgent.includes('Android 13)')&&!userAgent.includes('SamsungBrowser')) {
+      await axe(mobile)
+      await shot(mobile,'android-install-help-mobile')
+    }
+    if(userAgent.includes('iPhone')) await shot(mobile,'ios-install-help-mobile')
+    if(userAgent.includes('Instagram')) {
+      await mobile.goto('/activate')
+      await expect(mobile.getByRole('button',{name:'Activate and continue'})).toBeDisabled()
+      await mobile.getByText('Open in Chrome or Safari',{exact:true}).click()
+      await expect(mobile.getByText(/Open the chat menu/)).toBeVisible()
+    }
+    await context.close()
+  }
+  const installed=await browser.newContext({baseURL:origin})
+  await installed.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}))
+  const standalone=await installed.newPage()
+  await standalone.goto('/access')
+  await expect(standalone.getByRole('button',{name:'Installation help'})).toHaveCount(0)
+  await installed.close()
 })

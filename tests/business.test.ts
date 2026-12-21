@@ -10,7 +10,7 @@ import type { Env } from '../worker/core'
 import { feeReminders, reconcile } from '../worker/fees'
 import { romanUrdu } from '../src/locales/roman-urdu'
 
-function testDatabase(lastMigration=8) {
+function testDatabase(lastMigration=9) {
   const sql=new DatabaseSync(':memory:')
   for(const file of readdirSync('migrations').filter(file=>file.endsWith('.sql')).sort()) {
     if(Number(file.slice(0,4))<=lastMigration) sql.exec(readFileSync('migrations/'+file,'utf8'))
@@ -109,6 +109,55 @@ describe('owner acceptance migration and localization',()=>{
       expect(value,key).not.toMatch(/\p{Script=Arabic}/u)
       expect(tokens(value),key).toEqual(tokens(key))
     }
+  })
+})
+
+describe('production compatibility at migration 0009',()=>{
+  it('maps class names conservatively and leaves all old relationships and credentials intact',async()=>{
+    const {sql,env}=testDatabase(8)
+    try {
+      sql.exec(`INSERT INTO subjects VALUES('chem-ten','grade-10','Chemistry',3),('chem-nine','grade-9',' CHEMISTRY ',2),
+        ('sci-one','grade-9','Computer Science',1),('sci-two','grade-9','computer  SCIENCE',2),('sci-ten','grade-10','Computer Science',2);
+        INSERT INTO curriculum_versions VALUES('chem-v','chem-ten','Fictional chapters');
+        INSERT INTO curriculum_units VALUES('chem-unit','chem-v','Lesson One',4);
+        INSERT INTO student_enrollments VALUES('enroll-nine','child','grade-10',NULL,'2027-12-31',NULL);
+        INSERT INTO student_subjects VALUES('enrolled-chem','enroll-nine','chem-ten','chem-v',3);
+        INSERT INTO syllabus_progress(student_subject_id,mode,percent,phase,baseline_on,updated_at) VALUES('enrolled-chem','weighted',100,'completed','2027-12-31',100);
+        INSERT INTO progress_units VALUES('enrolled-chem','chem-unit');
+        INSERT INTO attendance_sessions VALUES('2027-12-31','14:00','18:00','14:30');
+        INSERT INTO attendance_records(day,student_id,status,arrival_at,checkout_at,marked_at,actor) VALUES('2027-12-31','child','present',10,20,30,'owner');
+        INSERT INTO physical_tests(id,subject_id,topic,day,total,actor) VALUES('physical','chem-ten','Fictional exam','2027-12-31',100,'owner');
+        INSERT INTO test_results(test_id,student_id,status,marks,remarks) VALUES('physical','child','scored',87,'Fictional result');
+        INSERT INTO fee_plans VALUES('child',31,10,540000,0,'2027-12-31',NULL);
+        INSERT INTO fee_invoices(id,student_id,cycle_start,cycle_end,due_on,amount) VALUES('invoice','child','2027-12-31','2028-01-30','2028-01-09',540000);
+        INSERT INTO payments VALUES('example-payment','EXAMPLE-RECEIPT','family',150000,'cash','2027-12-31',NULL,'owner',0,'test');
+        INSERT INTO payment_allocations VALUES('example-payment','invoice',150000);
+        INSERT INTO notifications(id,event_key,kind,title,body,path,created_at) VALUES('notice','fixture-event','test','Sample','Fictional text','/portal/updates',0);
+        INSERT INTO notification_recipients VALUES('notice','parent',NULL);
+        INSERT INTO passkeys(id,user_id,public_key,counter,transports) VALUES('example-passkey','owner','fixture-only',4,'[]');
+        INSERT INTO device_sessions VALUES('owner-device','owner-digest','owner','Fictional laptop',0,0,9999999999999,9999999999999,0,NULL),
+          ('parent-device','parent-digest','parent','Fictional phone',0,0,9999999999999,9999999999999,NULL,NULL),
+          ('child-device','child-digest','student','Fictional tablet',0,0,9999999999999,9999999999999,NULL,NULL);
+        INSERT INTO push_subscriptions VALUES('parent-endpoint','parent-device','https://fcm.googleapis.com/fixture','dummy','dummy',0);
+        INSERT INTO installations(id,digest,active_session_id,created_at) VALUES('fixture-phone','fixture-digest','child-device',0);
+        INSERT INTO installation_profiles VALUES('child-device','fixture-phone',1);
+        INSERT INTO installation_subscriptions VALUES('shared-endpoint','fixture-phone','https://fcm.googleapis.com/shared-fixture','dummy','dummy',0);`)
+      const cookie='o'.repeat(43)
+      sql.prepare("UPDATE device_sessions SET digest=? WHERE id='owner-device'").run(await digest(cookie))
+      const names=sql.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(row=>String(row.name))
+      const snapshot=()=>names.map(name=>sql.prepare('SELECT * FROM "'+name+'" ORDER BY rowid').all())
+      const before=snapshot()
+      sql.exec(readFileSync('migrations/0009_catalogue_lifecycle.sql','utf8'))
+      expect(snapshot()).toEqual(before)
+      expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+      expect(sql.prepare("SELECT name_key FROM master_subjects ORDER BY name_key").all()).toEqual([{name_key:'chemistry'}])
+      const links=sql.prepare('SELECT subject_id,master_id FROM class_subject_assignments ORDER BY subject_id').all()
+      expect(links.map(row=>row.subject_id)).toEqual(['chem-nine','chem-ten'])
+      expect(links[0].master_id).toEqual(links[1].master_id)
+      Object.assign(env,{APP_ORIGIN:'http://localhost:5173',APP_ENV:'development'})
+      const response=await worker.fetch(new Request(env.APP_ORIGIN+'/api/auth/session',{headers:{Cookie:'academy-local='+cookie}}),env,{} as ExecutionContext)
+      expect(await response.json()).toMatchObject({user:{role:'owner'},scope:'owner-device',needsSetup:false})
+    } finally {sql.close()}
   })
 })
 

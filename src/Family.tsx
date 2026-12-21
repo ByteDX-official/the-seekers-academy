@@ -1,13 +1,14 @@
-import { Bell, BookOpen, CalendarDays, ClipboardCheck, Clock3, Download, GraduationCap, MessageCircle, ReceiptText, Share2, Smartphone, Wallet } from 'lucide-react'
+import { Bell, BookOpen, CalendarDays, ClipboardCheck, Clock3, GraduationCap, MessageCircle, ReceiptText, Share2, Smartphone, Wallet } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { Account, JoiningPrecision, StudyMode } from '../shared/domain'
 import { diaryNames } from '../shared/domain'
 import { pkDate } from '../shared/calendar'
-import { api, invalidate, useApi } from './api'
+import { api, invalidate, readSelectedChild, rememberSelectedChild, useApi } from './api'
 import { languageOptions } from './Language'
-import { useInstall, useLite } from './device'
+import { InstallAction } from './Install'
+import { useLite } from './device'
 import { PinnedNotice } from './Updates'
 import Updates from './Updates'
 import { ActionForm, Alert, asDate, asMoney, asTime, Attachment, Check, check, Empty, initials, joiningLabel, LineLink, Load, PageTitle, Panel, Ring, Select, Status, val } from './ui'
@@ -24,7 +25,7 @@ type Report={day:string;version:number;published_at:number;data:{
 }}
 export type Assessment={id:string;topic:string;subject:string;day:string;is_baseline:number;marks:number|null;total:number;status:string|null;remarks:string|null}
 type DiaryEntry={day:string;status:keyof typeof diaryNames;remarks:string;subject:string|null}
-type Records={studyMode:StudyMode;schoolDiary:DiaryEntry[];chapters:{id:string;subject:string;title:string;completed:number}[];attendance:{attended:number;total:number;records:Attendance[];next:string|null};coverage:Coverage|null;reports:Report[];next:string|null;testNext:string|null;tests:Assessment[];
+type Records={studyMode:StudyMode;paused:boolean;schoolDiary:DiaryEntry[];chapters:{id:string;subject:string;title:string;completed:number}[];attendance:{attended:number;total:number;records:Attendance[];next:string|null};coverage:Coverage|null;reports:Report[];next:string|null;testNext:string|null;tests:Assessment[];
   examSchedule:{id:string;title:string;day:string}[];testAggregate:{marks:number;total:number};fees?:{balance:number;due_on:string|null;latest_receipt:string|null}}
 type Invoice={id:string;cycle_start:string;cycle_end:string;due_on:string;amount:number;paid:number;discount:number;kind:string}
 type FeeData={invoices:Invoice[];payments:{id:string;receipt:string;received_on:string;amount:number;reversed:number}[];
@@ -110,7 +111,6 @@ function Fees({child}:{child:Child}) {
 const decodeKey=(value:string)=>Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')),char=>char.charCodeAt(0))
 export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
   const {t}=useTranslation()
-  const install=useInstall()
   const {lite,setLite}=useLite()
   const push=useApi<{enabled:boolean;publicKey:string|null;sharedDevice:boolean}>('/push/config')
   const [note,setNote]=useState('')
@@ -139,8 +139,7 @@ export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
       <Check name="promotional" label="Promotional alerts" initial={user.promotional}/>
     </ActionForm>
   </Panel><Panel title="Install the app" icon={<Smartphone size={19}/>}>
-    <div className="stack inner"><p>{t('Protect your device with a screen lock if it is shared.')}</p><p>{t('On iPhone, use Share → Add to Home Screen in Safari.')}</p>
-      {install.ready&&<button className="button outline" onClick={()=>void install.install()}><Download size={18}/>{t('Install')}</button>}
+    <div className="stack inner"><InstallAction/><p>{t('Protect your device with a screen lock if it is shared.')}</p>
       <label className="check"><input type="checkbox" checked={lite} onChange={event=>setLite(event.target.checked)}/>{t('Lite mode')}</label>
       {contact&&<a className="button outline" href={'https://wa.me/'+contact.replace(/^\+/u,'')} target="_blank" rel="noreferrer"><MessageCircle size={18}/>{t('Official WhatsApp')}</a>}
       <button className="button outline" onClick={()=>void act(async()=>{
@@ -186,6 +185,7 @@ function HomeDashboard({records,user,contact}:{records:Records;user:Account;cont
   const coverage=records.coverage
   return <div className="stack">
     <section className="family-hero"><div><div className="eyebrow">{t('Today at the academy')}</div><h1>{t('Welcome back')}, <bdi>{user.name.split(' ')[0]}</bdi>.</h1><p>{asDate(pkDate(),i18n.language,{weekday:'long'})}</p></div><GraduationCap aria-hidden="true" className="hero-cap" size={154} strokeWidth={1}/></section>
+    {records.paused&&<Alert>Attendance is paused. You can still view earlier records.</Alert>}
     <div className="two-column">
       <Panel title="Attendance today" icon={<CalendarDays size={22}/>} action={<LineLink to="/portal/attendance">{t('View attendance')}</LineLink>}>
         <div className="inner"><Status value={today?.status??'unmarked'}/>{today?.arrival_at&&<span> · <bdi>{asTime(today.arrival_at)}</bdi></span>}</div>
@@ -219,7 +219,7 @@ export default function Family({user}:{user:Account}) {
   const {t,i18n}=useTranslation()
   const prefix=user.role==='parent'?'/parent':'/student'
   const query=useApi<{children:Child[];contact:{whatsapp:string}}> (prefix+'/children')
-  const [preferred,setPreferred]=useState(sessionStorage.getItem('academy-child')??'')
+  const [preferred,setPreferred]=useState(readSelectedChild)
   const location=useLocation()
   const navigate=useNavigate()
   const requested=new URLSearchParams(location.search).get('child')
@@ -237,7 +237,7 @@ export default function Family({user}:{user:Account}) {
     <Route path="profile" element={<Profile user={user} contact={query.data?.contact?.whatsapp}/>}/>
     <Route path="*" element={<Load query={query}>{information=>child?<div className="stack">
       {location.pathname==='/portal'&&<PinnedNotice/>}
-      <StudentPicker child={child} children={information.children} onChange={id=>{setPreferred(id);setBefore('');setAttendanceBefore('');setTestBefore('');sessionStorage.setItem('academy-child',id);if(requested) navigate(location.pathname,{replace:true})}}/>
+      <StudentPicker child={child} children={information.children} onChange={id=>{setPreferred(id);setBefore('');setAttendanceBefore('');setTestBefore('');rememberSelectedChild(id);if(requested) navigate(location.pathname,{replace:true})}}/>
       <Load query={data}>{records=><Routes>
         <Route index element={<HomeDashboard records={records} user={user} contact={information.contact?.whatsapp}/>}/>
         <Route path="attendance" element={<><PageTitle title="Attendance history"/><Panel title="Attendance rate" icon={<Clock3 size={20}/>}>

@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
+import { pkDate } from '../shared/calendar'
 import type { Account, Role } from '../shared/domain'
 
 export interface Env {
@@ -122,14 +123,21 @@ export async function canSeeStudent(c: Ctx, id: string) {
 export async function studentScope(c: Ctx, id: string) {
   if (!await canSeeStudent(c, id)) fail(404, 'Student record unavailable')
 }
+// Existing accounts retain access during a pause. Operational rosters use these predicates.
+export const operationalStudent=(alias='s')=>`${alias}.status='active' AND NOT EXISTS(
+  SELECT 1 FROM student_lifecycle_intervals pause WHERE pause.student_id=${alias}.id AND pause.ends_on IS NULL)`
+export const operationalOn=(alias:string,day:string)=>`${alias}.status='active' AND NOT EXISTS(
+  SELECT 1 FROM student_lifecycle_intervals pause WHERE pause.student_id=${alias}.id
+    AND pause.starts_on<=${day} AND (pause.ends_on IS NULL OR pause.ends_on>${day}))`
+
 export async function activeStudents(c: Ctx, selected: string[], subjectId?: string | null, day?:string) {
   const rows = await db(c).all<{ id: string }>(
     `SELECT s.id FROM students s
-      WHERE s.status='active' AND s.id IN (${placeholders(selected)}) AND (? IS NULL OR s.joined_on<=?) AND (? IS NULL OR EXISTS (
+      WHERE ${operationalOn('s','?1')} AND s.id IN (${placeholders(selected)}) AND (? IS NULL OR s.joined_on<=?) AND (? IS NULL OR EXISTS (
         SELECT 1 FROM student_enrollments e JOIN student_subjects ss ON ss.enrollment_id=e.id
         WHERE e.student_id=s.id AND ss.subject_id=? AND ((? IS NULL AND e.ended_on IS NULL) OR
           (e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>?)))
-      ))`, ...selected, day??null, day??null, subjectId??null, subjectId??null, day??null, day??null, day??null)
+      ))`, day??pkDate(), ...selected, day??null, day??null, subjectId??null, subjectId??null, day??null, day??null, day??null)
   if (rows.length !== selected.length) fail(422, 'Check student selections and their assigned subjects')
 }
 export function cursor(c: Ctx) {

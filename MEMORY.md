@@ -30,3 +30,10 @@
 - Migration 0008 adds shared installations, scoped family profile links, installation push subscriptions, configurable study modes, school diary rows, optional Parent contact and private custom notifications. Existing students default to examination preparation. The update preserves previous state and activation. Read the Windows update instructions before the laptop migration.
 - Owner access remains passkey-only and separate from family switching. A family profile remains an independent authorized account. Shared tabs use active session scope checks, and the SPA clears its profile state before reopening a different identity.
 - The local browser suite uses fictional records and temporary D1. A simulated push event tests the built service worker. Physical Android/iPhone installs, live delivery, staging performance and Owner approval remain release gates.
+
+## Production-compatible follow-up
+
+- Work from deployed commit `533c0e2` on `development/academy-pwa`. Read the [existing-production update and rollback procedure](docs/PRODUCTION_0009_UPDATE.md) before any Owner-authorized rollout. Production secrets and state are outside development.
+- Migration 0009 preserves original class subject IDs, names and all historical data. Class defaults and optional subjects link to a normalized master catalogue. Ambiguous legacy entries remain for Owner review.
+- Lifecycle intervals distinguish pause from withdrawal. Keep relationships and balance history during a pause. Resume billing prospectively at the regular anchor. Archive retained records; only verified unused entries qualify for deletion.
+- Attendance is explicit one-tap marking. The legacy live controls are retired and their past timestamps remain intact. Family activation retries bind one in-memory attempt to its original credentials. PWA installation has a native prompt when available and browser-specific help otherwise.

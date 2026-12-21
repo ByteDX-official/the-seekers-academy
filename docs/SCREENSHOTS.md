@@ -1,5 +1,7 @@
 # Screen captures
 
+See the [post-deployment before/after comparison](POST_DEPLOYMENT_SCREENSHOTS.md) for the current responsive and installation changes.
+
 The gallery shows a built local Worker running against isolated fictional D1 records. Desktop uses a 1440 × 1000 viewport and mobile uses 390 × 844. Full-page captures can exceed the viewport height. The browser also checks 320 and 430 px layouts. Recovery codes and invitation tokens are never captured.
 
 ## Owner portal

@@ -1,3 +1,4 @@
+import { HTTPException } from 'hono/http-exception'
 import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server'
@@ -216,18 +217,56 @@ auth.post('/recovery', async c => {
   writeCookie(c, raw, true)
   return c.json({ recovery: replacement })
 })
+export class ActivationError extends HTTPException {
+  constructor(readonly diagnostic:string,message:string,status:401|403=401) {
+    super(status,{message})
+  }
+}
+const retryWindow=5*60_000
+async function retryActivation(c:Ctx,hash:string,attempt:string,raw:string,installationToken:string) {
+  const time=now(), previous=c.get('session'), existing=c.get('installation')
+  const row=await db(c).one<{sessionId:string;installation_id:string|null;issued_installation:number}>(`
+    SELECT d.id sessionId,r.installation_id,r.issued_installation FROM activation_retries r
+    JOIN activation_invites a ON a.id=r.invite_id AND a.consumed_by=r.session_id
+    JOIN device_sessions d ON d.id=r.session_id JOIN users u ON u.id=d.user_id
+    LEFT JOIN installations i ON i.id=r.installation_id
+    WHERE a.digest=? AND a.revoked_at IS NULL AND r.attempt_digest=? AND r.expires_at>? AND d.digest=?
+      AND ${activeProfileSql} AND (r.installation_id IS NULL OR (i.active_session_id=d.id AND i.revoked_at IS NULL))`,
+    hash,attempt,time,await digest(raw),time,time)
+  if(!row) return null
+  if(row.installation_id===null) {
+    if(existing||(previous&&previous.sessionId!==row.sessionId)) return null
+    writeCookie(c,raw,false)
+  } else {
+    if(existing!==row.installation_id && (existing||!row.issued_installation||previous)) return null
+    if(row.issued_installation) setCookie(c,installCookie(c),installationToken,{...cookieOptions(c),maxAge:lifetime(false).absolute/1000})
+    deleteCookie(c,cookieName(c),cookieOptions(c))
+  }
+  return c.json({ok:true,scope:row.sessionId})
+}
+async function activationFailure(c:Ctx,hash:string) {
+  const invite=await db(c).one<{expires_at:number;revoked_at:number|null;consumed_by:string|null}>(
+    'SELECT expires_at,revoked_at,consumed_by FROM activation_invites WHERE digest=?',hash)
+  if(!invite || invite.revoked_at) throw new ActivationError('ACT-01','This invitation is invalid or cancelled. Ask the Academy for a new link.')
+  if(invite.consumed_by) throw new ActivationError('ACT-02','This invitation was already used. Open the Academy in the original browser or request a new link.')
+  if(invite.expires_at<=now()) throw new ActivationError('ACT-03','This invitation expired. Ask the Academy for a new link.')
+  throw new ActivationError('ACT-04','This profile cannot be added here. Check Profiles or contact the Academy.')
+}
 auth.post('/activate', async c => {
   await throttle(c, 'activate:'+client(c), 20)
-  const data = await json(c,z.object({token:tokenSchema,label:name.default('Personal device'),shared:z.boolean().default(false)}))
+  const data = await json(c,z.object({token:tokenSchema,label:name.default('Personal device'),shared:z.boolean().default(false),attempt:tokenSchema.optional()}))
   const previous=c.get('session')
-  if(previous?.role==='owner') return fail(403,'Sign out of Owner access before adding a family profile.')
+  if(previous?.role==='owner') throw new ActivationError('ACT-05','Open the invitation in a separate browser profile to keep Owner access.',403)
   const hash=await digest(data.token)
-  const raw=token(), sessionId=uid()
+  const attempt=data.attempt?await digest(data.attempt):null
+  const raw=data.attempt?await digest('academy-activation-session:'+data.token+':'+data.attempt):token()
+  const installationToken=data.attempt?await digest('academy-activation-installation:'+data.token+':'+data.attempt):token()
+  const sessionId=uid()
   const time=now(), life=lifetime(false), database=db(c)
   const existing=c.get('installation')
   const grouped=Boolean(existing||data.shared||previous)
   const deviceId=existing??uid()
-  const deviceToken=grouped&&!existing?token():null
+  const deviceToken=grouped&&!existing?installationToken:null
   const created='EXISTS(SELECT 1 FROM device_sessions WHERE id=?)'
   const writes=[
     database.stmt(`INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at)
@@ -254,13 +293,22 @@ auth.post('/activate', async c => {
     writes.push(database.stmt('INSERT INTO installation_profiles SELECT ?,?,0 WHERE '+created,sessionId,deviceId,sessionId),
       database.stmt('UPDATE installations SET active_session_id=? WHERE id=? AND '+created,sessionId,deviceId,sessionId))
   }
+  if(attempt) writes.push(database.stmt(`INSERT INTO activation_retries
+    SELECT id,consumed_by,?,?,?,MIN(expires_at,?) FROM activation_invites WHERE digest=? AND consumed_by=?`,
+    attempt,grouped?deviceId:null,Number(Boolean(deviceToken)),time+retryWindow,hash,sessionId))
   const results=await database.batch(writes)
-  if(!results[0].meta.changes) return fail(401,'Invitation expired, was revoked, or has already been used')
+  if(!results[0].meta.changes) {
+    if(attempt) {
+      const replay=await retryActivation(c,hash,attempt,raw,installationToken)
+      if(replay) return replay
+    }
+    return activationFailure(c,hash)
+  }
   if(grouped) {
     if(deviceToken) setCookie(c,installCookie(c),deviceToken,{...cookieOptions(c),maxAge:life.absolute/1000})
     deleteCookie(c,cookieName(c),cookieOptions(c))
   } else writeCookie(c,raw,false)
-  return c.json({ok:true})
+  return c.json({ok:true,scope:sessionId})
 })
 const activeInviteSql=`u.status='active' AND ((u.role='student' AND EXISTS(
   SELECT 1 FROM students s WHERE s.user_id=u.id AND s.status='active' AND s.portal_enabled=1))

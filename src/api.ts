@@ -5,7 +5,7 @@ import i18n from './i18n'
 let scope:string|null=null
 let epoch=0
 export class ApiError extends Error {
-  constructor(readonly status:number,message:string){super(message)}
+  constructor(readonly status:number,message:string,readonly diagnostic?:string){super(message)}
 }
 export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:unknown,headers?:HeadersInit,signal?:AbortSignal) {
   const active=epoch
@@ -16,7 +16,7 @@ export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:un
     headers:requestHeaders,
     body:payload instanceof Blob?payload:payload===undefined?undefined:JSON.stringify(payload),
   })
-  const data=await response.json().catch(()=>null) as {error?:{message?:string;issues?:{code:string;path:string[];message:string}[]}} | null
+  const data=await response.json().catch(()=>null) as {error?:{message?:string;diagnostic?:string;issues?:{code:string;path:string[];message:string}[]}} | null
   if(active!==epoch) throw new DOMException('Profile changed','AbortError')
   if(!response.ok) {
     if(response.status===409&&data?.error?.message==='The active profile changed. Open Profiles to continue.') {
@@ -33,7 +33,7 @@ export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:un
       }
       return i18n.t('Check the information you entered and try again.')
     })
-    throw new ApiError(response.status,i18n.language!=='en'&&messages?.length?[...new Set(messages)].join(' '):error?.message??'The request could not be completed')
+    throw new ApiError(response.status,i18n.language!=='en'&&messages?.length?[...new Set(messages)].join(' '):error?.message??'The request could not be completed',error?.diagnostic)
   }
   return data as T
 }
@@ -54,11 +54,23 @@ export const useAccount=()=>useQuery({
     return session
   },refetchInterval:30_000,
 })
-const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('academy-session'):null
+const sessionChannel=(()=>{
+  try { return typeof BroadcastChannel==='function'?new BroadcastChannel('academy-session'):null }
+  catch { return null }
+})()
+export function readSelectedChild() {
+  try { return sessionStorage.getItem('academy-child')??'' } catch { return '' }
+}
+export function rememberSelectedChild(id?:string) {
+  try {
+    if(id) sessionStorage.setItem('academy-child',id)
+    else sessionStorage.removeItem('academy-child')
+  } catch { /* Child selection stays in memory for this view. */ }
+}
 function clearProfileState() {
   epoch++
   scope=null
-  sessionStorage.removeItem('academy-child')
+  rememberSelectedChild()
   queryClient.clear()
 }
 function refreshProfileTab() {
@@ -72,7 +84,10 @@ window.addEventListener('pageshow',event=>{if(event.persisted) refreshProfileTab
 export function sessionChanged() {
   clearProfileState()
   if(sessionChannel) sessionChannel.postMessage('changed')
-  else localStorage.setItem('academy-profile-changed',crypto.randomUUID())
+  else {
+    try { localStorage.setItem('academy-profile-changed',String(performance.timeOrigin+performance.now())) }
+    catch { /* The server still checks the active scope on every request. */ }
+  }
 }
 export async function invalidate() { await queryClient.invalidateQueries() }
 export async function upload(file:File,purpose:'private'|'achievement_photo'='private') {

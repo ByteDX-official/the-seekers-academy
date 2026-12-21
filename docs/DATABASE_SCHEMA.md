@@ -35,3 +35,13 @@ Migration `0008_predeployment.sql` adds the tables below and extends `students` 
 | `custom_messages` | Immutable message and idempotency fingerprint, audience filters, translations, optional published-announcement or private-file association, and engagement preference. |
 
 Stop local dev and preview, back up `.wrangler/state`, then follow the [preserving upgrade commands](../README.md#update-an-existing-checkout). Keep the existing `.dev.vars`, VAPID keys, browser origin and passkeys. A legacy single-profile session is used until its device explicitly adds another authorized account.
+
+## Migration 0009
+
+`master_subjects` stores reusable names and a unique normalized name. `class_subject_assignments` links a master to an existing class-specific `subjects.id` with a default, optional, or removed state. The original name and ID still serve academic history. `student_subjects` continues to refer to the class-specific ID. No curriculum, grades, file records or accounts are moved. Migration compares ASCII case and trimmed/collapsed spaces, tabs, common line endings and nonbreaking spaces. A normalized name repeated within any one class is left for review across classes. Distinct spellings and subject synonyms stay separate.
+
+`student_lifecycle_intervals` records effective pauses and withdrawals with actor, reason and exclusive end date. An open pause preserves existing account access. An open withdrawal uses the prior archived state and revokes sessions as required. Unused-record deletion preserves family accounts and audit entries and refuses retained records and device history.
+
+`activation_retries` stores only a digest and linked identifiers for a bounded retry of the same consumed invitation. Old invitation, session, passkey and subscription rows are preserved. Expired retry rows are pruned by the existing scheduled Worker.
+
+Migration 0009 also adds additive database guards that ignore a legacy attempt to create an ineligible recurring invoice or alter attendance during a paused interval. They protect these records if the prior Worker revision is temporarily restored. They leave existing invoice allocations, receipts and historical timestamps available.

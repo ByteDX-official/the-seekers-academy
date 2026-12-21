@@ -1,5 +1,7 @@
 # Deployment and rollback
 
+For the existing production service, follow the [0009 update and rollback runbook](PRODUCTION_0009_UPDATE.md). It preserves the current Worker, D1 ID and secrets. The provisioning notes below apply to a separate first-time environment.
+
 Local evaluation uses a placeholder D1 UUID and localhost origin. The guarded npm remote scripts reject that configuration before contacting Cloudflare. The user owns the later staging and production decisions.
 
 For approved rollout, choose a stable HTTPS origin and independent D1 databases for staging and production, as described in [Cloudflare setup](CLOUDFLARE_SETUP.md). Generate new secrets outside this repository. Populate the production template privately if using Wrangler’s secrets file. Otherwise configure secrets through the Worker secret panel. Keep the configuration on Workers Free.

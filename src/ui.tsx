@@ -30,7 +30,7 @@ export function joiningLabel(history:{joining_precision:JoiningPrecision;joining
   return t('Joined {{date}}',{date:asDate(value,language)})
 }
 export const statusNames:Record<string,string>={present:'Present',late:'Late',absent:'Absent',leave:'Approved leave',holiday:'Holiday',unmarked:'Unmarked',
-  pending:'Pending',approved:'Approved',rejected:'Rejected',verified:'Verified',assigned:'Assigned',completed:'Checked',practice:'Further practice',scored:'Scored',active:'Active',archived:'Archived',published:'Published',draft:'Draft',
+  pending:'Pending',approved:'Approved',rejected:'Rejected',verified:'Verified',assigned:'Assigned',completed:'Checked',practice:'Further practice',scored:'Scored',active:'Active',inactive:'Inactive',archived:'Archived',published:'Published',draft:'Draft',
   not_submitted:'Not submitted',not_assessed:'Not assessed',coverage:'Coverage',revision:'Revision',exam:'Exam preparation'}
 export const statusColor=(value:string)=>({
   present:'green',completed:'green',approved:'green',verified:'green',published:'green',active:'green',late:'amber',pending:'amber',

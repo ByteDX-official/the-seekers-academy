@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { addDays, cycleFor, dateOnly, key, money, note, pkDate } from '../shared/domain'
-import { audit, cursor, db, digest, fail, json, now, placeholders, requireRecent, requireRole, studentScope, uid } from './core'
+import { audit, cursor, db, digest, fail, json, now, operationalStudent, placeholders, requireRecent, requireRole, studentScope, uid } from './core'
 import type { AppContext, Ctx, Env } from './core'
 import { alert, runOutbox } from './alerts'
 
@@ -12,7 +12,7 @@ export async function reconcile(env:Env,day=pkDate(),months=1,student?:string,af
   const database=db(env)
   const pageSize=Math.min(12,Math.floor(30/(months+1)))
   const plans=await database.all<FeePlan>(`SELECT p.* FROM fee_plans p JOIN students s ON s.id=p.student_id
-    WHERE s.status='active' AND (? IS NULL OR p.student_id=?) AND p.student_id>? ORDER BY p.student_id LIMIT ?`,student??null,student??null,after,pageSize+1)
+    WHERE ${operationalStudent()} AND (? IS NULL OR p.student_id=?) AND p.student_id>? ORDER BY p.student_id LIMIT ?`,student??null,student??null,after,pageSize+1)
   const writes:D1PreparedStatement[]=[]
   for(const plan of plans.slice(0,pageSize)) {
     for(let offset=1-months;offset<=1;offset++) {
@@ -22,7 +22,10 @@ export async function reconcile(env:Env,day=pkDate(),months=1,student?:string,af
       const minimum=addDays(cycleStart,plan.due_window-1)
       const due=minimum<cycle.end?minimum:cycle.end
       writes.push(database.stmt(`INSERT INTO fee_invoices(id,student_id,cycle_start,cycle_end,due_on,amount,discount)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(student_id,cycle_start,kind) DO NOTHING`,uid(),plan.student_id,cycleStart,cycle.end,due,plan.amount-plan.discount,plan.discount))
+        SELECT ?,?,?,?,?,?,? FROM students s
+        WHERE s.id=? AND ${operationalStudent()} AND NOT EXISTS(SELECT 1 FROM student_lifecycle_intervals p WHERE p.student_id=s.id AND p.ends_on>?)
+        ON CONFLICT(student_id,cycle_start,kind) DO NOTHING`,uid(),plan.student_id,cycleStart,cycle.end,due,plan.amount-plan.discount,plan.discount,
+        plan.student_id,cycleStart))
     }
   }
   if(writes.length) await database.batch(writes)
@@ -41,7 +44,7 @@ export async function feeReminders(env:Env,day=pkDate()) {
       SELECT i.id,i.student_id,i.cycle_start,
         CASE WHEN ? AND i.due_on=? THEN ${overdueCadence} ELSE CAST(julianday(?) - julianday(i.cycle_start) AS INTEGER) END cadence
       FROM fee_invoices i JOIN students s ON s.id=i.student_id
-      WHERE i.paid<i.amount AND s.status='active' AND i.kind='cycle'
+      WHERE i.paid<i.amount AND ${operationalStudent()} AND i.kind='cycle'
         AND ((? AND i.due_on=?) OR i.cycle_start IN (${placeholders(dates.length?dates:[null])}))
     )
     SELECT id,student_id,cadence FROM due
@@ -53,7 +56,7 @@ export async function feeReminders(env:Env,day=pkDate()) {
       database.stmt('INSERT OR IGNORE INTO fee_reminders SELECT id,? FROM fee_invoices WHERE id=? AND paid<amount',invoice.cadence,invoice.id),
       ...alert(env,{eventKey:'fee:'+invoice.id+':'+invoice.cadence,kind:'fee',title:invoice.cadence===overdueCadence?'Academy fee overdue':'Academy fee reminder',
         body:'Review your current balance in the fee statement.',path:'/portal/fees',audience:'family',studentId:invoice.student_id,reference:invoice.id,
-        guard:{sql:'EXISTS(SELECT 1 FROM fee_invoices WHERE id=? AND paid<amount)',params:[invoice.id]}}),
+        guard:{sql:`EXISTS(SELECT 1 FROM fee_invoices i JOIN students s ON s.id=i.student_id WHERE i.id=? AND i.paid<i.amount AND ${operationalStudent()})`,params:[invoice.id]}}),
     ])
   }
 }
@@ -261,7 +264,7 @@ export async function runScheduled(env:Env,scheduledTime=Date.now()) {
     await feeReminders(env,day)
     const upcoming=await database.all<{id:string;student_id:string;topic:string}>(`SELECT t.id,r.student_id,t.topic FROM physical_tests t
       JOIN test_results r ON r.test_id=t.id JOIN students s ON s.id=r.student_id
-      WHERE t.reminder=1 AND t.published_at IS NULL AND t.day=? AND s.status='active'
+      WHERE t.reminder=1 AND t.published_at IS NULL AND t.day=? AND ${operationalStudent()}
         AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.event_key='test-reminder:'||t.id||':'||r.student_id)
       ORDER BY t.id,r.student_id LIMIT 3`,addDays(day,1))
     for(const test of upcoming) await database.batch(alert(env,{
@@ -269,7 +272,7 @@ export async function runScheduled(env:Env,scheduledTime=Date.now()) {
       path:'/portal/tests',audience:'learning',studentId:test.student_id,
     }))
     const revisions=await database.all<{id:string;student_id:string;title:string}>(`SELECT r.id,r.student_id,r.title
-      FROM revision_reminders r JOIN students s ON s.id=r.student_id WHERE r.day=? AND s.status='active'
+      FROM revision_reminders r JOIN students s ON s.id=r.student_id WHERE r.day=? AND ${operationalStudent()}
       AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.event_key='revision-reminder:'||r.id)
       ORDER BY r.id LIMIT 2`,day)
     for(const revision of revisions) await database.batch(alert(env,{
@@ -281,6 +284,7 @@ export async function runScheduled(env:Env,scheduledTime=Date.now()) {
   const at=now()
   await database.batch([
     database.stmt('DELETE FROM rate_limits WHERE key IN (SELECT key FROM rate_limits WHERE expires_at<? LIMIT 100)',at),
+    database.stmt('DELETE FROM activation_retries WHERE invite_id IN (SELECT invite_id FROM activation_retries WHERE expires_at<? LIMIT 100)',at),
     database.stmt('DELETE FROM auth_challenges WHERE id IN (SELECT id FROM auth_challenges WHERE expires_at<? LIMIT 100)',at),
     database.stmt('DELETE FROM maintenance_state WHERE created_at<?',at-7*86_400_000),
     database.stmt(`DELETE FROM attachments WHERE id IN (SELECT a.id FROM attachments a WHERE a.created_at<?

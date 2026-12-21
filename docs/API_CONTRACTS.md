@@ -49,3 +49,13 @@ Published community materials can be opened by all signed-in users. Private atta
 - `GET /api/owner/school-diary` presents the eligible roster. `PUT /api/owner/school-diary/:id` saves a versioned entry. `PATCH /api/owner/students/:id/study` updates the mode or Student portal access. Parent and Student learner responses expose the relevant study mode and authorized diary data.
 - `GET /api/owner/messages` returns composer options and recent history. `POST /api/owner/messages/preview` counts recipients. `POST /api/owner/messages` uses its client-generated request ID and body fingerprint, and stores recipients with the message atomically.
 - The historical Owner proof and leave endpoints still serve past records. New `POST /api/parent/proofs` and `POST /api/parent/leave` requests return 403. Owners record verified payments through `POST /api/owner/fees/payments`.
+
+## Master subjects, lifecycle and activation diagnostics
+
+- `GET/POST /api/owner/master-subjects` lists reusable subjects, class assignments and unresolved mappings or creates a normalized name. `PATCH /api/owner/master-subjects/:id` renames, archives or restores a master identity.
+- `PUT /api/owner/classes/:id/subjects` replaces the class defaults using `{masters:[masterId]}`. Existing curriculum and student subject rows survive removal from defaults. `POST /api/owner/classes/:id/subjects/:master` enables optional student-specific selection and returns the class-specific ID. `POST /api/owner/subjects/:id/resolve` maps the original class subject with `{master:masterId}`.
+- `GET /api/owner/students?status=active|inactive|archived|all` defaults to active. `PATCH /api/owner/students/:id/status` accepts `{status,effectiveOn?,reason?}` and restores billing prospectively. `DELETE /api/owner/students/:id` requires recent passkey verification and `{reference}`, and rejects linked or historical data with 409.
+- Attendance uses explicit marks or confirmed bulk marking. Old live check-in and check-out input returns 422 with an actionable message. Historical timestamps remain readable.
+- `POST /api/auth/activate` accepts an optional random client attempt identifier and returns `{ok,scope}`. Safe diagnostics are exposed as `error.diagnostic`. A retry requires the exact invitation and original attempt. `POST /api/owner/invites` supports `replace:true` to cancel earlier unused links without revoking prior sessions.
+
+`DELETE /api/owner/classes/:id/subjects/:master` retires an optional or default class assignment for new enrollments. The class subject ID and all academic references remain intact.

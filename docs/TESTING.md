@@ -24,3 +24,5 @@ Artifacts default to `test-results/screenshots`. The reviewed set is indexed in 
 The [acceptance report](ACCEPTANCE_REPORT.md) records the checks actually run in Cloud.
 
 Follow the [manual pre-deployment checklist](PRE_DEPLOYMENT_CHECKLIST.md) for shared-phone, notice targeting, migration, and native-device cases. The Playwright service-worker test executes the compiled bundle against a simulated notification and click boundary, then checks the linked route in Chromium. An independent Vitest test decrypts AES-128-GCM and verifies the VAPID signature with fixture keys. Physical Android and iPhone delivery require separate staging evidence.
+
+See [manual device checks](DEVICE_TESTING.md) and [post-deployment screenshot comparisons](POST_DEPLOYMENT_SCREENSHOTS.md) for the later regression work. The native installation test simulates the browser prompt and checks fallback text; it does not install an app on a physical phone.

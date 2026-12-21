@@ -1,3 +1,5 @@
+import { InstallationSuggestion } from './Install'
+import { writeDevicePreference } from './device'
 import { copy } from './i18n'
 import { Component, Suspense, lazy, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -60,7 +62,6 @@ function Shell({user}:{user:Account}) {
   async function logout() {
     try {
       await api('/auth/logout','POST')
-      sessionStorage.removeItem('academy-child')
       sessionChanged()
       navigate('/',{replace:true})
     } catch (error) { setSignoutError(error instanceof Error?error.message:'Could not sign out') }
@@ -87,7 +88,7 @@ function Shell({user}:{user:Account}) {
           </DialogBox>}
         </div>
       </header>
-      <main id="content" className="content" tabIndex={-1}><Outlet/></main>
+      <main id="content" className="content" tabIndex={-1}><InstallationSuggestion activated={Boolean(location.state?.justActivated)}/><Outlet/></main>
     </div>
     <nav className="bottom-nav" aria-label={t('Academy workspace')}>{navLinks}</nav>
   </div>
@@ -115,7 +116,7 @@ export function App() {
     return()=>{window.removeEventListener('online',sync);window.removeEventListener('offline',sync)}
   },[])
   useEffect(()=>{
-    localStorage.setItem('academy-language',i18n.language)
+    writeDevicePreference('academy-language',i18n.language)
     document.documentElement.lang=i18n.language
     document.documentElement.dir=i18n.language==='ur'?'rtl':'ltr'
   },[i18n,i18n.language])
@@ -142,9 +143,21 @@ export function App() {
   },[i18n,t])
   useEffect(()=>{
     if(import.meta.env.PROD && 'serviceWorker' in navigator) {
+      let disposed=false
+      let registration:ServiceWorkerRegistration|undefined
+      let checked=Date.now()
+      const checkUpdate=()=>{
+        if(document.hidden||!navigator.onLine||!registration||Date.now()-checked<600_000) return
+        checked=Date.now()
+        void registration.update().catch(()=>{})
+      }
+      document.addEventListener('visibilitychange',checkUpdate)
       void import('virtual:pwa-register').then(({registerSW})=>{
-        const apply=registerSW({immediate:true,onNeedRefresh(){setUpdate(()=>()=>apply(true))}})
-      })
+        if(disposed) return
+        const apply=registerSW({immediate:true,onNeedRefresh(){setUpdate(()=>()=>apply(true))},
+          onRegisteredSW(_url,current){registration=current}})
+      }).catch(()=>{})
+      return()=>{disposed=true;document.removeEventListener('visibilitychange',checkUpdate)}
     }
   },[])
   return <Boundary>

@@ -1,3 +1,4 @@
+import { InstallAction } from './Install'
 import { ArrowDownRight, ArrowRight, Bell, BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, Clock3, GraduationCap, LayoutGrid, Megaphone, Plus, ReceiptText, UserRoundPlus, Users, Wallet, Settings, Smartphone, ListChecks, Store, Shield, Download } from 'lucide-react'
 import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -40,6 +41,7 @@ function OverviewPage() {
     ]
     return <div className="dashboard stack">
       <PageTitle eyebrow={stats.demo?'Development demo · fictional data':'Owner workspace'} title="Academy dashboard" subtitle={asDate(data.day,i18n.language,{weekday:'long'})}>
+        <InstallAction compact/>
         <Link className="button primary" to="/portal/students"><Plus size={19}/>{t('Add student')}</Link>
       </PageTitle>
       <section className="owner-hero">

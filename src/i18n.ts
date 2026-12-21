@@ -1,3 +1,5 @@
+import { postRoman, postUrdu } from './locales/post-deployment'
+import { readDevicePreference } from './device'
 import i18n from 'i18next'
 import { newRomanUrdu, newUrdu } from "./locales/predeployment"
 import { romanUrdu } from './locales/roman-urdu'
@@ -118,9 +120,9 @@ const ur: Record<string,string> = {
   'Use an invitation from the academy to open your portal.':'پورٹل کھولنے کے لیے اکیڈمی کی دعوت استعمال کریں۔',
   'Your invitation is missing. Open the complete link from the academy.':'دعوت نامہ موجود نہیں۔ اکیڈمی سے ملنے والا پورا لنک کھولیں۔',
 }
-const stored=localStorage.getItem('academy-language')
+const stored=readDevicePreference('academy-language')
 void i18n.use(initReactI18next).init({
-  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements,...newUrdu}},'ur-Latn':{translation:{...romanUrdu,...newRomanUrdu}}},
+  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements,...newUrdu,...postUrdu}},'ur-Latn':{translation:{...romanUrdu,...newRomanUrdu,...postRoman}}},
   supportedLngs:['en','ur','ur-Latn'],load:'currentOnly',
   lng:stored==='ur'||stored==='ur-Latn'?stored:'en',fallbackLng:'en',interpolation:{escapeValue:false},keySeparator:false,nsSeparator:false,
 })

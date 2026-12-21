@@ -1,5 +1,29 @@
 # Acceptance report
 
+## Production-compatible improvement after 533c0e2
+
+The deployed revision was reproduced in local Wrangler using fictional fixtures. The mobile problem was visible there. The student action buttons, avatar and status shared a shrinking flex row with the student name. Global emergency text wrapping then broke names and references into fragments. The syllabus area had the same contention between subject details and editing controls. The refinement gives the identity and result their own row or column, keeps actions separate at narrow widths, and preserves normal word breaks and touch targets.
+
+The previous invitation response could be lost after D1 consumed the link. Activation now binds a short retry to the original in-memory attempt and verifies a returned session against the browser’s accepted cookie. Safe diagnostic codes distinguish invalid, used, expired, unsupported and interrupted flows. Embedded browsers give clear copy/open guidance. Owner passkey requirements, origin, session lifetimes and credential storage are unchanged. The installation UI distinguishes native prompting, supported manual guidance and an installed display. It avoids disruptive prompts and keeps existing Web Push configuration.
+
+| Area | Local evidence |
+| --- | --- |
+| Master catalogue | Legacy matching folds ASCII case and whitespace. Duplicate normalized names within a class stay visible for manual review. Class assignments retain original IDs and curriculum. The browser covers creation, duplicate rejection, class copying, optional and inline student subjects, removal and class-specific weighted progress. |
+| Lifecycle and attendance | The Owner has a default active filter, dated pauses, reactivation, withdrawal, restoration and guarded deletion. Paused accounts retain historical reads and existing balances. Automatic invoice generation resumes prospectively. Former live attendance controls were retired while historical timestamps and report publication remain. |
+| Production-compatible data | Wrangler applied 0009 to a private 0008 fixture with 46 existing rows across 70 tables. All legacy rows matched, with no foreign-key or SQLite integrity failures. Records included passkeys, device sessions, both subscription tables, enrollment, test results, attendance timestamps, finance and notification recipients. The independently checked Owner cookie still worked after upgrade. |
+| Authentication and installation | The browser exercises exact activation retry, used and expired links, replacement links, shared-phone scope and stale tabs. A separate test exercises a simulated native prompt, cancellation, installed mode and Android Chrome, Samsung Internet, iOS Safari and embedded instructions. |
+| Environment and restrictions | Local development and before/after captures used isolated fictional D1. A read-only check of public production assets was blocked by the environment's network proxy. Production migrations, deployment and production credentials were outside the verification. |
+
+### Final local evidence
+
+- TypeScript, ESLint, the Vite/Workbox production build and 15 Vitest tests passed.
+- The three Playwright tests passed in 3.4 minutes on Chromium 156 and Node 24. The browser journey applied all nine migrations to a fresh local D1 store and used fictional records.
+- The browser completed 61 axe scans with no reported violations. The screen sweep checked widths of 320, 360, 375, 390, 412, 430, 768, 1024 and 1440 pixels, with English, Urdu RTL and Roman Urdu coverage. A 320 px syllabus spot check at 125% root text size checked long subject words for unwanted line breaks.
+- The before/after evidence includes 15 mobile captures. The warm local public page measured 53 ms navigation, 396 ms LCP and zero CLS. The gzipped entry script was 173.98 kB. Measurements reflect the local test configuration.
+- The staged diff and screenshot paths were checked for production configuration, database exports and credential patterns. All screenshots use the fictional browser fixture.
+
+Review the [before/after gallery](POST_DEPLOYMENT_SCREENSHOTS.md), the [requirement matrix](COMPLIANCE_MATRIX.md), the [phone checklist](DEVICE_TESTING.md) and the [production update and rollback runbook](PRODUCTION_0009_UPDATE.md). Physical Android and iPhone installations, live push, passkeys under the Owner’s actual Windows/phone configuration, and free-tier production performance still require device and staging evidence. Some inherited secondary UI strings retain English fallback. Browser-managed storage policies can require an additional authorized invitation when the installed shell uses separate storage.
+
 ## Final pre-deployment refinement
 
 This release follows the latest Owner workflow requirements on `development/academy-pwa`. Parents now use the app to read attendance, learning, tests, fees, receipts and announcements. The Owner verifies transfers independently and records payment. Parents arrange leave through the Academy contact and the Owner records Approved leave on the attendance roster. Older proof and leave records stay available for Owner review.

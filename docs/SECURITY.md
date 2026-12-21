@@ -21,3 +21,9 @@ The last active guardian link revokes the account's existing device sessions and
 A shared installation uses a digested, HttpOnly device token and existing exact profile sessions. Only a valid Owner-issued invitation can add an account to that installation. The private application API compares the request scope with the server's selected session. Tab changes clear the in-memory cache and selected child. Profile removal revokes its device session. Whole-installation revocation also invalidates the installation token and removes the push subscription.
 
 The push payload is limited to Academy branding, a privacy-safe category summary and an opaque notification ID. The Worker checks the recipient against current authorization before choosing a profile and a safe relative destination. Private message attachments require an entitled recipient. Historical payment proof files are excluded from the custom composer.
+
+## Activation retry and lifecycle
+
+The browser verifies the authoritative scope after activation so a blocked cookie cannot appear to succeed. A retry can recover from an interrupted response in the original tab using the same invitation and high-entropy in-memory attempt, for at most five minutes and within the invitation expiry. The database retains a digest and linked IDs. Neither the attempt nor the invitation is persisted by the browser. The server rejects replays outside that exact attempt and scope, or after account or device revocation. The Owner can cancel unused links without touching existing sessions.
+
+Permanent deletion is available only for unused student records with no retained dependencies. It requires a recent Owner passkey verification and the exact student reference. The operation retains the family, account tombstone and audit, and revokes unused invitations atomically. Other students and guardian accounts remain separate.

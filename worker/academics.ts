@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { activityTypes, dateOnly, ids, key, name, note, overallCoverage, pkDate } from '../shared/domain'
-import { activeStudents, audit, db, digest, fail, json, now, placeholders, uid } from './core'
+import { activeStudents, operationalStudent, operationalOn, audit, db, digest, fail, json, now, placeholders, uid } from './core'
 import type { AppContext, Ctx } from './core'
 import { alert, runOutbox } from './alerts'
 
@@ -40,7 +40,7 @@ academics.get('/academics',async c=>{
       FROM students s JOIN users u ON u.id=s.user_id
       JOIN student_enrollments e ON e.student_id=s.id AND e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>?)
       JOIN classes cl ON cl.id=e.class_id
-      LEFT JOIN attendance_records a ON a.student_id=s.id AND a.day=? WHERE s.status='active' ORDER BY u.name LIMIT 250`,day,day,day),
+      LEFT JOIN attendance_records a ON a.student_id=s.id AND a.day=?3 WHERE ${operationalOn('s','?3')} ORDER BY u.name LIMIT 250`,day,day,day),
     db(c).all('SELECT student_id,version,published_at FROM daily_reports WHERE day=?',day),
     db(c).all(`SELECT t.id,t.topic,t.day,t.total,t.published_at,s.name subject FROM physical_tests t
       JOIN subjects s ON s.id=t.subject_id ORDER BY t.day DESC,t.id DESC LIMIT 60`),
@@ -168,11 +168,12 @@ academics.post('/revision-reminders',async c=>{
 academics.get('/progress/:student',async c=>{
   const student=key.parse(c.req.param('student'))
   const coverage=await studentCoverage(c,student,true)
+  const editable=await db(c).one(`SELECT id FROM students s WHERE s.id=? AND ${operationalStudent()}`,student)
   const units=await db(c).all(`SELECT ss.id student_subject_id,cu.id,cu.title,cu.weight,(pu.unit_id IS NOT NULL) completed
     FROM student_subjects ss JOIN student_enrollments e ON e.id=ss.enrollment_id
     JOIN curriculum_units cu ON cu.version_id=ss.version_id LEFT JOIN progress_units pu ON pu.student_subject_id=ss.id AND pu.unit_id=cu.id
     WHERE e.student_id=? AND e.ended_on IS NULL ORDER BY cu.title`,student)
-  return c.json({...coverage,units})
+  return c.json({...coverage,units,editable:Boolean(editable)})
 })
 academics.post('/progress',async c=>{
   const data=await json(c,z.object({
@@ -187,7 +188,7 @@ academics.post('/progress',async c=>{
     const current=await database.one<{version_id:string|null;student_id:string;subject_id:string;mode:'estimated'|'weighted'|null;percent:number|null;baseline_on:string|null;joined_on:string;operation_id:string|null;updated_at:number|null}>(
       `SELECT ss.version_id,e.student_id,ss.subject_id,p.mode,p.percent,p.baseline_on,p.updated_at,p.operation_id,s.joined_on
       FROM student_subjects ss JOIN student_enrollments e ON e.id=ss.enrollment_id JOIN students s ON s.id=e.student_id
-      LEFT JOIN syllabus_progress p ON p.student_subject_id=ss.id WHERE ss.id=? AND e.ended_on IS NULL AND s.status='active'`,id)
+      LEFT JOIN syllabus_progress p ON p.student_subject_id=ss.id WHERE ss.id=? AND e.ended_on IS NULL AND ${operationalStudent()}`,id)
     if(!current) return fail(404,'Current subject assignment unavailable')
     if(data.baseline && (data.baseline<current.joined_on || data.baseline>pkDate())) fail(422,'Baseline date must be between joining and today')
     const mode=data.mode==='preserve'?(current.mode??'estimated'):data.mode
@@ -213,7 +214,7 @@ academics.post('/progress',async c=>{
       database.stmt(`INSERT INTO write_preconditions SELECT ?,EXISTS(
         SELECT 1 FROM student_subjects ss JOIN student_enrollments e ON e.id=ss.enrollment_id
         JOIN students s ON s.id=e.student_id LEFT JOIN syllabus_progress p ON p.student_subject_id=ss.id
-        WHERE ss.id=? AND e.ended_on IS NULL AND s.status='active' AND p.operation_id IS ? AND p.updated_at IS ?)`,
+        WHERE ss.id=? AND e.ended_on IS NULL AND ${operationalStudent()} AND p.operation_id IS ? AND p.updated_at IS ?)`,
         precondition+':'+id,id,current.operation_id,current.updated_at),
       ...updates,
       database.stmt(`INSERT INTO syllabus_progress(student_subject_id,mode,percent,phase,baseline_on,updated_at,operation_id)

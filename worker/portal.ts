@@ -29,7 +29,9 @@ portal.get('/children/:id',async c=>{
   await studentScope(c,id)
   const database=db(c)
   const today=pkDate()
-  const student=await database.one<{study_mode:StudyMode}>('SELECT study_mode FROM students WHERE id=?',id)
+  const student=await database.one<{study_mode:StudyMode;paused:number}>(`SELECT s.study_mode,
+    EXISTS(SELECT 1 FROM student_lifecycle_intervals l WHERE l.student_id=s.id AND l.kind='inactive' AND l.ends_on IS NULL) paused
+    FROM students s WHERE s.id=?`,id)
   const exam=student?.study_mode!=='diary'
   const diary=student?.study_mode!=='exam'
   const attendanceBefore=c.req.query('attendanceBefore')??''
@@ -66,7 +68,7 @@ portal.get('/children/:id',async c=>{
       FROM fee_invoices WHERE student_id=? AND cycle_start<=?`,id,id,today):Promise.resolve(null),
   ])
   return c.json({
-    studyMode:student?.study_mode??'exam',schoolDiary,chapters,
+    studyMode:student?.study_mode??'exam',paused:Boolean(student?.paused),schoolDiary,chapters,
     attendance:{...attendance,records:latest.slice(0,30),next:latest.length===31?latest[29].day:null},coverage,reports:reports.slice(0,30).map(({payload,...row})=>{
       const data=JSON.parse(payload)
       if(!exam) delete data.coverage

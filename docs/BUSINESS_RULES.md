@@ -31,3 +31,11 @@ Parents pay outside the app. The Owner independently verifies money received bef
 Examination preparation exposes syllabus and chapter coverage, tests, revision and published learning. School diary support exposes recorded diary work, homework and relevant physical tests. Combined preparation exposes both. Study mode affects presentation and eligibility for new diary entries. Existing rows, enrollment dates and fee plans are preserved. A day without a school diary entry remains unrecorded.
 
 The Parent contacts the Academy to arrange leave. An approved absence is recorded directly by the Owner in attendance. Historical requests remain reviewable. Academy holidays retain their existing calendar behavior.
+
+## Subjects and lifecycle
+
+Master names are reusable. The class subject remains the academic identity for enrollment, weights, curriculum versions, tests and coverage. Class changes set future registration defaults. Diary-only registration starts without preselected subjects. An Owner can add optional subjects or define a new master inline.
+
+A pause starts on its effective date. The Academy retains existing balances, reports and active device relationships. Automatic invoice generation and routine reminders pause. Previously issued invoices stay payable. Reactivation uses the current Pakistan business date. Automatic billing resumes on the first eligible anchor at or after that date and does not backfill skipped cycles. Withdrawal additionally restricts the departing student's access. An active sibling retains their guardian relationship. Archival is the retention option for a record with operational or financial history.
+
+Attendance uses the Owner's explicit status. Past arrivals and departures remain stored even when the Owner corrects a status. Daily closing and report publication still use the existing confirmation workflow.

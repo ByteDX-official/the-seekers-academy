@@ -1,7 +1,8 @@
+import { subjects } from './subjects'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { ZodError } from 'zod'
-import { auth, loadSession } from './auth'
+import { ActivationError, auth, loadSession } from './auth'
 import { owner } from './owner'
 import { staffAttendance, parentLeave } from './attendance'
 import { schoolDiary } from './school-diary'
@@ -55,6 +56,7 @@ app.use('/api/*',async(c,next)=>{
 })
 app.route('/api/auth',auth)
 app.route('/api/owner',owner)
+app.route('/api/owner',subjects)
 app.route('/api/owner',staffAttendance)
 app.route('/api/owner',academics)
 app.route('/api/owner',schoolDiary)
@@ -72,7 +74,7 @@ app.route('/api/push',push)
 app.route('/api/files',files)
 app.route('/api/public',publicApi)
 const backupTables=['academy_settings','holidays','classes','batches','users','families','guardians','students','guardian_student_links',
-  'diary_templates','student_enrollments','subjects','curriculum_versions','curriculum_units','student_subjects','syllabus_progress','progress_units',
+  'master_subjects','class_subject_assignments','student_lifecycle_intervals','diary_templates','student_enrollments','subjects','curriculum_versions','curriculum_units','student_subjects','syllabus_progress','progress_units',
   'progress_events','revision_events','revision_reminders','exams','teaching_plans','attendance_sessions','attendance_records','leave_requests','learning_activities',
   'activity_recipients','homework_assignments','homework_recipients','homework_checks','daily_reports','report_files','physical_tests','test_results',
   'fee_plans','fee_invoices','payments','payment_allocations','ledger_adjustments','payment_proofs','announcements','announcement_targets',
@@ -100,7 +102,7 @@ app.onError((error,c)=>{
     status===422?'A route parameter is invalid':'The record conflicts with an existing entry or limit'
   if(status===500) console.error('Unexpected API failure',c.req.method,c.req.path.replace(/[a-f0-9-]{24,}/giu,'[id]'))
   const issues=error instanceof ValidationError?error.issues.map(({code,path,message})=>({code,path:path.map(String),message})):undefined
-  return c.json({error:{code:status,message,issues}},status,{'Cache-Control':'private, no-store'})
+  return c.json({error:{code:status,message,issues,diagnostic:error instanceof ActivationError?error.diagnostic:undefined}},status,{'Cache-Control':'private, no-store'})
 })
 export default {
   fetch(request:Request,env:Env,context:ExecutionContext) { return app.fetch(request,env,context) },

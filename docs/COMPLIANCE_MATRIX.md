@@ -6,6 +6,24 @@ Audit of [Master Development Specification v1.0](../The_Seekers_Academy_Codex_Ma
 
 **Evidence abbreviations** — Browser is the [Playwright pilot](../tests/browser/portals.spec.ts). Unit is the [domain and cryptography suite](../tests/domain.test.ts). Business is the [billing/outbox suite](../tests/business.test.ts). Gallery is the [screen index](SCREENSHOTS.md). Inspect identifies code or artifacts examined directly. The [acceptance report](ACCEPTANCE_REPORT.md) records actual execution results.
 
+## Production-compatible follow-up
+
+| Requirement | Status | Evidence and limits |
+| --- | --- | --- |
+| Preserve the existing stack, production secrets, passkeys, devices and data | PASS | Additive migration uses the same tables and bindings. Fictional previous-schema upgrade and existing-cookie test in `tests/business.test.ts`. |
+| Reusable master names, class defaults, copy, search, select, remove or archive | PASS | `worker/subjects.ts`, `src/owner/SubjectCatalogue.tsx` and Playwright class assignment and registration workflows. |
+| Preserve class-specific curricula and historical subject identity | PASS | `0009_catalogue_lifecycle.sql` links the original subject ID. D1 fixture preserves coverage, weights, chapters and exam marks. Ambiguous names are listed for manual mapping. |
+| Student-specific subjects and diary-mode defaults | PASS | Student form preselects exam/combined defaults. Optional subjects and inline master creation preserve earlier registration fields. Diary-only starts unselected. |
+| Responsive screens, long words, touch and layouts | PARTIAL | Playwright viewport sweeps and enlarged-text spot check, comparative screenshots and axe. Physical text scaling, mobile keyboards and installed safe areas need manual device validation. |
+| Temporary pause, archive, restore and sibling security | PASS | Browser asserts paused reads, scoped attendance, fee resumption, revocation, restored eligibility and sibling access. Existing historical records stay with the Owner. |
+| Permanent deletion of unused records | PASS | Recent Owner verification, exact reference and transactional dependency checks. Browser verifies wrong reference, blocked history and successful unused removal. |
+| Simplified one-tap attendance | PASS | Present, Absent, Late and Approved Leave, duplicate protection, legacy timestamp preservation and existing daily close. Old live API modes are rejected. |
+| Cross-device activation reliability and diagnostics | PARTIAL | Same-attempt replay, cookie check, replacement invites and localized embed/browser help verified locally. Physical device reports and actual browser capability still require follow-up. |
+| Native install action and fallback | PASS | Playwright mocked prompt, cancellation and installed states. Local build verifies manifest and asset routes and tests browser guidance. |
+| Real Android, iOS, production HTTPS assets and live push | UNVERIFIED | Local chromium/Workbox integration, offline routing and synthetic delivery evidence. Physical installation and provider outcomes are separate device checks. |
+| Production migration, backup and controlled rollback | PASS | Local Wrangler fresh/upgrade tests. Owner-only PowerShell instructions, encrypted export and Time Travel rollback procedure. |
+| Files, verification and handover | PASS | Acceptance report, before/after gallery, manual checklist and reviewed draft branch. |
+
 ## Final pre-deployment refinement
 
 These rows apply the latest Owner instructions where they supersede the original specification. The older audit below records what was verified for those releases. See the [latest acceptance report](ACCEPTANCE_REPORT.md) for commands, test limits, and release gates.

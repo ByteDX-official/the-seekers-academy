@@ -1,17 +1,17 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { dateOnly, diaryStatus, key, note, pkDate } from '../shared/domain'
-import { db, fail, json, now, uid } from './core'
+import { db, fail, json, now, operationalOn, uid } from './core'
 import type { AppContext } from './core'
 
 export const schoolDiary=new Hono<AppContext>()
 schoolDiary.get('/school-diary',async c=>{
   const day=dateOnly.parse(c.req.query('day')??pkDate())
   const rows=await db(c).all(`SELECT s.id,u.name,e.class_id,cl.name class_name,d.status,d.version,d.remarks,d.subject_id,
-    (s.study_mode IN ('diary','combined')) editable FROM students s JOIN users u ON u.id=s.user_id
-    JOIN student_enrollments e ON e.student_id=s.id AND e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>?)
-    JOIN classes cl ON cl.id=e.class_id LEFT JOIN school_diary d ON d.student_id=s.id AND d.day=?
-    WHERE s.status='active' AND (s.study_mode IN ('diary','combined') OR d.status IS NOT NULL) ORDER BY u.name LIMIT 250`,day,day,day)
+    (${operationalOn('s','?1')} AND s.study_mode IN ('diary','combined')) editable FROM students s JOIN users u ON u.id=s.user_id
+    JOIN student_enrollments e ON e.student_id=s.id AND e.started_on<=?1 AND (e.ended_on IS NULL OR e.ended_on>?1)
+    JOIN classes cl ON cl.id=e.class_id LEFT JOIN school_diary d ON d.student_id=s.id AND d.day=?1
+    WHERE ((${operationalOn('s','?1')} AND s.study_mode IN ('diary','combined')) OR d.status IS NOT NULL) ORDER BY u.name LIMIT 250`,day)
   return c.json({rows})
 })
 schoolDiary.put('/school-diary/:id',async c=>{
@@ -25,7 +25,7 @@ schoolDiary.put('/school-diary/:id',async c=>{
     database.stmt(`INSERT INTO school_diary(student_id,day,status,actor,updated_at,remarks,subject_id)
       SELECT s.id,?,?,?,?,COALESCE(?,''),? FROM students s
       JOIN student_enrollments e ON e.student_id=s.id AND e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>?)
-      WHERE s.id=? AND s.status='active' AND s.study_mode IN ('diary','combined')
+      WHERE s.id=? AND ${operationalOn('s','?1')} AND s.study_mode IN ('diary','combined')
         AND (? IS NULL OR EXISTS(SELECT 1 FROM subjects WHERE id=? AND class_id=e.class_id))
         AND COALESCE((SELECT version FROM school_diary WHERE student_id=s.id AND day=?),0)=?
       ON CONFLICT(student_id,day) DO UPDATE SET status=excluded.status,actor=excluded.actor,
