@@ -1,3 +1,4 @@
+import { readinessLabels, type PushReadiness } from '../../shared/push-readiness'
 import SubjectCatalogue from './SubjectCatalogue'
 import { useTranslation } from 'react-i18next'
 import { Bell, BookOpen, CalendarDays, Download, ExternalLink, KeyRound, Megaphone, Plus, Settings, Shield, Smartphone, Wallet } from 'lucide-react'
@@ -209,7 +210,7 @@ function MarketingPage() {
     </div>)}</div>:<Empty/>}</Panel>
   </div>}</Load>
 }
-type Devices={devices:{id:string;name:string;role:string;label:string;seen_at:number;revoked_at:number|null;installation_id:string|null}[];next:string|null;
+type Devices={devices:{id:string;name:string;role:string;label:string;seen_at:number;revoked_at:number|null;installation_id:string|null;notification_readiness:PushReadiness}[];next:string|null;
   invites:{id:string;name:string;role:string;expires_at:number;consumed_by:string|null;revoked_at:number|null}[]}
 function DevicesPage() {
   const {t,i18n}=useTranslation()
@@ -217,7 +218,7 @@ function DevicesPage() {
   const query=useApi<Devices>('/owner/devices?before='+encodeURIComponent(before))
   return <Load query={query}>{data=><div className="stack"><PageTitle title="Devices & invitations" subtitle="Revoke a lost device or expire an unused link."><Link className="button primary" to="/portal/students">{t("Create invitation")}</Link></PageTitle>
     <Panel title="Device sessions" icon={<Smartphone size={19}/>}>{data.devices.length?<div className="list">{data.devices.map(row=><div className="list-row" key={row.id}>
-      <div className="grow"><strong>{row.name} · {t(row.role==='owner'?'Owner':row.role==='parent'?'Parent':'Student')}</strong><small>{row.label}{row.installation_id?' · '+t('Shared phone'):''}</small><small>{t("Last active")} {asDate(row.seen_at,i18n.language)}</small></div>
+      <div className="grow"><strong>{row.name} · {t(row.role==='owner'?'Owner':row.role==='parent'?'Parent':'Student')}</strong><small>{row.label}{row.installation_id?' · '+t('Shared phone'):''}</small><small>{t("Last active")} {asDate(row.seen_at,i18n.language)}</small><small>{t(readinessLabels[row.notification_readiness])}</small></div>
       <Status value={row.revoked_at?'archived':'active'} label={row.revoked_at?'Revoked':'Active'}/>
       {!row.revoked_at&&<FormDialog title={t('Revoke device for {{name}}',{name:row.name})} label={row.installation_id?'Revoke profile':'Revoke'} outline button="Verify & revoke" save={async()=>{
         await signWithPasskey(true);return api('/owner/devices/'+row.id+'/revoke','POST')

@@ -45,3 +45,7 @@ Stop local dev and preview, back up `.wrangler/state`, then follow the [preservi
 `activation_retries` stores only a digest and linked identifiers for a bounded retry of the same consumed invitation. Old invitation, session, passkey and subscription rows are preserved. Expired retry rows are pruned by the existing scheduled Worker.
 
 Migration 0009 also adds additive database guards that ignore a legacy attempt to create an ineligible recurring invoice or alter attendance during a paused interval. They protect these records if the prior Worker revision is temporarily restored. They leave existing invoice allocations, receipts and historical timestamps available.
+
+## Migration 0010
+
+`device_notification_readiness` links one report to an existing `device_sessions` row. It stores the permission category, last reported time and explicit opt-out. Browser sharing keeps one underlying subscription in `installation_subscriptions` with separate consent through `installation_profiles`. The Owner reads only the derived readiness state. `expired_push_endpoints` stores a short-lived SHA-256 digest after the provider rejects a subscription as expired. Scheduled maintenance purges these digest rows after seven days. Both tables are additive and require no credential or account conversion.

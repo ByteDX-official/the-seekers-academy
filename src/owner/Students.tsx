@@ -1,3 +1,4 @@
+import { readinessLabels } from '../../shared/push-readiness'
 import { AddMasterSubject } from './SubjectCatalogue'
 import { ArrowRight, CirclePlus, Clipboard, QrCode, Upload, UserPlus, Users } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -356,7 +357,7 @@ function Roster({catalogue}:{catalogue:Catalogue}) {
           </select></div>
         {data.students.length?<div className="list">{data.students.map(row=><article key={row.id} className="list-row roster-row">
           <div className="roster-identity"><span className="avatar">{initials(row.name)}</span>
-            <div className="roster-copy"><strong><bdi>{row.name}</bdi></strong><small>{row.class_name} · {row.family}</small><small className="student-reference"><bdi>{row.reference}</bdi></small></div>
+            <div className="roster-copy"><strong><bdi>{row.name}</bdi></strong><small>{row.class_name} · {row.family}</small><small className="student-reference"><bdi>{row.reference}</bdi></small><small>{t(readinessLabels[row.notification_readiness])}</small></div>
             <Status value={row.status}/>
           </div>
           <div className="button-group roster-actions">

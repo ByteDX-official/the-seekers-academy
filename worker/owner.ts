@@ -1,3 +1,4 @@
+import { readinessStatus, studentReadinessSql } from './push-readiness'
 import { saveLegacySubject } from './subjects'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -141,7 +142,7 @@ const student = z.object({
   .refine(s => !s.fee || (s.fee.discount<=s.fee.amount && s.fee.start>=s.effectiveSince),'Check fee dates and discount')
 const rosterSql = `SELECT s.id,s.user_id,s.family_id,s.reference,s.joined_on,s.joined_on effective_since,s.joining_precision,
  CASE WHEN s.joining_precision='exact' THEN COALESCE(s.joining_value,s.joined_on) ELSE s.joining_value END joining_value,s.baseline_on,CASE WHEN s.status='archived' THEN 'archived' WHEN l.kind='inactive' THEN 'inactive' ELSE 'active' END status,l.id lifecycle_id,l.starts_on lifecycle_on,l.reason lifecycle_reason,s.study_mode,s.portal_enabled,u.name,f.name family,
- e.class_id,e.batch_id,cl.name class_name FROM students s JOIN users u ON u.id=s.user_id
+ e.class_id,e.batch_id,cl.name class_name,${studentReadinessSql} notification_readiness FROM students s JOIN users u ON u.id=s.user_id
  JOIN families f ON f.id=s.family_id LEFT JOIN student_enrollments e ON e.student_id=s.id AND e.ended_on IS NULL
  LEFT JOIN classes cl ON cl.id=e.class_id LEFT JOIN student_lifecycle_intervals l ON l.student_id=s.id AND l.ends_on IS NULL`
 owner.get('/students', async c => {
@@ -446,8 +447,9 @@ owner.put('/guardians/:id/links',async c=>{
 })
 owner.get('/devices',async c=>{
   const before=cursor(c)
-  const devices=await db(c).all<{id:string}>(`SELECT d.id,d.label,d.created_at,d.seen_at,d.expires_at,d.revoked_at,u.name,u.role,p.installation_id
-    FROM device_sessions d JOIN users u ON u.id=d.user_id LEFT JOIN installation_profiles p ON p.session_id=d.id WHERE (?='' OR d.id>?) ORDER BY d.id LIMIT 51`,before,before)
+  const devices=await db(c).all<{id:string}>(`SELECT d.id,d.label,d.created_at,d.seen_at,d.expires_at,d.revoked_at,u.name,u.role,p.installation_id,${readinessStatus} notification_readiness
+    FROM device_sessions d JOIN users u ON u.id=d.user_id LEFT JOIN installation_profiles p ON p.session_id=d.id
+    LEFT JOIN device_notification_readiness r ON r.session_id=d.id WHERE (?='' OR d.id>?) ORDER BY d.id LIMIT 51`,before,before)
   const invites=await db(c).all(`SELECT i.id,u.name,i.role,i.expires_at,i.consumed_by,i.revoked_at FROM activation_invites i JOIN users u ON u.id=i.user_id ORDER BY i.created_at DESC LIMIT 50`)
   return c.json({devices:devices.slice(0,50),next:devices.length===51?devices[49].id:null,invites})
 })

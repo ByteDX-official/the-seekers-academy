@@ -442,6 +442,7 @@ html[lang="ur"] .eyebrow { letter-spacing: 0; }
 .install-guide small { display: block; margin-block-start: .35rem; }
 .public-install { margin-block-start: .9rem; }
 .public-install .button { color: var(--navy); background: var(--surface); }
+.public-install .text-button { color: #fff; }
 .installed-note { display: flex; align-items: center; gap: .5rem; }
 .installation-suggestion { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .7rem; padding: 1rem; margin-block-end: 1rem; border-radius: .8rem; border: 1px solid var(--line); background: var(--surface); }
 .access-browser-help summary { min-block-size: 44px; align-content: center; }
@@ -450,3 +451,16 @@ html[lang="ur"] .eyebrow { letter-spacing: 0; }
   .bottom-nav a { min-block-size: 44px; }
   .public-header { padding-block-start: max(12px,env(safe-area-inset-top)); }
 }
+
+.access-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem 1rem; }
+.access-header .brand { white-space: normal; flex: 1 1 11rem; min-inline-size: 0; }
+.access-header .brand img { flex-shrink: 0; }
+.access-header .language-toggle { flex-shrink: 0; max-inline-size: 100%; }
+.install-diagnostics { max-inline-size: 100%; color: var(--navy); background: var(--surface); }
+.install-diagnostics dl { display: grid; gap: .55rem; margin-block: .75rem; }
+.install-diagnostics dt { font-weight: 700; }
+.install-diagnostics dd { margin-inline-start: 0; }
+.install-diagnostics code { white-space: nowrap; }
+.notification-onboarding { display: grid; gap: .55rem; padding: .9rem 1rem; margin-block-end: 1rem; border-radius: .8rem; border: 1px solid var(--line); border-inline-start: .25rem solid var(--yellow, #f9c22e); background: var(--surface); }
+.notification-onboarding h2, .notification-onboarding p { margin: 0; }
+.notification-onboarding .button { min-block-size: 44px; }

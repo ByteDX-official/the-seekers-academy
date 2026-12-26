@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { currentBrowser } from './browser-capabilities'
 import { readDevicePreference, useInstall, writeDevicePreference } from './device'
 import { Alert } from './ui'
+import { useApi } from './api'
+import { InstallDiagnostics } from './InstallDiagnostics'
+import { apkPath } from '../shared/android'
 
 const guidance={
   'embedded':'Open the Academy link in Chrome or Safari using the chat menu. You can also copy the link and paste it in the browser.',
@@ -21,24 +24,35 @@ export function InstallAction({compact=false,showHelp=false}:{compact?:boolean;s
   const [feedback,setFeedback]=useState('')
   const [busy,setBusy]=useState(false)
   const browser=currentBrowser()
+  const [continued,setContinued]=useState(false)
+  const android=/Android/u.test(navigator.userAgent)
+  const release=useApi<{release:{version:string;sha256:string;path:string}|null}>('/public/android-release',android&&state!=='installed')
+  const apk=release.data?.release
   async function start() {
     setBusy(true);setFeedback('')
     const result=await install()
-    if(result!=='installed') {
+    if(result==='accepted') setFeedback('Installation requested. Look for the Academy icon when the browser finishes.')
+    else {
       setHelp(true)
       setFeedback(result==='cancelled'?'Installation cancelled. You can keep using the Academy here.':'The browser did not open an installation prompt.')
     }
     setBusy(false)
   }
-  if(state==='installed') return compact?null:<p className="installed-note" role="status"><Smartphone size={18}/>{t('Academy app installed')}</p>
+  if(state==='installed') return compact?null:<div><p className="installed-note" role="status"><Smartphone size={18}/>{t('Academy app installed')}</p><InstallDiagnostics/></div>
   return <div className={compact?'install-action compact-install':'install-action'}>
     {state==='ready'&&browser!=='embedded'?
       <button type="button" className="button outline" onClick={()=>void start()} disabled={busy}><Download size={18}/>{t('Install Academy App')}</button>:
-      <button type="button" className="button outline" aria-expanded={help} onClick={()=>setHelp(value=>!value)}><Smartphone size={18}/>{t('Installation help')}</button>}
+      <button type="button" className="button outline" aria-expanded={help} onClick={()=>{setContinued(false);setHelp(value=>!value)}}><Smartphone size={18}/>{t('Installation help')}</button>}
     {feedback&&<Alert>{feedback}</Alert>}
+    {!continued&&apk?.path===apkPath&&<div className="stack">
+      <a className="button outline" href={apkPath} download><Download size={18}/>{t('Download Android APK')} · {apk.version}</a>
+      <small>{t('Android may ask you to allow this browser to install the APK. You can turn that permission off again afterwards. Keep Play Protect enabled.')}</small>
+    </div>}
+    {!continued&&<button className="text-button" type="button" onClick={()=>{setContinued(true);setHelp(false);setFeedback('')}}>{t('Continue in browser')}</button>}
+    <InstallDiagnostics/>
     {help&&<div className="install-guide">
       <p>{t(guidance[browser])}</p>
-      <small>{t('After opening the installed app, enable notifications separately from your profile if you want them.')}</small>
+      <small>{t('After opening the app you can choose whether to enable notifications.')}</small>
     </div>}
   </div>
 }

@@ -1,3 +1,4 @@
+import { installRoman, installUrdu } from './locales/installation'
 import { postRoman, postUrdu } from './locales/post-deployment'
 import { readDevicePreference } from './device'
 import i18n from 'i18next'
@@ -122,7 +123,7 @@ const ur: Record<string,string> = {
 }
 const stored=readDevicePreference('academy-language')
 void i18n.use(initReactI18next).init({
-  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements,...newUrdu,...postUrdu}},'ur-Latn':{translation:{...romanUrdu,...newRomanUrdu,...postRoman}}},
+  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements,...newUrdu,...postUrdu,...installUrdu}},'ur-Latn':{translation:{...romanUrdu,...newRomanUrdu,...postRoman,...installRoman}}},
   supportedLngs:['en','ur','ur-Latn'],load:'currentOnly',
   lng:stored==='ur'||stored==='ur-Latn'?stored:'en',fallbackLng:'en',interpolation:{escapeValue:false},keySeparator:false,nsSeparator:false,
 })

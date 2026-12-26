@@ -10,7 +10,7 @@ import type { Env } from '../worker/core'
 import { feeReminders, reconcile } from '../worker/fees'
 import { romanUrdu } from '../src/locales/roman-urdu'
 
-function testDatabase(lastMigration=9) {
+function testDatabase(lastMigration=10) {
   const sql=new DatabaseSync(':memory:')
   for(const file of readdirSync('migrations').filter(file=>file.endsWith('.sql')).sort()) {
     if(Number(file.slice(0,4))<=lastMigration) sql.exec(readFileSync('migrations/'+file,'utf8'))
@@ -305,6 +305,171 @@ describe('leased Web Push provider adapter',()=>{
       expect(sql.prepare(`SELECT event_key,state,r.read_at FROM outbox_jobs j JOIN notifications n ON j.notification_id=n.id
         JOIN notification_recipients r ON r.notification_id=n.id AND r.user_id='parent' ORDER BY event_key`).all())
         .toEqual([{event_key:'announcement:notice:1',state:'skipped',read_at:null},{event_key:'announcement:notice:2',state:'accepted',read_at:null}])
+    } finally {sql.close()}
+  })
+})
+
+describe('device notification onboarding',()=>{
+  it('adds readiness to a populated previous schema without modifying sessions, passkeys or subscriptions',()=>{
+    const {sql}=testDatabase(9)
+    try {
+      sql.exec(`INSERT INTO passkeys(id,user_id,public_key,counter,transports) VALUES('example-key','owner','fictional-key',7,'[]');
+        INSERT INTO device_sessions VALUES('owner-phone','owner-digest','owner','Fictional phone',0,0,9999999999999,9999999999999,NULL,NULL);
+        INSERT INTO device_sessions VALUES('parent-phone','parent-digest','parent','Fictional phone',0,0,9999999999999,9999999999999,NULL,NULL);
+        INSERT INTO push_subscriptions VALUES('example-push','owner-phone','https://fcm.googleapis.com/fcm/send/example','test','test',0);
+        INSERT INTO installations(id,digest,active_session_id,created_at) VALUES('telephone','test-digest','parent-phone',0);
+        INSERT INTO installation_profiles VALUES('parent-phone','telephone',1);
+        INSERT INTO installation_subscriptions VALUES('shared-push','telephone','https://fcm.googleapis.com/fcm/send/shared','test','test',0);`)
+      const prior=['passkeys','device_sessions','push_subscriptions','installation_profiles','installation_subscriptions']
+      const rows=()=>prior.map(table=>sql.prepare('SELECT * FROM '+table+' ORDER BY rowid').all())
+      const before=rows()
+      sql.exec(readFileSync('migrations/0010_notification_readiness.sql','utf8'))
+      expect(rows()).toEqual(before)
+      expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {sql.close()}
+  })
+
+  it('requires current profile consent, deduplicates an installation, reports readiness and repairs expired endpoints',async()=>{
+    const {sql,env}=testDatabase()
+    try {
+      const vapid=pushKeys()
+      Object.assign(env,{APP_ORIGIN:'http://localhost:5173',APP_ENV:'development',PUSH_ENABLED:'true',VAPID_SUBJECT:'mailto:fixture@example.invalid',
+        VAPID_PUBLIC_KEY:vapid.publicKey,VAPID_PRIVATE_KEY:vapid.privateKey})
+      const expires=Date.now()+1_800_000
+      const phone='p'.repeat(43), owner='o'.repeat(43), child='c'.repeat(43)
+      const addSession=sql.prepare("INSERT INTO device_sessions VALUES(?,?,?,'Fictional phone',0,0,?,?,NULL,NULL)")
+      for(const [id,role,credential] of [['parent-session','parent',phone],['student-session','student',child],['owner-session','owner',owner]]) {
+        addSession.run(id,await digest(credential),role,expires,expires)
+      }
+      sql.prepare("INSERT INTO installations(id,digest,active_session_id,created_at) VALUES('phone',?,'student-session',0)").run(await digest(phone))
+      sql.exec("INSERT INTO installation_profiles VALUES('student-session','phone',0),('parent-session','phone',0)")
+      const request=async(path:string,role:string|null,method='GET',data?:unknown)=>{
+        // Reset unrelated per-account rate buckets in this fixture for sequential API assertions.
+        sql.exec('DELETE FROM rate_limits')
+        const headers=new Headers({Origin:env.APP_ORIGIN,'Content-Type':'application/json'})
+        if(role==='owner') headers.set('Cookie','academy-local='+owner)
+        if(role&&role!=='owner') {
+          headers.set('Cookie','academy-device='+phone)
+          headers.set('X-Academy-Profile',role+'-session')
+        }
+        return worker.fetch(new Request(env.APP_ORIGIN+'/api'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data)}),env,{} as ExecutionContext)
+      }
+      const config=()=>request('/push/config','student').then(response=>response.json())
+      expect((await request('/push/config',null)).status).toBe(401)
+      expect(await config()).toMatchObject({enabled:true,subscribed:false,requiresProfileConsent:true})
+      expect((await request('/push/readiness','parent','PUT',{permission:'granted'})).status).toBe(409)
+      expect((await request('/push/readiness','student','PUT',{permission:'granted'})).status).toBe(200)
+      const studentStatus=async()=>{
+        const response=await request('/owner/devices','owner')
+        expect(response.status).toBe(200)
+        const data=await response.json() as {devices:{id:string;notification_readiness:string}[]}
+        return data.devices.find(device=>device.id==='student-session')?.notification_readiness
+      }
+      expect(await studentStatus()).toBe('missing')
+      const endpoint='https://fcm.googleapis.com/fcm/send/fictional-device'
+      const keys={p256dh:pushKeys().publicKey,auth:b64(randomBytes(16))}
+      const register=(role:string,manual:boolean,target=endpoint)=>request('/push/subscription',role,'PUT',{endpoint:target,keys,manual})
+      expect((await register('student',false)).status).toBe(409)
+      expect((await register('student',true)).status).toBe(200)
+      expect(await studentStatus()).toBe('subscribed')
+      expect(await config()).toMatchObject({subscribed:true,requiresProfileConsent:false,endpointDigest:await digest(endpoint)})
+      sql.exec("UPDATE installations SET active_session_id='parent-session'")
+      expect((await register('parent',false)).status).toBe(409)
+      expect((await register('parent',true)).status).toBe(200)
+      expect(sql.prepare('SELECT count(*) total FROM installation_subscriptions').get()).toEqual({total:1})
+      expect((await request('/push/subscription','parent','DELETE')).status).toBe(200)
+      sql.exec("UPDATE installations SET active_session_id='student-session'")
+      expect(await config()).toMatchObject({subscribed:true})
+      await env.DB.batch(alert(env,{eventKey:'test-failure',kind:'test',title:'Test',body:'Fixture',
+        path:'/portal/updates',audience:'self',userId:'student'}))
+      await runOutbox(env,vi.fn<typeof fetch>().mockResolvedValue(new Response(null,{status:410})))
+      expect(await studentStatus()).toBe('missing')
+      const expired=await register('student',false)
+      expect(expired.status).toBe(409)
+      expect(await expired.json()).toMatchObject({error:{diagnostic:'PUSH-EXPIRED'}})
+      expect((await register('student',false,endpoint+'-renewed')).status).toBe(200)
+      expect(await studentStatus()).toBe('subscribed')
+    } finally {sql.close()}
+  })
+})
+
+describe('public Android release and association',()=>{
+  it('serves only a matching staged production release and rejects SPA fallback and direct descriptor access',async()=>{
+    const {academyOrigin,academyPackage,apkPath,assetLinksPath,releaseDescriptor}=await import('../shared/android')
+    const {androidResponse}=await import('../worker/android')
+    const certificate='A1:'.repeat(31)+'A1'
+    const release={packageId:academyPackage,version:'1.0.0',versionCode:1,sha256:'c'.repeat(64),certificate,size:3}
+    let staged=true
+    const assets={fetch(request:Request) {
+      const path=new URL(request.url).pathname
+      if(path===releaseDescriptor) return Promise.resolve(Response.json(release))
+      if(staged&&path===apkPath) return Promise.resolve(new Response(request.method==='HEAD'?null:new Uint8Array([1,2,3]),{
+        headers:{'Content-Type':'application/octet-stream','Content-Length':'3'},
+      }))
+      return Promise.resolve(new Response('<html/>',{headers:{'Content-Type':'text/html'}}))
+    }} as Fetcher
+    const open=(path:string,origin=academyOrigin)=>androidResponse(new Request(origin+path),assets,origin)
+    const association=await open(assetLinksPath)
+    expect(association?.status).toBe(200)
+    expect(association?.headers.get('Content-Type')).toContain('application/json')
+    expect(await association?.json()).toEqual([{relation:['delegate_permission/common.handle_all_urls'],
+      target:{namespace:'android_app',package_name:academyPackage,sha256_cert_fingerprints:[certificate]}}])
+    const download=await open(apkPath)
+    expect(download?.headers.get('Content-Disposition')).toBe('attachment; filename="seekers-academy.apk"')
+    expect(Array.from(new Uint8Array(await download!.arrayBuffer()))).toEqual([1,2,3])
+    expect(await (await open('/api/public/android-release'))?.json()).toMatchObject({release:{path:apkPath}})
+    expect((await open(assetLinksPath,'http://localhost:5173'))?.status).toBe(404)
+    expect((await open(releaseDescriptor))?.status).toBe(404)
+    staged=false
+    expect((await open(assetLinksPath))?.status).toBe(404)
+    expect(await (await open('/api/public/android-release'))?.json()).toEqual({release:null})
+  })
+})
+
+describe('subscription repair races',()=>{
+  it('retains a replacement endpoint when the older in-flight delivery expires',async()=>{
+    const {sql,env}=testDatabase()
+    try {
+      const vapid=pushKeys()
+      Object.assign(env,{PUSH_ENABLED:'true',VAPID_SUBJECT:'mailto:fixture@example.invalid',
+        VAPID_PUBLIC_KEY:vapid.publicKey,VAPID_PRIVATE_KEY:vapid.privateKey})
+      const end=Date.now()+300000
+      sql.prepare("INSERT INTO device_sessions VALUES('device','digest','parent','Fictional phone',0,0,?,?,NULL,NULL)").run(end,end)
+      const endpoint='https://fcm.googleapis.com/fcm/send/fictional-obsolete'
+      const replacement='https://fcm.googleapis.com/fcm/send/fictional-replacement'
+      sql.prepare("INSERT INTO push_subscriptions VALUES('sub','device',?,?,?,0)").run(endpoint,pushKeys().publicKey,b64(randomBytes(16)))
+      await env.DB.batch(alert(env,{eventKey:'repair-race',kind:'test',title:'Test',body:'Fixture',
+        path:'/portal/updates',audience:'self',userId:'parent'}))
+      await runOutbox(env,async()=>{
+        sql.prepare("UPDATE push_subscriptions SET endpoint=? WHERE id='sub'").run(replacement)
+        return new Response(null,{status:410})
+      })
+      expect(sql.prepare("SELECT endpoint FROM push_subscriptions WHERE id='sub'").get()).toEqual({endpoint:replacement})
+      expect(sql.prepare('SELECT digest FROM expired_push_endpoints').get()).toEqual({digest:await digest(endpoint)})
+    } finally {sql.close()}
+  })
+
+  it('restores an expired legacy subscription only for a new session of the same account',async()=>{
+    const {sql,env}=testDatabase()
+    try {
+      Object.assign(env,{APP_ORIGIN:'http://localhost:5173',APP_ENV:'development',PUSH_ENABLED:'true'})
+      const end=Date.now()+300000
+      const parent='p'.repeat(43), student='s'.repeat(43)
+      const add=sql.prepare("INSERT INTO device_sessions VALUES(?,?,?,'Fictional phone',0,0,?,?,NULL,NULL)")
+      add.run('old','old-digest','parent',0,0)
+      add.run('current-parent',await digest(parent),'parent',end,end)
+      add.run('current-other',await digest(student),'student',end,end)
+      const endpoint='https://fcm.googleapis.com/fcm/send/fictional-obsolete'
+      const keys={p256dh:pushKeys().publicKey,auth:b64(randomBytes(16))}
+      sql.prepare("INSERT INTO push_subscriptions VALUES('sub','old',?,?,?,0)").run(endpoint,keys.p256dh,keys.auth)
+      const register=(cookie:string)=>worker.fetch(new Request(env.APP_ORIGIN+'/api/push/subscription',{
+        method:'PUT',headers:{Origin:env.APP_ORIGIN,Cookie:'academy-local='+cookie,'Content-Type':'application/json'},
+        body:JSON.stringify({endpoint,keys,manual:false}),
+      }),env,{} as ExecutionContext)
+      expect((await register(student)).status).toBe(409)
+      expect((await register(parent)).status).toBe(200)
+      expect(sql.prepare('SELECT session_id,endpoint FROM push_subscriptions').all()).toEqual([{session_id:'current-parent',endpoint}])
+      expect(sql.prepare("SELECT count(*) total FROM push_subscriptions WHERE id='sub'").get()).toEqual({total:0})
     } finally {sql.close()}
   })
 })

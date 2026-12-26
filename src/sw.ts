@@ -5,7 +5,7 @@ import { notificationBadge, notificationClickPath, notificationIcon, pushMessage
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<string|{url:string;revision:string|null}> }
 precacheAndRoute(self.__WB_MANIFEST)
 cleanupOutdatedCaches()
-registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'),{denylist:[/^\/api(?:\/|$)/u]}))
+registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'),{denylist:[/^\/(?:api|icons|\.well-known|downloads)(?:\/|$)/u,/^\/(?:manifest\.webmanifest|pwa-init\.js|sw\.js)$/u]}))
 self.addEventListener('message',event=>{if(event.data?.type==='SKIP_WAITING') void self.skipWaiting()})
 self.addEventListener('push',event=>{
   let notice:unknown

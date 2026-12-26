@@ -24,10 +24,10 @@ npm.cmd run dev
 
 ### Update an existing checkout
 
-Stop the running dev or preview process with **Ctrl+C**. Run these commands in your existing checkout. They back up local D1 before applying migration 0009. Use the same checkout and the same `http://localhost:5173` origin to retain your passkey, session and records. The upgrade uses your existing `.dev.vars` and VAPID keys. Keep the backup in an encrypted location.
+Stop the running dev or preview process with **Ctrl+C**. Run these commands in your existing checkout. They back up local D1 before applying reviewed migrations through 0010. Use the same checkout and the same `http://localhost:5173` origin to retain your passkey, session and records. The upgrade uses your existing `.dev.vars` and VAPID keys. Keep the backup in an encrypted location.
 
 ```powershell
-$academyBackup = Join-Path (Get-Location) ('backups\before-0009-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$academyBackup = Join-Path (Get-Location) ('backups\before-0010-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 if (Test-Path -LiteralPath .\.wrangler\state -PathType Container) {
     New-Item -ItemType Directory -Force $academyBackup -ErrorAction Stop | Out-Null
     Copy-Item -LiteralPath .\.wrangler\state -Destination (Join-Path $academyBackup 'd1-state') -Recurse -ErrorAction Stop
@@ -71,9 +71,15 @@ The Parent home shows announcements, a child selector where applicable, attendan
 
 Use the [manual acceptance checklist](docs/PRE_DEPLOYMENT_CHECKLIST.md) for a complete laptop review, including language and family isolation.
 
+### Installation and notifications
+
+Open **Installation diagnostics** when an Android browser offers no installation option. Share its copied report with the Academy. The report includes the manifest, icon and service worker checks plus the build and browser version. For a verified Android release, use **Download Android APK** from the Academy itself. An owner can build and sign the optional fallback using the [PowerShell Android guide](docs/ANDROID_RELEASE.md). The browser remains available throughout.
+
+After activation and when reopening a portal, the app checks notification permission. **Enable notifications** opens the permission dialog from a tap, then waits for the Academy server to confirm registration. Use **Not now** to dismiss the suggestion. Profile or Owner Settings can enable it later. A shared phone keeps permission for each authorized profile separately.
+
 ## Production update
 
-Use the [existing-production PowerShell runbook](docs/PRODUCTION_0009_UPDATE.md) to back up the current database, apply only the reviewed additive migration, and deploy to the existing Worker after approval. It uses a separate worktree to preserve local production settings. The [device checklist](docs/DEVICE_TESTING.md) covers activation, installed sessions and Web Push.
+Use the [existing-production PowerShell runbook](docs/PRODUCTION_0010_UPDATE.md) to back up the current database, apply only the reviewed additive migration, and deploy to the existing Worker after approval. It uses a separate worktree to preserve local production settings. The [device checklist](docs/DEVICE_TESTING.md) covers activation, installed sessions and Web Push.
 
 ### Optional fictional demo
 

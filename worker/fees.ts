@@ -284,6 +284,7 @@ export async function runScheduled(env:Env,scheduledTime=Date.now()) {
   const at=now()
   await database.batch([
     database.stmt('DELETE FROM rate_limits WHERE key IN (SELECT key FROM rate_limits WHERE expires_at<? LIMIT 100)',at),
+    database.stmt('DELETE FROM expired_push_endpoints WHERE digest IN (SELECT digest FROM expired_push_endpoints WHERE expires_at<? LIMIT 100)',at),
     database.stmt('DELETE FROM activation_retries WHERE invite_id IN (SELECT invite_id FROM activation_retries WHERE expires_at<? LIMIT 100)',at),
     database.stmt('DELETE FROM auth_challenges WHERE id IN (SELECT id FROM auth_challenges WHERE expires_at<? LIMIT 100)',at),
     database.stmt('DELETE FROM maintenance_state WHERE created_at<?',at-7*86_400_000),

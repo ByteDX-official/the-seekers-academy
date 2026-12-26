@@ -1,3 +1,4 @@
+import { androidResponse } from './android'
 import { subjects } from './subjects'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -105,7 +106,9 @@ app.onError((error,c)=>{
   return c.json({error:{code:status,message,issues,diagnostic:error instanceof ActivationError?error.diagnostic:undefined}},status,{'Cache-Control':'private, no-store'})
 })
 export default {
-  fetch(request:Request,env:Env,context:ExecutionContext) { return app.fetch(request,env,context) },
+  async fetch(request:Request,env:Env,context:ExecutionContext) {
+    return await androidResponse(request,env.ASSETS,env.APP_ORIGIN)??app.fetch(request,env,context)
+  },
   scheduled(controller:ScheduledController,env:Env,context:ExecutionContext) {
     context.waitUntil(runScheduled(env,controller.scheduledTime))
   },

@@ -59,3 +59,10 @@ Published community materials can be opened by all signed-in users. Private atta
 - `POST /api/auth/activate` accepts an optional random client attempt identifier and returns `{ok,scope}`. Safe diagnostics are exposed as `error.diagnostic`. A retry requires the exact invitation and original attempt. `POST /api/owner/invites` supports `replace:true` to cancel earlier unused links without revoking prior sessions.
 
 `DELETE /api/owner/classes/:id/subjects/:master` retires an optional or default class assignment for new enrollments. The class subject ID and all academic references remain intact.
+
+## Installability and device notification readiness
+
+- `GET /api/public/android-release` returns `{ release: null }` until a production APK is staged. A published response includes version, SHA-256, size and the fixed Academy download path. `GET /.well-known/assetlinks.json` returns the Android association for the staged signer. Both the association and `/downloads/academy.apk` return a JSON 404 without a staged release.
+- `GET /api/push/config` returns browser registration support, the VAPID public key when configured, readiness for the current profile, whether explicit profile consent is needed, and the endpoint digest for an already-associated subscription.
+- `PUT /api/push/readiness` reports `default`, `granted`, `denied`, `unsupported` or `unknown` for the authenticated device session. All profile writes use the existing shared-device scope check.
+- `PUT /api/push/subscription` keeps its standard Web Push payload. The optional `manual` field defaults to true for existing clients. Automatic repair sends false. A provider-invalidated endpoint returns HTTP 409 with diagnostic `PUSH-EXPIRED`. `DELETE /api/push/subscription` opts out the active profile and preserves the shared subscription for any other consenting profile.

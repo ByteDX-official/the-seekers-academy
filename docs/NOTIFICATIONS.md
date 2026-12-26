@@ -20,3 +20,9 @@ The manifest uses the Academy’s 192 px, 512 px and maskable icons. iOS uses th
 The Owner records verified payments and authorized leave directly. Old proof and leave entries remain reviewable, and historical decisions still issue the corresponding family update. Collection and leave submission from the Parent app were retired in this release.
 
 [Web Push API](https://developer.mozilla.org/en-US/docs/Web/API/Push_API) · [Web Push on iOS and iPadOS](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+
+## Onboarding and readiness
+
+On portal open, focus and reconnect, the app checks the browser permission and tries to restore a previously granted, eligible subscription. A direct tap requests permission when needed. On shared devices, each new profile must agree separately. An existing profile can later disable push from its settings without removing the other profiles' access. In-app notifications are available in every permission state.
+
+Owner roster and device statuses report recent browser permission plus the presence of an authorized server subscription. A status becomes unknown after 30 days without a check or after session expiry. Permission checks are written only when the state changes or the last check is at least six hours old. A provider 404 or 410 invalidates that endpoint and retains only its digest for seven days so an eligible active client can renew. Configured endpoint keys and lock-screen content follow the existing push rules. Readiness confirms registration only.

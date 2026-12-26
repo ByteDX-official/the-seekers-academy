@@ -1,3 +1,4 @@
+import { NotificationControls } from './NotificationSetup'
 import { Bell, BookOpen, CalendarDays, ClipboardCheck, Clock3, GraduationCap, MessageCircle, ReceiptText, Share2, Smartphone, Wallet } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
@@ -108,30 +109,14 @@ function Fees({child}:{child:Child}) {
     </div>)}</div>:<Empty/>}</Panel>
   </div>}</Load>
 }
-const decodeKey=(value:string)=>Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')),char=>char.charCodeAt(0))
 export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
   const {t}=useTranslation()
   const {lite,setLite}=useLite()
-  const push=useApi<{enabled:boolean;publicKey:string|null;sharedDevice:boolean}>('/push/config')
   const [note,setNote]=useState('')
   const [error,setError]=useState('')
   async function act(action:()=>Promise<unknown>,success:string) {
     setError('');setNote('')
     try { await action();setNote(success) } catch(error) {setError(error instanceof Error?error.message:'The request could not be completed')}
-  }
-  async function enable() {
-    if(!('Notification' in window)||!('PushManager' in window)||!navigator.serviceWorker) throw new Error('Push is unavailable in this browser. On iPhone, open the installed Home Screen app.')
-    if(!push.data?.publicKey) throw new Error('Push is disabled. Your in-app updates are available.')
-    const registration=await navigator.serviceWorker.getRegistration()
-    if(!registration?.active) throw new Error('Open the built local preview or install the app first.')
-    const permission=await Notification.requestPermission()
-    if(permission!=='granted') throw new Error('Notifications were not allowed. Change the permission in your browser settings to try again.')
-    const existing=await registration.pushManager.getSubscription()
-    const publicKey=decodeKey(push.data.publicKey)
-    const oldKey=existing?.options.applicationServerKey
-    if(existing && oldKey && new Uint8Array(oldKey).some((byte,index)=>byte!==publicKey[index])) await existing.unsubscribe()
-    const subscription=await registration.pushManager.getSubscription()??await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:publicKey})
-    await api('/push/subscription','PUT',subscription.toJSON())
   }
   return <div className="two-column"><Panel title="Language">
     <ActionForm button="Save preferences" save={f=>api('/auth/preferences','PATCH',{language:val(f,'language'),promotional:check(f,'promotional')})}>
@@ -150,11 +135,7 @@ export function DeviceOptions({user,contact}:{user:Account;contact?:string}) {
     </div>
   </Panel><Panel title="Device notifications" icon={<Bell size={19}/>}>
     <div className="stack inner">
-      {push.data?.enabled===false&&<p>{t("Push is disabled. Your in-app updates are available.")}</p>}
-      <button className="button outline" disabled={!push.data?.enabled} onClick={()=>void act(enable,'Push enabled for this device.')}>{t('Enable notifications')}</button>
-      <button className="button outline" onClick={()=>void act(async()=>{
-        await api('/push/subscription','DELETE')
-      },'Push disabled for this device.')}>{t('Disable notifications')}</button>
+      <NotificationControls/>
       <button className="button outline" onClick={()=>void act(async()=>{await api('/push/test','POST');await invalidate()},'Check the Updates tab for your test alert.')}>{t('Send test alert')}</button>
       {note&&<Alert>{t(note)}</Alert>}{error&&<Alert error>{t(error)}</Alert>}
     </div>

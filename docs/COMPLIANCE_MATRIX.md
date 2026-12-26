@@ -6,6 +6,20 @@ Audit of [Master Development Specification v1.0](../The_Seekers_Academy_Codex_Ma
 
 **Evidence abbreviations** — Browser is the [Playwright pilot](../tests/browser/portals.spec.ts). Unit is the [domain and cryptography suite](../tests/domain.test.ts). Business is the [billing/outbox suite](../tests/business.test.ts). Gallery is the [screen index](SCREENSHOTS.md). Inspect identifies code or artifacts examined directly. The [acceptance report](ACCEPTANCE_REPORT.md) records actual execution results.
 
+## Installability and notification follow-up
+
+| Requirement | Status | Evidence and limits |
+| --- | --- | --- |
+| Early install event, SPA retention, existing identity and asset integrity | PASS | `public/pwa-init.js`, `src/InstallDiagnostics.tsx`, built Chromium manifest and icon checks and root service worker. |
+| Private copied diagnostics, browser-controlled explanations and narrow activation header | PASS | Allowlisted fields, copy tests, 320 px viewport and localization checks in Playwright. |
+| Signed Android fallback and conditional download | PASS | Bubblewrap, signed pilot and stable-ID local fixture, APK signature and actual Worker asset checks. The public option requires the Owner's signed release. |
+| Production Digital Asset Links, affected-device installation and TWA behavior | UNVERIFIED | Local release association and byte-for-byte download verified. Live production assets, Android device verification, passkey and cookie-provider behavior need the device checklist. |
+| Localized post-activation and returning-device onboarding | PASS | `NotificationSetup.tsx`, English, Urdu and Roman Urdu labels, Playwright capability and permission states, backend confirmation before success. |
+| Readiness monitoring, shared device consent and expired subscription recovery | PASS | 0010, Owner devices and roster, Worker tests with real permission-report and subscription routes. |
+| Additive upgrade preserving accounts and existing subscriptions | PASS | Fresh local Wrangler D1 and previous-schema fixtures with passkeys, sessions and shared subscription rows. |
+| Live notification delivery and APK notification permissions on hardware | UNVERIFIED | Synthetic browser and provider tests. Device delivery and Chrome's notification delegation need real Android and iOS. |
+| Production safety | PASS | No deployment, remote migration, signing key in Git, merge or paid integration. |
+
 ## Production-compatible follow-up
 
 | Requirement | Status | Evidence and limits |

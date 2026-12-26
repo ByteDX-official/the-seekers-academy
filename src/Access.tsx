@@ -121,7 +121,7 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
   }
 
   return <div className="access-layout">
-    <div className="access-main"><div className="row-between"><Brand/><LanguagePicker/></div><main className="access-card">
+    <div className="access-main"><div className="access-header"><Brand/><LanguagePicker/></div><main className="access-card">
       <span className="feature-icon gold">{mode==='activate'?<Smartphone size={25}/>:<Fingerprint size={25}/>}</span>
       <h1>{t(heading)}</h1>
       {recovery?<div className="stack"><Alert>{t('Save this one-time recovery code securely offline. It replaces access if you lose your owner passkey.')}</Alert>

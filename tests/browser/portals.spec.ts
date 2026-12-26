@@ -1,7 +1,8 @@
+import { createHash, randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { expect, test } from '@playwright/test'
+import { chromium, expect, test } from '@playwright/test'
 import type { APIRequestContext, BrowserContext, Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { addDays, pkDate } from '../../shared/domain'
@@ -1062,4 +1063,178 @@ test('installation offers native prompting, safe browser guidance and an install
   await standalone.goto('/access')
   await expect(standalone.getByRole('button',{name:'Installation help'})).toHaveCount(0)
   await installed.close()
+})
+
+test('the head captures native installation before React and diagnostics are safe across entry routes',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  await page.setViewportSize({width:320,height:800})
+  await page.route('**/pwa-init.js',async route=>{
+    const response=await route.fetch()
+    const substitution=`
+      if (document.getElementById('root')) throw new Error('Install bootstrap ran after document head');
+      const earlyInstall = new Event('beforeinstallprompt', {cancelable:true});
+      Object.defineProperty(earlyInstall, 'prompt', {value:async()=>({outcome:'accepted'})});
+      window.dispatchEvent(earlyInstall);
+    `
+    await route.fulfill({response,body:(await response.text())+substitution})
+  })
+  await page.goto('/activate#fictional-diagnostic-invitation')
+  const selector=page.locator('.access-header select')
+  await expect(selector).toBeVisible()
+  await expect(page.locator('.access-header .brand')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Install Academy App'})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320)
+  await page.getByText('Installation diagnostics',{exact:true}).click()
+  await expect(page.getByText('Available with expected settings')).toBeVisible()
+  await expect(page.getByText('192, 512 and maskable PNG verified')).toBeVisible()
+  await expect(page.getByText('Received',{exact:true})).toBeVisible()
+  await expect(page.getByText('Yes',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'Copy diagnostics'}).click()
+  const report=await page.evaluate(()=>navigator.clipboard.readText())
+  expect(report).toContain('Native installation event: Received')
+  expect(report).not.toMatch(/fictional-diagnostic|localhost|academy-local|Cookie/iu)
+  await axe(page)
+  await shot(page,'activation-install-diagnostics-mobile')
+  await selector.selectOption('ur')
+  await expect(page.locator('html')).toHaveAttribute('dir','rtl')
+  await expect(page.locator('.access-header .brand')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320)
+  await selector.selectOption('ur-Latn')
+  await expect(page.locator('html')).toHaveAttribute('dir','ltr')
+  await expect(page.getByText('App installation ki jaanch')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320)
+  await shot(page,'activation-diagnostics-roman-urdu-mobile')
+  await selector.selectOption('en')
+  await page.setViewportSize({width:1440,height:1000})
+  await shot(page,'activation-install-diagnostics-desktop')
+  await page.locator('.access-header .brand').click()
+  await expect(page.getByRole('button',{name:'Install Academy App'})).toBeVisible()
+  await page.getByRole('button',{name:'Install Academy App'}).click()
+  await expect(page.getByText(/Installation requested/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'Installation help'})).toBeVisible()
+  await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')))
+  await expect(page.getByRole('button',{name:'Installation help'})).toHaveCount(0)
+  for(const path of ['/','/access','/activate','/portal']) {
+    const document=await page.request.get(path,{headers:{Accept:'text/html'}})
+    expect(document.status(),path).toBe(200)
+    expect(await document.text()).toContain('<link rel="manifest" href="/manifest.webmanifest">')
+  }
+  const manifest=await page.request.get('/manifest.webmanifest',{maxRedirects:0})
+  expect(manifest.status()).toBe(200)
+  expect(manifest.headers()['content-type']).toMatch(/application\/manifest\+json/iu)
+  expect(await manifest.json()).toMatchObject({id:'/',scope:'/',start_url:'/portal',display:'standalone'})
+  await expect.poll(()=>page.evaluate(async()=>{
+    const registration=await navigator.serviceWorker.getRegistration('/')
+    return registration?.active?.scriptURL
+  })).toBe(origin+'/sw.js')
+  // Standard Playwright contexts are private browsing. A clean regular Chromium profile
+  // allows the browser's own installability check to run past its incognito gate.
+  const profileDir=mkdtempSync(process.env.ACADEMY_TEST_STATE+'/chrome-install-')
+  const regular=await chromium.launchPersistentContext(profileDir,{executablePath:process.env.ACADEMY_CHROMIUM||undefined})
+  try {
+    const installedCheck=regular.pages()[0]
+    await installedCheck.goto(origin+'/access')
+    await expect.poll(()=>installedCheck.evaluate(async()=>Boolean((await navigator.serviceWorker.getRegistration('/'))?.active))).toBe(true)
+    const cdp=await regular.newCDPSession(installedCheck)
+    expect((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors).toEqual([])
+    await cdp.detach()
+  } finally { await regular.close() }
+  for(const path of ['/.well-known/assetlinks.json','/downloads/academy.apk','/downloads/academy-release.json']) {
+    const response=await page.request.get(path,{headers:{Accept:'text/html'},maxRedirects:0})
+    expect(response.status(),path).toBe(404)
+    expect(response.headers()['content-type']).toContain('application/json')
+  }
+  const release=await page.request.get('/api/public/android-release')
+  expect(await release.json()).toEqual({release:null})
+})
+
+test('notification onboarding follows real activation and handles default, granted, blocked and unsupported browser states',async({browser})=>{
+  // Device APIs and provider registration responses are simulated. Authentication uses local Wrangler/D1.
+  const invitation=randomBytes(32).toString('base64url')
+  const hash=createHash('sha256').update(invitation).digest('base64url')
+  fixtureSql(`INSERT INTO users(id,role,name,language,created_at) VALUES('push-student-user','student','Example Learner','en',0);
+    INSERT INTO families VALUES('push-family','Example Family');
+    INSERT INTO students(id,user_id,family_id,reference,joined_on,status) VALUES('push-student','push-student-user','push-family','EXAMPLE-PUSH','${day}','active');
+    INSERT INTO activation_invites VALUES('push-invite','${hash}','push-student-user','student',${Date.now()+1_800_000},NULL,NULL,0);
+    DELETE FROM rate_limits;`)
+  const context=await browser.newContext({baseURL:origin,viewport:{width:390,height:844}})
+  await context.addInitScript(()=>{
+    const saved=sessionStorage.getItem('test-permission') as NotificationPermission|null
+    let permission:NotificationPermission=saved??'default'
+    let subscribed=false
+    const subscription={
+      endpoint:'https://fcm.googleapis.com/fcm/send/fixture-only',
+      options:{applicationServerKey:null},expirationTime:null,
+      toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/fixture-only',keys:{p256dh:'fixture',auth:'fixture'}}),
+    }
+    Object.defineProperty(Notification,'permission',{configurable:true,get:()=>permission})
+    Notification.requestPermission=async()=>{
+      sessionStorage.setItem('test-permissions-tapped',String(Number(sessionStorage.getItem('test-permissions-tapped')??0)+1))
+      permission='granted'
+      sessionStorage.setItem('test-permission','granted')
+      return permission
+    }
+    if(sessionStorage.getItem('test-unsupported')==='1') {
+      delete (window as Partial<Window & typeof globalThis>).PushManager
+      return
+    }
+    Object.defineProperty(ServiceWorkerRegistration.prototype,'pushManager',{configurable:true,get:()=>({
+      getSubscription:async()=>subscribed?subscription:null,
+      subscribe:async()=>{subscribed=true;return subscription},
+    })})
+  })
+  let confirmed=false
+  let holdFirstRegistration:()=>void=()=>{}
+  const firstRegistration=new Promise<void>(resolve=>{holdFirstRegistration=resolve})
+  const writes:boolean[]=[]
+  const reported:string[]=[]
+  await context.route('**/api/push/config',async route=>route.fulfill({json:{enabled:true,publicKey:'AQID',subscribed:confirmed,
+    optedOut:false,sharedDevice:false,requiresProfileConsent:false,endpointDigest:null}}))
+  await context.route('**/api/push/readiness',async route=>{
+    reported.push(route.request().postDataJSON().permission)
+    await route.fulfill({json:{ok:true}})
+  })
+  await context.route('**/api/push/subscription',async route=>{
+    writes.push(route.request().postDataJSON().manual)
+    if(writes.length===1) {
+      await firstRegistration
+      await route.fulfill({status:409,json:{error:{message:'Temporary fixture failure'}}})
+      return
+    }
+    confirmed=true
+    await route.fulfill({json:{ok:true}})
+  })
+  const page=await context.newPage()
+  await activate(page,origin+'/activate#'+invitation)
+  const card=page.getByRole('region',{name:'Stay Connected with Your Academy'})
+  await expect(card).toBeVisible()
+  await expect.poll(()=>reported.includes('default')).toBe(true)
+  expect(await page.evaluate(()=>sessionStorage.getItem('test-permissions-tapped'))).toBeNull()
+  await axe(page)
+  await shot(page,'notification-onboarding-mobile')
+  await card.getByRole('button',{name:'Enable notifications'}).click()
+  await expect.poll(()=>writes.length).toBe(1)
+  await expect(card.getByText('Notifications are enabled for this profile.')).toHaveCount(0)
+  holdFirstRegistration()
+  await expect(card.getByRole('alert')).toContainText('Could not enable notifications')
+  await card.getByRole('button',{name:'Enable notifications'}).click()
+  await expect(card.getByText('Notifications are enabled for this profile.')).toBeVisible()
+  expect(writes).toEqual([true,true])
+  expect(await page.evaluate(()=>sessionStorage.getItem('test-permissions-tapped'))).toBe('1')
+  await page.reload()
+  await expect.poll(()=>writes).toEqual([true,true,false])
+  await expect(card).toHaveCount(0)
+  expect(await page.evaluate(()=>sessionStorage.getItem('test-permissions-tapped'))).toBe('1')
+  await page.evaluate(()=>sessionStorage.setItem('test-permission','denied'))
+  await page.reload()
+  await expect(card.getByText(/allow notifications/)).toBeVisible()
+  await expect(card.getByRole('button',{name:'Enable notifications'})).toHaveCount(0)
+  await card.getByRole('button',{name:'Not now'}).click()
+  await page.reload()
+  await expect(card).toHaveCount(0)
+  await expect.poll(()=>reported.includes('denied')).toBe(true)
+  await page.evaluate(()=>sessionStorage.setItem('test-unsupported','1'))
+  await page.reload()
+  await expect.poll(()=>reported.includes('unsupported')).toBe(true)
+  await context.close()
 })

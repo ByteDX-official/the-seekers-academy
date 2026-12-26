@@ -163,3 +163,13 @@ vite.config.ts.timestamp-*
 backups/
 test-results/
 playwright-report/
+
+# Owner-staged Android releases and signing material
+/public/downloads/
+/android/.local/
+/wrangler.release.jsonc
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12

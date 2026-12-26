@@ -1,5 +1,25 @@
 # Acceptance report
 
+## Installability, Android fallback and notification onboarding
+
+The earlier listener lived in a React component. Events sent before hydration could be missed and component lifetime could discard an available prompt. The new document-head bootstrap captures and retains the event through SPA navigation. The manifest uses its existing identity, scope and start URL. Manifest requests bypass the precache and have explicit JSON and revalidation headers. The activation header wraps its language selector below the Academy name when space is limited. The previously tracked mobile screenshot reproduces the truncated brand name.
+
+| Area | Verification |
+| --- | --- |
+| PWA and install diagnostics | Browser tests cover a prompt emitted from the head, navigation, native acceptance and cancellation, installed mode, safe copy, the built manifest and icon files, and root service worker activation. A regular Chromium profile reported zero installability errors through DevTools. Browser hints cover Android Chrome, Samsung Internet, embedded browsers and iPhone Safari. |
+| Android build | Bubblewrap produced a signed 1.0.0 pilot with package `pk.bytedx.seekersacademy.pilot`. Android SDK tooling verified the v2/v3 signature, package, launcher and notification permission. A private stable-ID fixture passed signature staging. The real local Worker served byte-identical signed APK, the matching Digital Asset Links certificate, and the release descriptor. The same route returns JSON 404 when unstaged. |
+| Permission onboarding | Local browser tests cover real D1 activation with simulated permission, failure before server confirmation, one-tap acceptance, automatic repair after reopen, denial, dismissal and unsupported capability. Worker tests exercise active-profile permission, missing/ready state, one shared subscription, independent opt-out and 410 renewal. Existing push tests cover scoped and privacy-safe in-app and service-worker behavior. |
+| Upgrade | Migration 0010 is additive. Fresh local D1 applies it with the previous migrations. A private local Wrangler 0009→0010 upgrade preserved all 14 fixture records including passkeys, guardians, shared profiles, device sessions and both subscription types. SQLite integrity and foreign-key checks were clean. |
+| Production boundary | The workspace proxy rejected anonymous production asset probes before reaching the origin. No new production screenshots were available in the workspace. The build and signatures were verified locally. Production was outside test execution. |
+
+The pilot is suitable for package installation and browser launch checks. An Owner-signed release and a live HTTPS association are still required for verified full-screen TWA and Android App Links. Actual browser eligibility on the affected phones, Chrome Custom Tabs and managed-device restrictions, iPhone Home Screen installation, physical passkeys or session sharing through the TWA provider, and live Web Push still need the [device checklist](DEVICE_TESTING.md#installation-and-notification-follow-up). Chromium automated prompt tests simulate the event because the browser manages actual menu availability and engagement. Early capture resolves an application-side fault. It cannot establish why a specific phone's menu lacks installation.
+
+TypeScript checking, ESLint, the production build and 20 Vitest tests passed. Five Playwright scenarios passed. The browser suite includes the three portal journeys, accessibility checks, localized activation, Android and iOS installation guidance, onboarding, and synthetic service-worker notification delivery.
+
+The checked-in captures show fictional records only. [Before activation header](screenshots/public-activate-mobile.png), [after on mobile](screenshots/installability/activation-install-diagnostics-mobile.png), [after on desktop](screenshots/installability/activation-install-diagnostics-desktop.png), [Roman Urdu on mobile](screenshots/installability/activation-diagnostics-roman-urdu-mobile.png) and [notification onboarding](screenshots/installability/notification-onboarding-mobile.png).
+
+Use the [production upgrade and rollback runbook](PRODUCTION_0010_UPDATE.md) and [Owner Android build and signing guide](ANDROID_RELEASE.md). APK staging and signing outputs remain outside Git history.
+
 ## Production-compatible improvement after 533c0e2
 
 The deployed revision was reproduced in local Wrangler using fictional fixtures. The mobile problem was visible there. The student action buttons, avatar and status shared a shrinking flex row with the student name. Global emergency text wrapping then broke names and references into fragments. The syllabus area had the same contention between subject details and editing controls. The refinement gives the identity and result their own row or column, keeps actions separate at narrow widths, and preserves normal word breaks and touch targets.

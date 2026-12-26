@@ -37,3 +37,10 @@
 - Migration 0009 preserves original class subject IDs, names and all historical data. Class defaults and optional subjects link to a normalized master catalogue. Ambiguous legacy entries remain for Owner review.
 - Lifecycle intervals distinguish pause from withdrawal. Keep relationships and balance history during a pause. Resume billing prospectively at the regular anchor. Archive retained records; only verified unused entries qualify for deletion.
 - Attendance is explicit one-tap marking. The legacy live controls are retired and their past timestamps remain intact. Family activation retries bind one in-memory attempt to its original credentials. PWA installation has a native prompt when available and browser-specific help otherwise.
+
+## Installability, Android and notification readiness
+
+- The head bootstrap captures the native installation event before React. It retains the event across in-app navigation. Keep the existing manifest identity, start URL and origin. Diagnostics contain structured checks and browser-reported versions, without active route, credentials or student data.
+- The Android build uses Bubblewrap with the same web application and dedicated package `pk.bytedx.seekersacademy`. The public download and JSON association are gated on signed, verified release staging. A pilot belongs to a separate package. Keep the production signing key Owner-held and all APK outputs outside Git.
+- Migration 0010 adds session-scoped push readiness and short-lived endpoint digests for provider-invalidated subscriptions. Existing subscriptions, VAPID credentials, sign-ins and passkeys remain in place. A shared phone keeps one subscription and separate profile consent. Granting browser permission and confirming server registration are distinct from receiving a notification.
+- See [Android release](docs/ANDROID_RELEASE.md), [physical devices](docs/DEVICE_TESTING.md) and [acceptance](docs/ACCEPTANCE_REPORT.md) for release evidence and remaining hardware checks.

@@ -1,3 +1,4 @@
+import { NotificationOnboarding, NotificationProvider } from './NotificationSetup'
 import { InstallationSuggestion } from './Install'
 import { writeDevicePreference } from './device'
 import { copy } from './i18n'
@@ -39,7 +40,7 @@ const relativeNav=[
   {path:'/portal/updates',name:'Updates',icon:Bell},
   {path:'/portal/profile',name:'Profile',icon:Settings},
 ]
-function Shell({user}:{user:Account}) {
+function Shell({user,scope}:{user:Account;scope:string}) {
   const {t,i18n}=useTranslation()
   const navigate=useNavigate()
   const location=useLocation()
@@ -66,7 +67,7 @@ function Shell({user}:{user:Account}) {
       navigate('/',{replace:true})
     } catch (error) { setSignoutError(error instanceof Error?error.message:'Could not sign out') }
   }
-  return <div className="app-shell">
+  return <NotificationProvider scope={scope}><div className="app-shell">
     <a href="#content" className="skip-link">{t('Skip to content')}</a>
     <aside className="sidebar">
       <div className="sidebar-brand"><Brand/></div>
@@ -88,14 +89,14 @@ function Shell({user}:{user:Account}) {
           </DialogBox>}
         </div>
       </header>
-      <main id="content" className="content" tabIndex={-1}><InstallationSuggestion activated={Boolean(location.state?.justActivated)}/><Outlet/></main>
+      <main id="content" className="content" tabIndex={-1}><NotificationOnboarding scope={scope} activated={Boolean(location.state?.justActivated)}/><InstallationSuggestion activated={Boolean(location.state?.justActivated)}/><Outlet/></main>
     </div>
     <nav className="bottom-nav" aria-label={t('Academy workspace')}>{navLinks}</nav>
-  </div>
+  </div></NotificationProvider>
 }
 function Protected() {
   const session=useAccount()
-  return <Load query={session}>{data=>data.user?<Shell key={data.scope} user={data.user}/>:<Navigate to={data.sharedDevice?'/profiles':'/access'} replace/>}</Load>
+  return <Load query={session}>{data=>data.user?<Shell key={data.scope} user={data.user} scope={data.scope??data.user.id}/>:<Navigate to={data.sharedDevice?'/profiles':'/access'} replace/>}</Load>
 }
 function Portal() {
   const session=useAccount()

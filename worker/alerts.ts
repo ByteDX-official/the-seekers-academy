@@ -1,3 +1,5 @@
+import { notificationPermissions } from '../shared/push-readiness'
+import { pushConfig } from './push-readiness'
 import { buildPushPayload } from '@block65/webcrypto-web-push'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -155,8 +157,10 @@ export async function runOutbox(env:Env, send:typeof fetch=fetch) {
         status=result.status
         state=result.ok?'accepted':(status===429 || status>=500)?'queued':'failed'
         if (status===404 || status===410) await database.batch([
-          database.stmt('DELETE FROM push_subscriptions WHERE id=?',job.subscription_id),
-          database.stmt('DELETE FROM installation_subscriptions WHERE id=?',job.subscription_id),
+          database.stmt('DELETE FROM push_subscriptions WHERE id=? AND endpoint=?',job.subscription_id,sub.endpoint),
+          database.stmt('DELETE FROM installation_subscriptions WHERE id=? AND endpoint=?',job.subscription_id,sub.endpoint),
+          database.stmt(`INSERT INTO expired_push_endpoints VALUES(?,?) ON CONFLICT(digest)
+            DO UPDATE SET expires_at=excluded.expires_at`,await digest(sub.endpoint),now()+604800000),
         ])
       } catch { state='queued' }
       if(state==='queued' && job.attempts>=5) state='failed'
@@ -220,42 +224,71 @@ alerts.post('/open',async c=>{
 })
 export const push=new Hono<AppContext>()
 push.use('*',async(c,next)=>{requireRole(c,'owner','parent','student');await next()})
-push.get('/config',c=>c.json({enabled:c.env.PUSH_ENABLED==='true' && Boolean(c.env.VAPID_PUBLIC_KEY),publicKey:c.env.PUSH_ENABLED==='true'?c.env.VAPID_PUBLIC_KEY:null,sharedDevice:Boolean(c.get('installation'))}))
+push.get('/config',pushConfig)
+push.put('/readiness',async c=>{
+  const {permission}=await json(c,z.object({permission:z.enum(notificationPermissions)}))
+  const checked=now()
+  await db(c).run(`INSERT INTO device_notification_readiness(session_id,permission,checked_at) VALUES(?,?,?)
+    ON CONFLICT(session_id) DO UPDATE SET permission=excluded.permission,checked_at=excluded.checked_at
+    WHERE device_notification_readiness.permission<>excluded.permission OR device_notification_readiness.checked_at<excluded.checked_at-21600000`,
+    c.get('session').sessionId,permission,checked)
+  return c.json({ok:true})
+})
 push.put('/subscription',async c=>{
   if(c.env.PUSH_ENABLED!=='true') fail(409,'Push is disabled. Your in-app updates are available.')
   const data=await json(c,z.object({endpoint:z.string().max(2048).refine(trustedEndpoint,'Unsupported push provider'),
-    keys:z.object({p256dh:z.string().regex(/^B[A-Za-z0-9_-]{86}$/u),auth:z.string().regex(/^[A-Za-z0-9_-]{22}$/u)})}))
+    keys:z.object({p256dh:z.string().regex(/^B[A-Za-z0-9_-]{86}$/u),auth:z.string().regex(/^[A-Za-z0-9_-]{22}$/u)}),
+    manual:z.boolean().default(true)}))
   try { await crypto.subtle.importKey('raw',from64(data.keys.p256dh),{name:'ECDH',namedCurve:'P-256'},false,[]) }
   catch { fail(422,'Invalid subscription key') }
+  const database=db(c)
+  if(await database.one('SELECT 1 FROM expired_push_endpoints WHERE digest=? AND expires_at>?',await digest(data.endpoint),now())) {
+    return c.json({error:{code:409,message:'Browser push subscription expired',diagnostic:'PUSH-EXPIRED'}},409)
+  }
+  const active=c.get('session').sessionId
   const device=c.get('installation')
-  if(device) {
-    const result=await db(c).batch([
-      db(c).stmt(`INSERT INTO installation_subscriptions
-        SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM push_subscriptions WHERE endpoint=?)
-        ON CONFLICT(installation_id) DO UPDATE SET endpoint=excluded.endpoint,p256dh=excluded.p256dh,auth=excluded.auth`,
-        uid(),device,data.endpoint,data.keys.p256dh,data.keys.auth,now(),data.endpoint),
-      db(c).stmt(`UPDATE installation_profiles SET push_enabled=1 WHERE session_id=?
-        AND EXISTS(SELECT 1 FROM installation_subscriptions WHERE installation_id=? AND endpoint=?)`,
-        c.get('session').sessionId,device,data.endpoint),
-    ])
-    if(!result[0].meta.changes) return fail(409,'This push subscription belongs to another browser profile.')
-    return c.json({ok:true})
-  }
-  if(await db(c).one('SELECT id FROM installation_subscriptions WHERE endpoint=?',data.endpoint)) {
-    return fail(409,'This push subscription belongs to another browser profile.')
-  }
-  await db(c).batch([
-    db(c).stmt('DELETE FROM push_subscriptions WHERE session_id=? AND endpoint<>?',c.get('session').sessionId,data.endpoint),
-    db(c).stmt(`INSERT INTO push_subscriptions VALUES(?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
-      id=CASE WHEN push_subscriptions.session_id=excluded.session_id THEN push_subscriptions.id ELSE excluded.id END,
-      session_id=excluded.session_id,p256dh=excluded.p256dh,auth=excluded.auth,created_at=excluded.created_at`,
-      uid(),c.get('session').sessionId,data.endpoint,data.keys.p256dh,data.keys.auth,now()),
-  ])
+  const time=now()
+  const noOptout=`(?=1 OR NOT EXISTS(SELECT 1 FROM device_notification_readiness WHERE session_id=? AND opted_out=1))`
+  const saved=device?`EXISTS(SELECT 1 FROM installation_profiles ip JOIN installation_subscriptions sub ON sub.installation_id=ip.installation_id
+    WHERE ip.session_id=? AND ip.push_enabled=1 AND sub.endpoint=?)`:
+    `EXISTS(SELECT 1 FROM push_subscriptions WHERE session_id=? AND endpoint=?)`
+  const writes:D1PreparedStatement[]=device?[
+    database.stmt(`INSERT INTO installation_subscriptions
+      SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM push_subscriptions WHERE endpoint=?)
+        AND NOT EXISTS(SELECT 1 FROM installation_subscriptions WHERE endpoint=? AND installation_id<>?)
+        AND ${noOptout} AND EXISTS(SELECT 1 FROM installation_profiles WHERE session_id=? AND (push_enabled=1 OR ?=1))
+      ON CONFLICT(installation_id) DO UPDATE SET endpoint=excluded.endpoint,p256dh=excluded.p256dh,auth=excluded.auth`,
+      uid(),device,data.endpoint,data.keys.p256dh,data.keys.auth,time,data.endpoint,data.endpoint,device,Number(data.manual),active,active,Number(data.manual)),
+    database.stmt(`UPDATE installation_profiles SET push_enabled=1 WHERE session_id=? AND changes()>0`,active),
+  ]:[
+    database.stmt(`INSERT INTO push_subscriptions
+      SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM installation_subscriptions WHERE endpoint=?) AND ${noOptout}
+      ON CONFLICT(endpoint) DO UPDATE SET
+        id=CASE WHEN push_subscriptions.session_id=excluded.session_id THEN push_subscriptions.id ELSE excluded.id END,
+        session_id=excluded.session_id,p256dh=excluded.p256dh,auth=excluded.auth,created_at=excluded.created_at
+      WHERE push_subscriptions.session_id=excluded.session_id OR EXISTS(
+        SELECT 1 FROM device_sessions old JOIN device_sessions current ON current.id=excluded.session_id AND current.user_id=old.user_id
+        WHERE old.id=push_subscriptions.session_id AND (old.revoked_at IS NOT NULL OR old.idle_until<=? OR old.expires_at<=?))`,
+      uid(),active,data.endpoint,data.keys.p256dh,data.keys.auth,time,data.endpoint,Number(data.manual),active,time,time),
+    database.stmt('DELETE FROM push_subscriptions WHERE session_id=? AND endpoint<>? AND changes()>0',active,data.endpoint),
+  ]
+  writes.push(database.stmt(`INSERT INTO device_notification_readiness
+    SELECT ?,'granted',?,0 WHERE ${saved} AND ${noOptout}
+    ON CONFLICT(session_id) DO UPDATE SET permission='granted',checked_at=excluded.checked_at,opted_out=0`,
+    active,time,active,data.endpoint,Number(data.manual),active))
+  const results=await database.batch(writes)
+  if(!results[0].meta.changes) return fail(409,'This profile cannot use that push subscription.')
   return c.json({ok:true})
 })
 push.delete('/subscription',async c=>{
-  if(c.get('installation')) await db(c).run('UPDATE installation_profiles SET push_enabled=0 WHERE session_id=?',c.get('session').sessionId)
-  else await db(c).run('DELETE FROM push_subscriptions WHERE session_id=?',c.get('session').sessionId)
+  const active=c.get('session').sessionId
+  const database=db(c)
+  await database.batch([
+    c.get('installation')?database.stmt('UPDATE installation_profiles SET push_enabled=0 WHERE session_id=?',active):
+      database.stmt('DELETE FROM push_subscriptions WHERE session_id=?',active),
+    database.stmt(`INSERT INTO device_notification_readiness VALUES(?,'unknown',?,1)
+      ON CONFLICT(session_id) DO UPDATE SET opted_out=1`,active,now()),
+  ])
   return c.json({ok:true})
 })
 push.post('/test',async c=>{
