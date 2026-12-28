@@ -102,7 +102,17 @@ public final class UpdateActivity extends Activity {
         update = button(content, R.string.update_now, this::takeAction);
         proceed = button(content, R.string.update_open, this::leave);
         button(content, R.string.update_browser, ()->{
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BuildIdentity.ORIGIN + "/")));
+            Uri home = Uri.parse(BuildIdentity.ORIGIN + "/");
+            String browser = BrowserLaunch.externalBrowser(this, null, home);
+            if (browser != null) {
+                try {
+                    startActivity(BrowserLaunch.browsable(home).setPackage(browser));
+                    return;
+                } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                    android.util.Log.w(BrowserLaunch.TAG, "Browser unavailable from update settings");
+                }
+            }
+            startActivity(new Intent(this, BrowserUnavailableActivity.class));
         });
         button(content, R.string.update_language, this::language);
         render();

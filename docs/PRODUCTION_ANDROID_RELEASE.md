@@ -32,6 +32,8 @@ For later worktrees, the same operation is available through [Prepare-AcademyRel
 
 ## Build the first official signed APK
 
+The official 1.0.0 signing identity already exists. For the 1.0.1 startup repair, follow the [in-place hotfix steps](ANDROID_STARTUP_HOTFIX.md#sign-and-test-the-repair-locally) with that key. The first-release commands are retained for reference.
+
 Install a free JDK 21, Android SDK Command-line Tools, SDK Platform 36 and Build Tools 36.0.0. The signing key belongs in a separate encrypted Owner directory. The first-release helper creates it only when explicitly requested and only at a new path. It prompts for the password through JDK/Android signing tools. Use a private console and keep the password in an access-controlled password manager.
 
 ```powershell
@@ -58,7 +60,7 @@ For a new APK, increase the version code and pass the previous **published** des
 ```powershell
 $previous = (Resolve-Path -LiteralPath (Read-Host 'Previous published academy-release.json')).Path
 $out = Join-Path (Split-Path -Parent $new) ('academy-android-2-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-.\scripts\Build-AcademyAndroid.ps1 -BuildRoot $out -JavaHome $jdk -AndroidHome $sdk -Keystore $key -PreviousDescriptor $previous -VersionCode 2 -Version '1.1.0' -Notes 'Describe the native changes.'
+.\scripts\Build-AcademyAndroid.ps1 -BuildRoot $out -JavaHome $jdk -AndroidHome $sdk -Keystore $key -PreviousDescriptor $previous -VersionCode 2 -Version '1.0.1' -Notes 'Fix Android startup and keep the Academy portal open.'
 ```
 
 Optional is the default. Add `-Policy mandatory -MinimumVersionCode 2` only when the reviewed release genuinely requires minimum code 2. Devices already at or above the minimum remain eligible to continue. Use a new APK build only for Android-wrapper changes.

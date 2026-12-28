@@ -1,6 +1,6 @@
 # Android updates and signed releases
 
-The Academy uses the same authenticated website in its PWA and its Trusted Web Activity. A Worker deployment changes web features independently of Android. The official direct APK is `pk.bytedx.seekersacademy` with version name `1.0.0`, version code `1`, minimum Android API 24, target SDK 36 and start URL `https://the-seekers-academy.bytedx-official.workers.dev/portal`. The project generator uses Bubblewrap with JDK 21. Windows instructions are in the [release runbook](PRODUCTION_ANDROID_RELEASE.md).
+The Academy uses the same authenticated website in its PWA and its Trusted Web Activity. A Worker deployment changes web features independently of Android. The official direct APK is `pk.bytedx.seekersacademy` with hotfix version name `1.0.1`, version code `2`, minimum Android API 24, target SDK 36 and start URL `https://the-seekers-academy.bytedx-official.workers.dev/portal`. The project generator uses Bubblewrap with JDK 21. Windows instructions are in the [release runbook](PRODUCTION_ANDROID_RELEASE.md). For the 1.0.0 startup incident and in-place device checks, use the [startup hotfix guide](ANDROID_STARTUP_HOTFIX.md).
 
 ## Web updates
 

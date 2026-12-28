@@ -50,3 +50,10 @@
 - This update starts after Owner-deployed 2272a2d6b2d3 and migration 0010. It adds no schema changes. Permanent APK signing stays with the Owner on Windows.
 - The Bubblewrap updater uses Android's package-manager version and certificate, device-wide preferences, Android jobs and OS installation consent. The Play variant has no direct installer. A web-only release must restage the last verified APK and descriptor so App Links remain available.
 - The web worker coordinates safe activation with open tabs. Keep one-time invite screens, active mutations and unsaved work protected. Time presentation uses Karachi wall time and leaves stored values unchanged. The icon generator centers the artwork from the original Academy mark.
+
+
+## Android 1.0.1 startup repair
+
+- Browser Helper 2.8.0 restarted the private v1.0.0 activity with NEW_TASK. A data-less second instance then exited through the duplicate guard while the first was still counted.
+- Use one exported gateway for both Android channels and pass NEW_TASK on the first, explicit handoff to Browser Helper. Keep the gateway separate from the browser task. Package-visible external browsers are required for web dispatch or fallback.
+- The next direct release is 1.0.1, version code 2, with the existing Owner-held signing identity. See the startup hotfix runbook for on-device verification.

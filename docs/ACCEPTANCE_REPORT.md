@@ -1,5 +1,17 @@
 # Acceptance report
 
+## Android 1.0.1 startup hotfix
+
+The confirmed cause was the direct APK's data-less handoff to Browser Helper without NEW_TASK. In 2.8.0 the helper copied the very same component with NEW_TASK, and the second instance finished because the first was still counted. The shipping sequence exited before provider discovery. The fix performs the first handoff explicitly with the required task flag and guards final dispatch to an external browser. The package identity, Academy origin and existing signing-key requirement remain in place.
+
+| Local check | Result |
+| --- | --- |
+| Android 13 lifecycle and generated manifest | Seven Robolectric tests passed using Browser Helper 2.8.0 and the generated direct project. They reproduced the original double-finish sequence and covered the corrected cold, warm and repeated launches, App Links, trusted-intent extras, missing browser and update settings. |
+| Android output | Built direct APK 1.0.1 (code 2) and Play AAB. The direct fixture was aligned, signed with an isolated test key and verified with v2/v3 signatures. The same test identity passed signer-continuity checks across 1.0.0 and 1.0.1. The signed hotfix fixture is 1,484,789 bytes. The Play manifest excludes the direct installer and update service. |
+| Existing tests | TypeScript, ESLint, the web build, 24 Vitest tests, seven Playwright scenarios and 27 Java updater assertions passed. |
+
+The updated APK has not been run on physical Android. The [startup hotfix guide](ANDROID_STARTUP_HOTFIX.md) contains the exact Windows steps to sign and install 1.0.1 in place with the existing permanent key and the Samsung Android 13 checks. Production data, the database schema and Cloudflare deployment were outside this verification.
+
 ## Android release, web updates and presentation
 
 The update builds from the Owner's deployed 2272a2d6b2d3. No new migration is required. The production data, Worker, D1 binding and credentials were outside development and verification.
