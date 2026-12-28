@@ -73,13 +73,13 @@ Use the [manual acceptance checklist](docs/PRE_DEPLOYMENT_CHECKLIST.md) for a co
 
 ### Installation and notifications
 
-Open **Installation diagnostics** when an Android browser offers no installation option. Share its copied report with the Academy. The report includes the manifest, icon and service worker checks plus the build and browser version. For a verified Android release, use **Download Android APK** from the Academy itself. An owner can build and sign the optional fallback using the [PowerShell Android guide](docs/ANDROID_RELEASE.md). The browser remains available throughout.
+Open **Installation diagnostics** when an Android browser offers no installation option. Share its copied report with the Academy. The report includes the manifest, icon and service worker checks plus the build and browser version. For a verified Android release, use **Download Android APK** from the Academy itself. An owner can build and sign the optional fallback using the [PowerShell Android guide](docs/PRODUCTION_ANDROID_RELEASE.md). The browser remains available throughout.
 
 After activation and when reopening a portal, the app checks notification permission. **Enable notifications** opens the permission dialog from a tap, then waits for the Academy server to confirm registration. Use **Not now** to dismiss the suggestion. Profile or Owner Settings can enable it later. A shared phone keeps permission for each authorized profile separately.
 
 ## Production update
 
-Use the [existing-production PowerShell runbook](docs/PRODUCTION_0010_UPDATE.md) to back up the current database, apply only the reviewed additive migration, and deploy to the existing Worker after approval. It uses a separate worktree to preserve local production settings. The [device checklist](docs/DEVICE_TESTING.md) covers activation, installed sessions and Web Push.
+Use the [existing-production PowerShell runbook](docs/PRODUCTION_ANDROID_RELEASE.md) to build or reuse the signed APK, verify the approved assets and deploy to the existing Worker after approval. This update adds no migration. It uses a separate worktree to preserve local production settings. The [device checklist](docs/DEVICE_TESTING.md) covers activation, installed sessions and Web Push.
 
 ### Optional fictional demo
 

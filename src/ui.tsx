@@ -1,3 +1,4 @@
+import { beginWebOperation, markWebFormSaved } from './web-update-safety'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowDownToLine, CircleAlert, Inbox, X, ChevronRight } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
@@ -18,7 +19,7 @@ export const asMoney=(paisa:number)=>new Intl.NumberFormat('en-PK',{style:'curre
 export const asDate=(date:string|number,language='en',options?:Intl.DateTimeFormatOptions)=>new Intl.DateTimeFormat(language==='ur'?'ur-PK':'en-GB',{
   timeZone:'Asia/Karachi',day:'numeric',month:'short',year:'numeric',...options,
 }).format(typeof date==='string'?new Date(date+'T12:00:00Z'):date)
-export const asTime=(at:number)=>new Intl.DateTimeFormat('en-PK',{timeZone:'Asia/Karachi',hour:'numeric',minute:'2-digit'}).format(at)
+export { displayInstant as asTime } from '../shared/time-display'
 export function joiningLabel(history:{joining_precision:JoiningPrecision;joining_value:string|null},t:TFunction,language:string) {
   const value=history.joining_value
   if(!value||history.joining_precision==='unknown') return t('Joining date unknown')
@@ -118,18 +119,21 @@ export function ActionForm({children,save,onSave,button='Save',invalidateData=tr
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if(submitting.current) return
-    const form=new FormData(event.currentTarget)
+    const element=event.currentTarget
+    const form=new FormData(element)
+    const finish=beginWebOperation()
     submitting.current=true
     setState({pending:true,error:'',saved:false})
     try {
       await save(form)
       if(invalidateData) await invalidate()
       setState({pending:false,error:'',saved:true})
+      markWebFormSaved(element)
       onSave?.()
     } catch(error) {
       setState({pending:false,error:error instanceof Error?error.message:'The request could not be completed',saved:false})
       if(error instanceof ApiError && error.status===401) void invalidate()
-    } finally {submitting.current=false}
+    } finally {submitting.current=false;finish()}
   }
   return <form onSubmit={event=>void submit(event)} className={'stack form '+className}>
     {children}{state.error&&<Alert error>{t(state.error)}</Alert>}{state.saved&&<span role="status" className="saved">{t('Saved')}</span>}

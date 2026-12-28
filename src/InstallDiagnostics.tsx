@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { displayMode } from './device'
 
-declare const __ACADEMY_BUILD__:string
+import { webVersion } from '../shared/build'
 type Check={label:string;value:string;code?:string}
 const unknown='Unknown'
 function deviceInfo() {
@@ -78,7 +78,7 @@ async function gather():Promise<Check[]> {
   const controller=new AbortController()
   const timer=setTimeout(()=>controller.abort(),6_000)
   const [manifest,worker]=await Promise.all([manifestChecks(controller.signal),serviceWorkerCheck()]).finally(()=>clearTimeout(timer))
-  return [{label:'Application build',value:__ACADEMY_BUILD__},{label:'Browser',value:browser},{label:'Operating system',value:os},
+  return [{label:'Application build',value:webVersion},{label:'Browser',value:browser},{label:'Operating system',value:os},
     {label:'Secure context',value:isSecureContext?'Yes':'No',code:isSecureContext?undefined:'PWA-01'},
     {label:'Display mode',value:displayMode()},...manifest,worker,
     {label:'Native installation event',value:window.academyInstall?.received()?'Received':'Browser has not offered a prompt',

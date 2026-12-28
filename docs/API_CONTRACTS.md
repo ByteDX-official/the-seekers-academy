@@ -66,3 +66,7 @@ Published community materials can be opened by all signed-in users. Private atta
 - `GET /api/push/config` returns browser registration support, the VAPID public key when configured, readiness for the current profile, whether explicit profile consent is needed, and the endpoint digest for an already-associated subscription.
 - `PUT /api/push/readiness` reports `default`, `granted`, `denied`, `unsupported` or `unknown` for the authenticated device session. All profile writes use the existing shared-device scope check.
 - `PUT /api/push/subscription` keeps its standard Web Push payload. The optional `manual` field defaults to true for existing clients. Automatic repair sends false. A provider-invalidated endpoint returns HTTP 409 with diagnostic `PUSH-EXPIRED`. `DELETE /api/push/subscription` opts out the active profile and preserves the shared subscription for any other consenting profile.
+
+## Web and native release versions
+
+The public web-release endpoint reports the Worker build revision. The Android release endpoint returns a null release until the signed APK is available. A published direct release includes package ID, version name and code, minimum version code, channel, publish date, byte size, SHA-256, signer fingerprint, fixed download path, notes, availability, verification and policy. The wrapper determines its own installed version locally. Owner Settings can read the release metadata.

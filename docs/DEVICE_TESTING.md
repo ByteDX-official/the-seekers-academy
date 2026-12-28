@@ -30,3 +30,17 @@ Use a fictional account on an approved test origin where applicable. For a deplo
 7. On Android PWA, Android APK and iPhone Home Screen, send a real privacy-safe notification from a separate device. Check app/site permission, lock-screen presentation, actual delivery, tapping and in-app history. Repeat while briefly offline and after reconnecting. Test Owner passkeys in the regular browser and separately on the TWA provider if needed. Compare sessions only within the same device browser provider/profile.
 
 A build or synthetic push event verifies application code. Device push, Android trust, WebAuthn support and the affected phones' browser eligibility each need direct observation.
+
+## Android release and update device checklist
+
+Use a signed test pair with the same test signer and version codes 1 and 2 on an approved test origin or isolated emulator. Use fictional data for photos and screenshots.
+
+1. Open the 1.0.0 wrapper and verify that Android shows code 1. The first release offers no update to itself. Open **Application Updates** via the launcher shortcut. Check English, Urdu RTL, Roman Urdu, and accessible controls. Reopen after changing preferences and confirm profile switching leaves the device-level preferences intact.
+2. Activate fictional Parent and Student profiles and switch between them. Repeat after installing an in-place update. Confirm web authentication, saved language, invitations and notification deep links.
+3. Offer a newer optional APK on an approved isolated origin. Check launch and foreground return, Wi-Fi reconnect, progress, notification and interrupted download retry. On cellular verify website access, Wi-Fi-only auto download waiting, and consent before a manual download.
+4. Disable automatic downloads and postpone one version. Check that the same offer stays dismissed. Tap **Check for updates** and **Install update**. Cancel installation, then retry. Test Android's per-source installation permission with Play Protect enabled. Verify that the version changes only after success.
+5. Test limited storage, unavailable metadata, missing APK, checksum mismatch and a different signing certificate. Verify retry and ordinary app access. Test below a mandatory minimum with a verified package, then withdraw the release and verify recovery. Repeat in airplane mode and in the ordinary PWA.
+6. Open multiple web tabs. Leave an active fee, attendance, admission or settings operation in one tab and deploy a compatible test web revision. Check that the update waits for the work to finish. Verify offline shell behavior afterwards.
+7. On actual Android, test full-screen Digital Asset Links, shared Chrome storage, Android installer behavior, notifications and passkeys. Compare square, circular and rounded launcher masks. On iPhone, check installation, the Home Screen icon and live Web Push.
+
+Cloud build checks and host simulations do not establish physical installation, background scheduling, actual Android Package Installer confirmation or live push delivery.

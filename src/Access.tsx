@@ -1,3 +1,4 @@
+import { beginWebOperation } from './web-update-safety'
 import { LanguagePicker } from './Language'
 import { ArrowRight, Fingerprint, KeyRound, Smartphone } from 'lucide-react'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
@@ -74,6 +75,7 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
   const heading={setup:'Set up owner access',access:'Welcome to your portal',activate:'Activate your device',recover:'Recover owner access'}[mode]
   async function submit(data:z.infer<typeof formSchema>) {
     if(locked.current) return
+    const finish=beginWebOperation()
     locked.current=true
     setError('');setDiagnostic('')
     setBusy(true)
@@ -112,7 +114,7 @@ export default function Access({mode}:{mode:'setup'|'access'|'activate'|'recover
       setDiagnostic(code)
       setError(i18n.language==='en'||i18n.exists(message)?message:mode==='activate'?'Unable to continue':'Passkey could not be used. Try again.')
     }
-    finally { locked.current=false;setBusy(false) }
+    finally { locked.current=false;setBusy(false);finish() }
   }
   const entered=watch('invite')
   let helpToken=invitation

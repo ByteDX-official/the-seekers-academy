@@ -1238,3 +1238,68 @@ test('notification onboarding follows real activation and handles default, grant
   await expect.poll(()=>reported.includes('unsupported')).toBe(true)
   await context.close()
 })
+
+test('release presentation keeps Karachi time and excludes native controls in a browser',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/academy')
+  await expect(page.getByText('Academy hours')).toBeVisible()
+  const time=page.getByText(/\d{1,2}:\d{2} [AP]M – \d{1,2}:\d{2} [AP]M/u)
+  await expect(time).toBeVisible()
+  await expect(page.getByRole('button',{name:'Check for updates'})).toHaveCount(0)
+  await shot(page,'public-12-hour-mobile')
+  await page.getByRole('combobox').selectOption('ur')
+  await expect(page.locator('html')).toHaveAttribute('dir','rtl')
+  await expect(page.getByText('اکیڈمی کے اوقات')).toBeVisible()
+  await page.getByRole('combobox').selectOption('ur-Latn')
+  await expect(page.locator('html')).toHaveAttribute('dir','ltr')
+  await expect(page.getByText('Academy ke auqaat')).toBeVisible()
+  const website=await page.request.get('/api/public/web-release')
+  expect(await website.json()).toMatchObject({version:expect.any(String)})
+  await axe(page)
+})
+
+test('web activation is deferred while a form is edited and retries after leaving it',async({page})=>{
+  await page.addInitScript(()=>{
+    const container=new EventTarget()
+    const worker=Object.assign(new EventTarget(),{state:'installed',postMessage:(data:{type:string;manual:boolean})=>{
+      if(data.type!=='ACADEMY_REQUEST_UPDATE') return
+      const channel=new MessageChannel()
+      channel.port1.onmessage=event=>{
+        channel.port1.close()
+        if(event.data!==true) return
+        sessionStorage.setItem('web-update-activated','1')
+        const accepted=new Event('message')
+        Object.assign(accepted,{data:{type:'ACADEMY_UPDATE_ACCEPTED'},source:worker})
+        container.dispatchEvent(accepted)
+        worker.state='activated'
+        worker.dispatchEvent(new Event('statechange'))
+      }
+      // These model the waiting Worker's same-origin MessagePort handshake.
+      const message=new Event('message')
+      Object.assign(message,{data:{type:'ACADEMY_CAN_UPDATE',manual:data.manual},source:worker,ports:[channel.port2]})
+      container.dispatchEvent(message)
+    }})
+    const registration=Object.assign(new EventTarget(),{active:null,waiting:null as typeof worker|null,installing:null,update:async()=>{}})
+    Object.assign(container,{controller:{},register:async()=>registration})
+    Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:container})
+    document.addEventListener('academy-test-web-release',()=>{registration.waiting=worker})
+    document.addEventListener('academy-test-time-progress',()=>{
+      const wall=Date.now.bind(Date)
+      Date.now=()=>wall()+25_000
+    })
+  })
+  await page.goto('/academy')
+  await page.getByRole('button',{name:'Ask about admission'}).first().click()
+  const field=page.getByLabel('Your name')
+  await field.fill('Fictional unsaved draft')
+  await page.evaluate(()=>document.dispatchEvent(new Event('academy-test-web-release')))
+  await page.evaluate(()=>{window.setTimeout(()=>document.dispatchEvent(new Event('academy-test-time-progress')),3_000)})
+  await expect(field).toHaveValue('Fictional unsaved draft')
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('web-update-activated'))).toBeNull()
+  await expect(page.getByText('An app update is ready.')).toBeVisible({timeout:9_000})
+  await shot(page,'web-update-deferred')
+  await page.getByRole('button',{name:'Close',exact:true}).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button',{name:'Apply when ready'}).click()
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('web-update-activated'))).toBe('1')
+})

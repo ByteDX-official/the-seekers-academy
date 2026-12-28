@@ -6,6 +6,8 @@ Chrome's menu and install event are unnecessary to install the APK. Launching th
 
 ## Build and sign on Windows PowerShell
 
+The current first-release and Windows automation commands are in the [Owner Android release runbook](PRODUCTION_ANDROID_RELEASE.md). The [update architecture](ANDROID_UPDATES.md) explains version checks, Wi-Fi downloads and Play-channel separation. The manual command sequence below remains a fallback.
+
 Install Node.js 24, a full JDK 21 and Android Studio or the Android SDK Command-line Tools. Install SDK Platform 36 and Build-Tools 36.0.0. Set `JAVA_HOME` to the JDK, add its `bin` to PATH, set `ANDROID_HOME` to your SDK, and accept the Android SDK licenses. Run in a reviewed checkout, keeping tools, generated projects, unsigned builds and keys outside Git.
 
 ```powershell
@@ -57,7 +59,7 @@ if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
 Get-FileHash -Algorithm SHA256 -LiteralPath $signed
 ```
 
-On later releases increment the generator's numeric version code and update the version name. Compare the package ID and signer SHA-256 fingerprint with the previous release. Preserve the existing key and package ID. Test installing the new APK over the old one. Choose `pilot` instead of `release` for a disposable test build with a different package ID. Keep pilot builds off the public download path.
+On later releases increment the generator's numeric version code and update the version name. Pass the previous verified descriptor through the release helper so the stager can validate signing continuity. Compare the package ID and signer SHA-256 fingerprint with the previous release. Preserve the existing key and package ID. Test installing the new APK over the old one. Choose `pilot` instead of `release` for a disposable test build with a different package ID. Keep pilot builds off the public download path.
 
 ## Stage and validate the release
 

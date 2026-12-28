@@ -1,6 +1,6 @@
 # Deployment and rollback
 
-For the existing production service, follow the [0010 update and rollback runbook](PRODUCTION_0010_UPDATE.md). It preserves the current Worker, D1 ID and secrets. The provisioning notes below apply to a separate first-time environment.
+For the current production service, follow the [Android and web release runbook](PRODUCTION_ANDROID_RELEASE.md). For history, see the [0010 update runbook](PRODUCTION_0010_UPDATE.md). It preserves the current Worker, D1 ID and secrets. The provisioning notes below apply to a separate first-time environment.
 
 Local evaluation uses a placeholder D1 UUID and localhost origin. The guarded npm remote scripts reject that configuration before contacting Cloudflare. The user owns the later staging and production decisions.
 

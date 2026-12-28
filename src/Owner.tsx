@@ -1,3 +1,4 @@
+import { displayTimeRange } from '../shared/time-display'
 import { InstallAction } from './Install'
 import { ArrowDownRight, ArrowRight, Bell, BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, Clock3, GraduationCap, LayoutGrid, Megaphone, Plus, ReceiptText, UserRoundPlus, Users, Wallet, Settings, Smartphone, ListChecks, Store, Shield, Download } from 'lucide-react'
 import { lazy, Suspense } from 'react'
@@ -46,7 +47,7 @@ function OverviewPage() {
       </PageTitle>
       <section className="owner-hero">
         <div className="hero-copy"><div className="hero-tag"><span/>Asia/Karachi</div><h2>{t('Today’s academy session')}</h2>
-          <p><Clock3 size={17}/> {data.session.starts}–{data.session.ends}PKT</p>
+          <p><Clock3 size={17}/> <bdi>{displayTimeRange(data.session.starts,data.session.ends,i18n.language)}</bdi> PKT</p>
           <Link className="button primary" to="/portal/attendance">{t('Open attendance')} <ArrowRight size={18}/></Link>
         </div>
         <div className="hero-art" aria-hidden="true"><div className="hero-orbit orbit-one"/><div className="hero-orbit orbit-two"/><div className="hero-orbit orbit-three"/>
@@ -74,7 +75,7 @@ function OverviewPage() {
         <Panel title="Recent activity" icon={<ListChecks size={20}/>}>
           {data.activity.length?<div className="list">{data.activity.map((item,index)=><div className="list-row" key={item.created_at+':'+index}>
             <span className={'feature-icon '+(item.kind==='attendance'?'green':'blue')}>{item.kind==='attendance'?<CheckCircle2 size={18}/>:<BookOpen size={18}/>}</span>
-            <div className="grow"><strong>{item.detail}</strong><small>{item.kind==='attendance'?<Status value={item.title}/>:t(item.title)}</small></div><time>{asTime(item.created_at)}</time></div>)}</div>:<Empty>Today’s recorded updates will appear here.</Empty>}
+            <div className="grow"><strong>{item.detail}</strong><small>{item.kind==='attendance'?<Status value={item.title}/>:t(item.title)}</small></div><time>{asTime(item.created_at,i18n.language)}</time></div>)}</div>:<Empty>Today’s recorded updates will appear here.</Empty>}
         </Panel>
         <Panel title="Academy notice" icon={<Bell size={19}/>} action={<LineLink to="/portal/notices">{t('Manage')}</LineLink>}>
           {data.notice?<div className="inner stack"><strong>{data.notice.title}</strong><p>{data.notice.body}</p></div>:<Empty>No announcement has been published.</Empty>}

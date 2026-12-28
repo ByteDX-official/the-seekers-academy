@@ -1,3 +1,4 @@
+import { displayTimeRange } from '../shared/time-display'
 import { InstallAction } from './Install'
 import { LanguagePicker } from './Language'
 import { ArrowDownRight, ArrowRight, BookOpen, GraduationCap, MessageCircle, CalendarDays, Code2, MapPin } from 'lucide-react'
@@ -11,7 +12,7 @@ import { asDate, asMoney, Brand, check, codePoster, Empty, FormDialog, Input, Lo
 
 const Cap=lazy(()=>import('./Cap'))
 type Course={id:string;title:string;description:string;duration:string;fee:number;start_on:string|null;end_on:string|null;availability:string}
-type Profile={name:string;director:string;introduction:string;whatsapp:string;address:string}
+type Profile={name:string;director:string;introduction:string;whatsapp:string;address:string;session_start?:string;session_end?:string}
 type PublicInfo={profile:Profile;classes:{name:string}[];achievements:{id:string;title:string;description:string;photo:number}[];courses:Course[];promotions:{id:string;title:string;description:string;link:string|null}[]}
 function BookScene() {
   const {lite}=useLite()
@@ -77,6 +78,7 @@ export default function Public({profile=false,code=false}:{profile?:boolean;code
         <div className="public-overview"><div><span className="eyebrow">{t('About the academy')}</span><h2>{t('Focus. Learn. Achieve.')}</h2>
           <p>{data.profile.introduction||t('The Seeker’s Academy supports students with individual attention, written practice and preparation for physical examinations.')}</p>
           <p><GraduationCap size={19}/> {t('Managing Director')} · {data.profile.director}</p>
+          {data.profile.session_start&&data.profile.session_end&&<p><CalendarDays size={18}/> {t('Academy hours')} · <bdi>{displayTimeRange(data.profile.session_start,data.profile.session_end,i18n.language)}</bdi> PKT</p>}
           {data.profile.address&&<p><MapPin size={18}/> {data.profile.address}</p>}
           {data.profile.whatsapp&&<a className="button outline" href={'https://wa.me/'+data.profile.whatsapp.replace(/^\+/u,'')} target="_blank" rel="noreferrer"><MessageCircle size={18}/> {t('Official WhatsApp')}</a>}
         </div><div className="public-card"><BookOpen size={28}/><h3>{t('Offered classes')}</h3>

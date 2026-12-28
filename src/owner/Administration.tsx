@@ -1,3 +1,5 @@
+import { AndroidReleaseStatus } from '../AndroidReleaseStatus'
+import { TimeField } from '../TimeField'
 import { readinessLabels, type PushReadiness } from '../../shared/push-readiness'
 import SubjectCatalogue from './SubjectCatalogue'
 import { useTranslation } from 'react-i18next'
@@ -28,8 +30,8 @@ function SettingsForm({settings,onSave}:{settings:AcademySettings;onSave?:()=>vo
       <Input label="Official WhatsApp (international format)" name="whatsapp" initial={settings.whatsapp}/><Input label="Address" name="address" initial={settings.address}/></div>
     <Textarea label="Public introduction" name="introduction" initial={settings.introduction}/>
     <fieldset className="fieldset"><legend>{t("Working days")}</legend><Checklist translateItems name="days" items={weekdays.map((name,index)=>({id:String(index),name}))} selected={settings.working_days.map(String)}/></fieldset>
-    <div className="form-grid"><Input label="Session start (PKT)" name="sessionStart" type="time" initial={settings.session_start} required/><Input label="Session end (PKT)" name="sessionEnd" type="time" initial={settings.session_end} required/>
-      <Input label="Absence review time" name="absentReview" type="time" initial={settings.absent_review} required/></div>
+    <div className="form-grid"><TimeField label="Session start (PKT)" name="sessionStart" initial={settings.session_start}/><TimeField label="Session end (PKT)" name="sessionEnd" initial={settings.session_end}/>
+      <TimeField label="Absence review time" name="absentReview" initial={settings.absent_review}/></div>
     <Check name="notifyLeave" label="Send leave decision alerts to guardians" initial={settings.notify_leave}/>
     <Textarea label="Verified bank / Raast instructions"  name="paymentDetails" initial={settings.payment_details}/><FileField label="Official bank QR image"/>
     {settings.payment_qr&&<><Attachment id={settings.payment_qr}/><Check name="removeQr" label="Remove current QR"/></>}
@@ -101,6 +103,7 @@ function SettingsPage() {
         {!data.holidays.length&&!data.exams.length&&!data.plans.length&&<Empty/>}</div>
     </Panel></div>
     <div className="setup-strip"><span className="feature-icon blue"><Wallet size={19}/></span><div className="grow"><strong>{t("Student migration and family links")}</strong><small>{t("Enter existing learners and their documented baseline.")}</small></div><Link className="button outline" to="/portal/students">{t("Open students")}</Link></div>
+    <AndroidReleaseStatus/>
     {session.data?.user&&<DeviceOptions user={session.data.user} contact={data.settings.whatsapp}/>}
   </div>}</Load>
 }

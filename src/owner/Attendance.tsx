@@ -1,3 +1,4 @@
+import { displayTimeRange, displayWallTime } from '../../shared/time-display'
 import { CalendarDays, Check, ClipboardCheck, Clock3, UserCheck, Users } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -61,7 +62,7 @@ function RowFeedback({feedback}:{feedback:Feedback}) {
 }
 
 export default function Attendance() {
-  const {t}=useTranslation()
+  const {t,i18n}=useTranslation()
   const [day,setDay]=useState(pkDate)
   const [group,setGroup]=useState('')
   const [search,setSearch]=useState('')
@@ -104,7 +105,7 @@ export default function Attendance() {
       {label:'Absent',count:visible.filter(row=>row.status==='absent').length,icon:CalendarDays,color:'red'},
       {label:'Unmarked',count:ids.length,icon:ClipboardCheck,color:'blue'},
     ]
-    return <div className="stack"><PageTitle title="Attendance" subtitle={data.session.session_start+'–'+data.session.session_end+' PKT · '+t('Review absences after {{time}}',{time:data.session.absent_review})}>
+    return <div className="stack"><PageTitle title="Attendance" subtitle={displayTimeRange(data.session.session_start,data.session.session_end,i18n.language)+' PKT · '+t('Review absences after {{time}}',{time:displayWallTime(data.session.absent_review,i18n.language)})}>
       <DayChooser day={day} onChange={setDay}/>
       {ids.length>0&&inSession&&canMark&&<FormDialog title="Mark selected unmarked students present" label="Mark all present" icon={<Users size={18}/>} button="Confirm present"
         save={async()=>{for(let index=0;index<ids.length;index+=8) await api('/owner/attendance','POST',{day,students:ids.slice(index,index+8),status:'present',mode:'bulk',confirmed:true})}}>

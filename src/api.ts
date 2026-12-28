@@ -1,3 +1,4 @@
+import { beginWebOperation } from './web-update-safety'
 import { QueryClient, useQuery } from '@tanstack/react-query'
 import type { Account } from '../shared/domain'
 import i18n from './i18n'
@@ -8,34 +9,37 @@ export class ApiError extends Error {
   constructor(readonly status:number,message:string,readonly diagnostic?:string){super(message)}
 }
 export async function api<T = {ok:boolean}>(path:string,method='GET',payload?:unknown,headers?:HeadersInit,signal?:AbortSignal) {
-  const active=epoch
-  const requestHeaders=new Headers(headers??(payload!==undefined?{'Content-Type':'application/json'}:undefined))
-  if(scope) requestHeaders.set('X-Academy-Profile',scope)
-  const response=await fetch('/api'+path,{
-    method,credentials:'same-origin',cache:'no-store',signal,
-    headers:requestHeaders,
-    body:payload instanceof Blob?payload:payload===undefined?undefined:JSON.stringify(payload),
-  })
-  const data=await response.json().catch(()=>null) as {error?:{message?:string;diagnostic?:string;issues?:{code:string;path:string[];message:string}[]}} | null
-  if(active!==epoch) throw new DOMException('Profile changed','AbortError')
-  if(!response.ok) {
-    if(response.status===409&&data?.error?.message==='The active profile changed. Open Profiles to continue.') {
-      clearProfileState()
-      location.replace('/profiles')
-      throw new DOMException('Profile changed','AbortError')
-    }
-    if(response.status===401 && !path.startsWith('/auth/')) void queryClient.invalidateQueries({queryKey:['/auth/session']})
-    const error=data?.error
-    const messages=error?.issues?.map(issue=>{
-      if(i18n.exists(issue.message)) return i18n.t(issue.message)
-      if(issue.path.length && i18n.exists('field.'+issue.path.at(-1))) {
-        return i18n.t('Check the value for {{field}}.',{field:i18n.t('field.'+issue.path.at(-1))})
-      }
-      return i18n.t('Check the information you entered and try again.')
+  const finish=method==='GET'||method==='HEAD'?undefined:beginWebOperation()
+  try {
+    const active=epoch
+    const requestHeaders=new Headers(headers??(payload!==undefined?{'Content-Type':'application/json'}:undefined))
+    if(scope) requestHeaders.set('X-Academy-Profile',scope)
+    const response=await fetch('/api'+path,{
+      method,credentials:'same-origin',cache:'no-store',signal,
+      headers:requestHeaders,
+      body:payload instanceof Blob?payload:payload===undefined?undefined:JSON.stringify(payload),
     })
-    throw new ApiError(response.status,i18n.language!=='en'&&messages?.length?[...new Set(messages)].join(' '):error?.message??'The request could not be completed',error?.diagnostic)
-  }
-  return data as T
+    const data=await response.json().catch(()=>null) as {error?:{message?:string;diagnostic?:string;issues?:{code:string;path:string[];message:string}[]}} | null
+    if(active!==epoch) throw new DOMException('Profile changed','AbortError')
+    if(!response.ok) {
+      if(response.status===409&&data?.error?.message==='The active profile changed. Open Profiles to continue.') {
+        clearProfileState()
+        location.replace('/profiles')
+        throw new DOMException('Profile changed','AbortError')
+      }
+      if(response.status===401 && !path.startsWith('/auth/')) void queryClient.invalidateQueries({queryKey:['/auth/session']})
+      const error=data?.error
+      const messages=error?.issues?.map(issue=>{
+        if(i18n.exists(issue.message)) return i18n.t(issue.message)
+        if(issue.path.length && i18n.exists('field.'+issue.path.at(-1))) {
+          return i18n.t('Check the value for {{field}}.',{field:i18n.t('field.'+issue.path.at(-1))})
+        }
+        return i18n.t('Check the information you entered and try again.')
+      })
+      throw new ApiError(response.status,i18n.language!=='en'&&messages?.length?[...new Set(messages)].join(' '):error?.message??'The request could not be completed',error?.diagnostic)
+    }
+    return data as T
+  } finally {finish?.()}
 }
 export const queryClient=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:12_000,refetchOnReconnect:true}}})
 export function useApi<T>(path:string,enabled=true,refetchInterval?:number) {

@@ -1,3 +1,4 @@
+import { webVersion } from '../shared/build'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { dateOnly, key, money, name, note, pkDate } from '../shared/domain'
@@ -79,9 +80,10 @@ ownerContent.post('/notices',async c=>{
   return c.json({id},201)
 })
 export const publicApi=new Hono<AppContext>()
+publicApi.get('/web-release',c=>c.json({version:webVersion}))
 publicApi.get('/profile',async c=>{
   const [profile,classes,achievements,courses,promotions]=await Promise.all([
-    db(c).one('SELECT name,director,introduction,whatsapp,address FROM academy_settings WHERE id=1'),
+    db(c).one('SELECT name,director,introduction,whatsapp,address,session_start,session_end FROM academy_settings WHERE id=1'),
     db(c).all('SELECT name FROM classes WHERE listed=1 ORDER BY name LIMIT 100'),
     db(c).all('SELECT id,title,description,(photo_id IS NOT NULL AND photo_consent=1) photo FROM achievements WHERE published=1 AND (identifiable=0 OR consent_on IS NOT NULL) ORDER BY rowid DESC LIMIT 50'),
     db(c).all('SELECT id,title,description,duration,fee,start_on,end_on,availability FROM course_offerings WHERE published=1 ORDER BY start_on LIMIT 80'),

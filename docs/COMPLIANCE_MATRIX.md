@@ -6,6 +6,20 @@ Audit of [Master Development Specification v1.0](../The_Seekers_Academy_Codex_Ma
 
 **Evidence abbreviations** — Browser is the [Playwright pilot](../tests/browser/portals.spec.ts). Unit is the [domain and cryptography suite](../tests/domain.test.ts). Business is the [billing/outbox suite](../tests/business.test.ts). Gallery is the [screen index](SCREENSHOTS.md). Inspect identifies code or artifacts examined directly. The [acceptance report](ACCEPTANCE_REPORT.md) records actual execution results.
 
+## Android release and intelligent updates
+
+| Requirement | Status | Evidence and limits |
+| --- | --- | --- |
+| Existing app, accounts, production origin and schema | PASS | Same Bubblewrap TWA and Worker. No migration or production changes. Existing portal regression with isolated D1. |
+| Detect web updates and wait for safe reload | PASS locally | Waiting worker checks open tabs, form saves, unsaved edits and mutation requests. Chromium simulates the service-worker protocol while an edited form is open. Older tabs retain the browser lifecycle. |
+| Native installed version and Owner status | PASS locally | Android Package Manager supplies installed version and certificate. Owner status is deployment-backed and read-only. Browser/PWA pages are outside native enforcement. |
+| Release metadata, signing, DAL and same-origin download | PASS locally | Two aligned, signed direct test APKs and local HTTPS Worker verification. Nonexistent or invalid metadata produces no advertised release. |
+| Device-wide auto download and recovery | PARTIAL | Android jobs and native controls compile. Host network policy and interruption tests pass. Scheduling, persistence, storage and automatic downloads on affected phones need device verification. |
+| Optional, mandatory and cancellation behavior | PARTIAL | Host policy, checksum and signer tests pass. Native UI and installer cancellation require actual Android. |
+| Play channel and AAB readiness | PASS locally | Separate AAB built without direct installer jobs or permissions. App Signing, upload and actual Play installs require separate approval and device verification. |
+| 12-hour formatting and icon alignment | PASS locally | Unit boundary tests, localized browser scenarios, mask-safe geometry and before/after screenshots. Cached launcher icons refresh on the browser or OS schedule. |
+| Windows official signing and release workflow | PARTIAL | Exact Windows commands and fail-safe helpers provided. Physical Windows signing, publication and device validation remain Owner checks. |
+
 ## Installability and notification follow-up
 
 | Requirement | Status | Evidence and limits |

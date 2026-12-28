@@ -44,3 +44,9 @@
 - The Android build uses Bubblewrap with the same web application and dedicated package `pk.bytedx.seekersacademy`. The public download and JSON association are gated on signed, verified release staging. A pilot belongs to a separate package. Keep the production signing key Owner-held and all APK outputs outside Git.
 - Migration 0010 adds session-scoped push readiness and short-lived endpoint digests for provider-invalidated subscriptions. Existing subscriptions, VAPID credentials, sign-ins and passkeys remain in place. A shared phone keeps one subscription and separate profile consent. Granting browser permission and confirming server registration are distinct from receiving a notification.
 - See [Android release](docs/ANDROID_RELEASE.md), [physical devices](docs/DEVICE_TESTING.md) and [acceptance](docs/ACCEPTANCE_REPORT.md) for release evidence and remaining hardware checks.
+
+## Android release and web updates
+
+- This update starts after Owner-deployed 2272a2d6b2d3 and migration 0010. It adds no schema changes. Permanent APK signing stays with the Owner on Windows.
+- The Bubblewrap updater uses Android's package-manager version and certificate, device-wide preferences, Android jobs and OS installation consent. The Play variant has no direct installer. A web-only release must restage the last verified APK and descriptor so App Links remain available.
+- The web worker coordinates safe activation with open tabs. Keep one-time invite screens, active mutations and unsaved work protected. Time presentation uses Karachi wall time and leaves stored values unchanged. The icon generator centers the artwork from the original Academy mark.

@@ -1,6 +1,6 @@
-import { academyOrigin, apkPath, assetLinksPath, assetStatements, releaseDescriptor, validAndroidRelease } from '../shared/android'
+import { academyOrigin, apkPath, assetLinksPath, assetStatements, publicAndroidRelease, releaseDescriptor, validAndroidRelease } from '../shared/android'
 
-const publicHeaders={'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
+const publicHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
 function json(data:unknown,status=200) {
   return Response.json(data,{status,headers:publicHeaders})
 }
@@ -13,7 +13,7 @@ export async function androidResponse(request:Request,assets:Fetcher|undefined,o
   const get=(path:string,method='GET')=>assets.fetch(new Request(new URL(path,request.url),{method}))
   const descriptor=await get(releaseDescriptor)
   if(descriptor.status!==200||!descriptor.headers.get('Content-Type')?.includes('application/json')) return missing()
-  const release:unknown=await descriptor.json().catch(()=>null)
+  const release:unknown=await descriptor.text().then(body=>JSON.parse(body.replace(/^\uFEFF/u,''))).catch(()=>null)
   if(!validAndroidRelease(release)) return missing()
   const apk=await get(apkPath,pathname===apkPath?request.method:'HEAD')
   const size=apk.headers.get('Content-Length')
@@ -25,5 +25,5 @@ export async function androidResponse(request:Request,assets:Fetcher|undefined,o
   if(pathname===assetLinksPath) return json(assetStatements(release))
   if(pathname===apkPath) return new Response(apk.body,{headers:{...publicHeaders,'Content-Type':'application/vnd.android.package-archive',
     'Content-Length':String(release.size),'Content-Disposition':'attachment; filename="seekers-academy.apk"'}})
-  return json({release:{version:release.version,sha256:release.sha256,size:release.size,path:apkPath}})
+  return json({release:publicAndroidRelease(release)})
 }

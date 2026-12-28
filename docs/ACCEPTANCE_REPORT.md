@@ -1,5 +1,29 @@
 # Acceptance report
 
+## Android release, web updates and presentation
+
+The update builds from the Owner's deployed 2272a2d6b2d3. No new migration is required. The production data, Worker, D1 binding and credentials were outside development and verification.
+
+| Area | Verified evidence |
+| --- | --- |
+| Native identity and version | Actual direct 1.0.0 and 1.1.0 APKs built with JDK 21 and SDK 36. Android tooling reported the expected package, launcher, versions, SDK 24 minimum and SDK 36 target. The locally signed fixtures verified with v2/v3 signatures. |
+| Release staging and delivery | The stager accepted a higher version under the same certificate and a verified unchanged web-only restage. It rejected a different signer. A local certificate-backed HTTPS Worker returned byte-identical APK contents, attachment and JSON MIME types, the matching Digital Asset Links fingerprint and mandatory policy. Fixture keys were disposable and the actual APKs were kept outside Git. |
+| Native update policy and network | Twenty-seven host Java assertions cover first release, optional and mandatory policy, offline or missing/invalid release recovery, Wi-Fi default, separate cellular consent, mismatched checksum/package/version/signer, and bounded stream progress and interruption. Direct APK and Play-channel AAB compiled. The Play manifest excludes the job and direct-install permission. |
+| Browser update and time | Existing portal regression and accessibility scans use isolated local D1. New Chromium scenarios exercise the service-worker update handshake with an unsaved form and browser/PWA exclusion from native controls. Karachi time tests cover midnight, noon, afternoon and UTC boundary conversion. Public, attendance and Owner displays use centralized formatting. Batch entries here use the Academy session rather than their own structured schedules. Date-only receipts stay date-only. |
+| Icon alignment | Rebuilt 192px, 512px, maskable and Apple Touch icons from the original mark. The generator measures visible artwork and asserts center alignment and the maskable safe circle. Bubblewrap builds used the same source assets for adaptive launcher and splash. Existing browsers or launchers may cache an old icon. |
+| Windows release workflow | PowerShell helpers pin the toolchain, create a detached worktree, write private JSON without a BOM, and verify alignment and signatures. The commands use analogues exercised in Cloud Linux. Windows PowerShell and an Owner-held signing key were unavailable in Cloud. |
+
+TypeScript, ESLint, the production build, 24 Vitest tests, seven Playwright scenarios and 27 Java host assertions passed. The browser suite included the existing Owner and family journeys, accessibility checks, viewport sweeps, fees, attendance, passkey recovery, shared profiles, offline behavior and notification onboarding. The isolated release proof verified both signed artifact delivery and UTF-8 BOM handling in policy and descriptor files.
+
+### Screens and remaining verification
+
+- [Before and after icon masks](screenshots/releases/icon-alignment.png)
+- [Attendance before](screenshots/post-deployment/attendance-after.png) and [attendance with 12-hour time](screenshots/releases/attendance-12-hour-mobile.png)
+- [Public hours on mobile](screenshots/releases/public-12-hour-mobile.png)
+- [Web update deferred by an active form](screenshots/releases/web-update-deferred.png)
+
+The Cloud host lacks a configured Android emulator and hardware acceleration. Actual Android background scheduling, Wi-Fi changes under real radio conditions, installer confirmation and cancellation, existing browser cookie continuity, operating-system notification presentation and Play behavior still require device checks. No native screenshots are claimed. The official APK must be signed by the Owner on Windows and verified against the live origin after a separately approved deployment. See the [device checklist](DEVICE_TESTING.md#android-release-and-update-device-checklist) and [exact Windows commands](PRODUCTION_ANDROID_RELEASE.md).
+
 ## Installability, Android fallback and notification onboarding
 
 The earlier listener lived in a React component. Events sent before hydration could be missed and component lifetime could discard an available prompt. The new document-head bootstrap captures and retains the event through SPA navigation. The manifest uses its existing identity, scope and start URL. Manifest requests bypass the precache and have explicit JSON and revalidation headers. The activation header wraps its language selector below the Academy name when space is limited. The previously tracked mobile screenshot reproduces the truncated brand name.

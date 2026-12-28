@@ -47,7 +47,7 @@ function AttendanceList({records}:{records:Attendance[]}) {
   const {t,i18n}=useTranslation()
   if(!records.length) return <Empty icon={<CalendarDays size={25}/>}>{t('No attendance has been recorded.')}</Empty>
   return <div className="list">{records.map(row=><div className="list-row" key={row.day}><span className="feature-icon muted"><CalendarDays size={18}/></span>
-    <div className="grow"><strong>{asDate(row.day,i18n.language)}</strong>{row.arrival_at&&<small dir="ltr">{asTime(row.arrival_at)}{row.checkout_at?' → '+asTime(row.checkout_at):''}</small>}</div>
+    <div className="grow"><strong>{asDate(row.day,i18n.language)}</strong>{row.arrival_at&&<small dir="ltr">{asTime(row.arrival_at,i18n.language)}{row.checkout_at?' → '+asTime(row.checkout_at,i18n.language):''}</small>}</div>
     <Status value={row.status}/></div>)}</div>
 }
 function SubjectRows({coverage}:{coverage:Coverage}) {
@@ -169,7 +169,7 @@ function HomeDashboard({records,user,contact}:{records:Records;user:Account;cont
     {records.paused&&<Alert>Attendance is paused. You can still view earlier records.</Alert>}
     <div className="two-column">
       <Panel title="Attendance today" icon={<CalendarDays size={22}/>} action={<LineLink to="/portal/attendance">{t('View attendance')}</LineLink>}>
-        <div className="inner"><Status value={today?.status??'unmarked'}/>{today?.arrival_at&&<span> · <bdi>{asTime(today.arrival_at)}</bdi></span>}</div>
+        <div className="inner"><Status value={today?.status??'unmarked'}/>{today?.arrival_at&&<span> · <bdi>{asTime(today.arrival_at,i18n.language)}</bdi></span>}</div>
       </Panel>
       {records.studyMode!=='exam'&&<SchoolDiary rows={records.schoolDiary} home/>}
     </div>

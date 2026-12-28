@@ -1,3 +1,4 @@
+import { WebUpdate } from './WebUpdate'
 import { NotificationOnboarding, NotificationProvider } from './NotificationSetup'
 import { InstallationSuggestion } from './Install'
 import { writeDevicePreference } from './device'
@@ -105,7 +106,6 @@ function Portal() {
 export function App() {
   const {t,i18n}=useTranslation()
   const [online,setOnline]=useState(navigator.onLine)
-  const [update,setUpdate]=useState<(()=>Promise<void>)|null>(null)
   useEffect(()=>{
     const sync=()=>{
       setOnline(navigator.onLine)
@@ -142,28 +142,9 @@ export function App() {
       })
     }
   },[i18n,t])
-  useEffect(()=>{
-    if(import.meta.env.PROD && 'serviceWorker' in navigator) {
-      let disposed=false
-      let registration:ServiceWorkerRegistration|undefined
-      let checked=Date.now()
-      const checkUpdate=()=>{
-        if(document.hidden||!navigator.onLine||!registration||Date.now()-checked<600_000) return
-        checked=Date.now()
-        void registration.update().catch(()=>{})
-      }
-      document.addEventListener('visibilitychange',checkUpdate)
-      void import('virtual:pwa-register').then(({registerSW})=>{
-        if(disposed) return
-        const apply=registerSW({immediate:true,onNeedRefresh(){setUpdate(()=>()=>apply(true))},
-          onRegisteredSW(_url,current){registration=current}})
-      }).catch(()=>{})
-      return()=>{disposed=true;document.removeEventListener('visibilitychange',checkUpdate)}
-    }
-  },[])
   return <Boundary>
     {!online&&<div className="offline"><WifiOff size={17}/>{t('You’re offline. Reconnect to view private records.')}</div>}
-    {update&&<div className="offline">{t('An app update is ready.')} <button className="text-button" onClick={()=>void update()}>{t('Reload')}</button></div>}
+    <WebUpdate/>
     <Suspense fallback={<div role="status" className="route-loading branded-loading"><Brand/><span>{t('Loading…')}</span></div>}>
       <Routes>
         <Route path="/" element={<Public/>}/>
