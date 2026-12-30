@@ -1,3 +1,4 @@
+import { expandedLessons } from '../../academic/pectaa-2027/language-lessons'
 import { lessonCheck, reviewedEnglish, reviewedUrdu } from '../../academic/pectaa-2027/languages'
 import { englishPracticePaper, urduPracticePaper } from '../../academic/pectaa-2027/language-skills'
 import { mathematicsBoardPattern, mathematicsCatalogue, mathematicsSyllabus, retainLegacyMathematics, reviewedMathematics } from '../../academic/pectaa-2027/mathematics'
@@ -13,17 +14,29 @@ const mathReview:Pattern={...lessonCheck,title:'Mathematics exercise review · 7
   sections:lessonCheck.sections.map(section=>({...section,instructions:section.instructions?'Show your working.':'',
     groups:section.groups.map(group=>group.marks===5?{...group,marks:4,types:['long']}:group)})),
 }
+export const mathematicsDaily:Pattern={kind:'custom',title:'Mathematics daily test · 25 marks',duration:40,sections:[
+  {title:'Objective',instructions:'Attempt all questions.',groups:[{types:['mcq'],count:5,attempt:5,marks:1,chapters:[]}]},
+  {title:'Subjective',instructions:'Show your working.',groups:[
+    {types:['short'],count:6,attempt:6,marks:2,chapters:[]},{types:['long'],count:2,attempt:2,marks:4,chapters:[]},
+  ]},
+]}
+const urduLessonCheck:Pattern={...lessonCheck,title:'اردو · سبق کی مختصر مشق',
+  sections:lessonCheck.sections.map((section,index)=>({...section,title:index?'تحریری سوالات':'معروضی سوالات',
+    instructions:index?'اپنے الفاظ میں جواب دیں۔ متعلقہ سبق سے رہنمائی لیں۔':''}))}
 export const pectaaPatterns=[
   {id:'pectaa-1266-maths-board-em',value:mathematicsBoardPattern},
   {id:'pectaa-maths-chapter-review',value:mathReview},
+  {id:'pectaa-mathematics-daily',value:mathematicsDaily},
   {id:'pectaa-language-chapter-review',value:lessonCheck},
+  {id:'pectaa-urdu-chapter-review',value:urduLessonCheck},
   {id:'pectaa-english-original-practice',value:englishPracticePaper},
   {id:'pectaa-urdu-original-practice',value:urduPracticePaper},
 ]
 const build=new Map<string,()=>Question[]>([
   [mathematicsCatalogue.id,()=>[...reviewedMathematics(),...originalQuestions('mathematics-ssc2-practice','en')
     .flatMap(item=>retainLegacyMathematics(item)??[])]],
-  [englishCatalogue.id,reviewedEnglish],[urduCatalogue.id,reviewedUrdu],
+  [englishCatalogue.id,()=>[...reviewedEnglish(),...expandedLessons(englishCatalogue)]],
+  [urduCatalogue.id,()=>[...reviewedUrdu(),...expandedLessons(urduCatalogue)]],
 ])
 const questionCache=new Map<string,Question[]>()
 

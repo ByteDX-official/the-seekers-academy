@@ -6,7 +6,8 @@ import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, paperFormat, useUrdu } from './render'
+import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, layoutPages, paperFormat, useUrdu } from './render'
+import type { Layout } from './render'
 import { download } from './download'
 
 const xml=(value:string)=>Array.from(value).filter(character=>{
@@ -47,7 +48,15 @@ function omml(node:MathNode):string {
 function equation(block:Extract<Block,{format:'math'}>) {
   return '<w:p><w:pPr><w:keepNext/></w:pPr><m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath></w:p>'
 }
-export async function outputWord(paper:PaperSnapshot,set:PaperSet,compact:boolean,keys=false) {
+export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,keys=false) {
+  const two=layout==='two'
+  if(two) {
+    const host=document.createElement('div')
+    host.setAttribute('aria-hidden','true')
+    host.style.cssText='position:fixed;top:0;left:-10000px;width:794px;pointer-events:none'
+    document.body.appendChild(host)
+    try {await layoutPages(host,paper,set,layout,keys)} finally {host.remove()}
+  }
   const rtl=useUrdu(paper),labels=documentLabels(rtl)
   const files:Record<string,Uint8Array>={}
   const add=(name:string,value:string)=>{files[name]=strToU8(header+value)}
@@ -128,7 +137,15 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,compact:boolea
       })
     })
   }
-  const margin=compact?630:900
+  if(two) {
+    const row=(content:string)=>'<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="7350" w:hRule="atLeast"/></w:trPr>'+
+      '<w:tc><w:tcPr><w:tcW w:w="10360" w:type="dxa"/></w:tcPr>'+content+'<w:p/></w:tc></w:tr>'
+    const second=body.replace(/<wp:docPr id="(\d+)"/gu,(_,id)=>'<wp:docPr id="'+(Number(id)+pictures)+'"')
+    body='<w:tbl><w:tblPr><w:tblW w:w="10360" w:type="dxa"/><w:tblBorders>'+
+      '<w:insideH w:val="dashed" w:sz="6" w:color="555555"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr>'+
+      '<w:tblGrid><w:gridCol w:w="10360"/></w:tblGrid>'+row(body)+row(second)+'</w:tbl><w:p/>'
+  }
+  const margin=layout==='standard'?900:630
   add('word/document.xml','<w:document xmlns:w="'+w+'" xmlns:m="'+m+'" xmlns:r="'+office.slice(0,-1)+'" '+
     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '+
     'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'+body+
@@ -147,5 +164,5 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,compact:boolea
     '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'+
     '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>')
   download(new Blob([new Uint8Array(zipSync(files))],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),
-    'academy-set-'+set.label+(keys?'-answers':'')+'.docx')
+    'academy-set-'+set.label+(keys?'-answers':'')+(two?'-two-copies':'')+'.docx')
 }

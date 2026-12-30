@@ -1,6 +1,7 @@
 import type { Block, Coordinate, Pattern, Question } from '../../shared/assessment/schema'
 import { mathExclusions } from './exclusions'
 import { mathematicsDrafts } from './math-drafts'
+import { addedMathCoordinates, mathExerciseQuestions } from './math-exercise-bank'
 import { mathPattern } from './patterns'
 import { alignment, mathCatalogue, scope2027, syllabus1266, unitRef } from './textbooks'
 
@@ -35,7 +36,7 @@ function ref(unit:number,anchor:Anchor):Coordinate {
 }
 const fullBookOnly=ref(2,['section-2-7','43–45','ex-2-7'])
 const rootRelations:Anchor=['quadratic-root-relations','41–42','ex-2-6']
-const anchored=[...anchors.flatMap((types,index)=>types.map(anchor=>ref(index+1,anchor))),ref(2,rootRelations)]
+const anchored=[...addedMathCoordinates,...anchors.flatMap((types,index)=>types.map(anchor=>ref(index+1,anchor))),ref(2,rootRelations)]
 const topicRefs=[...new Map(anchored.map(value=>[JSON.stringify(value),value])).values()]
 // Source coordinates appear once. The exercise parent references support exercise-wide selection.
 export const mathematicsCatalogue=mathCatalogue([
@@ -133,7 +134,7 @@ export function reviewedMathematics():Question[] {
     catalogue:mathematicsCatalogue.id,revision:1,medium:'en',refs:[fullBookOnly],type:'long',marks:4,difficulty:'hard',
     alignment:alignment(mathematicsCatalogue,'Printed pp. 43–45'),verification:'reviewed',provenance:'original',reuse:'original',
     body:[text('A rectangular patio has area 180 m². Its length is 3 m more than its width. Write and solve a quadratic equation for the width. Explain which solution is physically meaningful.')] }
-  return [...prior,...freshQuestions(),removedTopic]
+  return [...prior,...freshQuestions(),...mathExerciseQuestions(mathematicsCatalogue),removedTopic]
 }
 
 export function retainLegacyMathematics(item:Question) {

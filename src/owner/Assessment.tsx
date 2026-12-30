@@ -23,7 +23,8 @@ type Resources={classes:Option[];subjects:(Option&{class_id:string})[];catalogue
   patterns:{id:string;value:Pattern}[];syllabuses:{id:string;value:Syllabus}[]}
 type History={papers:{id:string;title:string;state:string;revision:number;updated_at:number}[];next:number|null}
 type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
-const defaults={classId:'',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
+const defaults={classId:'grade-10',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
+const questionCountLabels:Record<string,string>={mcq:'MCQ count',short:'Short-question count',long:'Long-question count'}
 const mediumOptions=[{id:'en',label:'English'},{id:'ur',label:'اردو'},{id:'bilingual',label:'English / اردو'}] as const
 function remembered():typeof defaults {
   try {
@@ -89,12 +90,16 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const mandatory=catalogue.status==='reviewed'&&catalogue.grade===10&&prefs.session==='2026-27'
   const latest=mandatory?latestSyllabus(catalogue,scope(),syllabuses.map(row=>row.value)):null
   const startingPattern=catalogue.status==='reviewed'?data.patterns.find(item=>item.id===(catalogue.subject==='mathematics'
-    ?'pectaa-maths-chapter-review':'pectaa-language-chapter-review'))?.value??defaultPattern:defaultPattern
+    ?'pectaa-maths-chapter-review':catalogue.subject==='urdu'?'pectaa-urdu-chapter-review':'pectaa-language-chapter-review'))?.value??defaultPattern:defaultPattern
+  const subjectPatterns=catalogue.status==='reviewed'?['pectaa-'+catalogue.subject+'-original-practice',
+    ...(catalogue.subject==='mathematics'?['pectaa-mathematics-daily']:[])]:[]
   const scopedPatterns=data.patterns.filter(item=>item.value.official?sameScope(item.value.official.scope,scope())
-    :item.id.startsWith('pectaa-')?item.value===startingPattern||catalogue.status==='reviewed'&&item.id===
-      'pectaa-'+catalogue.subject+'-original-practice':true)
+    :!item.id.startsWith('pectaa-')||item.value===startingPattern||subjectPatterns.includes(item.id))
   const patternOption=scopedPatterns.find(item=>item.id===chosenPattern)
   const activePattern=patternOption?.value.official?patternOption.value:currentPattern?.kind==='custom'?currentPattern:startingPattern
+  const quickCounts=activePattern.kind==='custom'&&activePattern.sections.every(section=>!section.choices?.length&&
+    section.groups.every(group=>!group.slots?.length&&!group.chapters.length&&group.attempt===group.count&&
+      group.types.length===1&&Boolean(questionCountLabels[group.types[0]])))
   const set=paper?.snapshot.generated.sets.find(item=>item.label===setLabel)??paper?.snapshot.generated.sets[0]
   const roster=useApi<{students:Option[]}>(base+'roster?'+new URLSearchParams({subject:paper?.snapshot.meta.subjectId??'',day:testDay}),Boolean(scheduling&&paper&&testDay))
   const selectedChapters=coverage.filter(ref=>catalogue.chapters.some(chapter=>chapter.id===ref.chapter))
@@ -128,7 +133,8 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     await perform(async()=>{
       const request=makeRequest()
       const meta:PaperMeta={classId,subjectId,title:title.trim(),showStudentFields:true,instructions:''}
-      const result=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,locked:{}},patternId:patternOption?.value.official?patternOption.id:undefined})
+      const patternId=patternOption?.value.official?patternOption.id:undefined
+      const result=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,locked:{},...(patternId?{pattern:undefined}:{})},patternId})
       open(result);setNotice(t('Draft saved.'))
     })
   }
@@ -145,7 +151,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         else if(current) {delete request.locked[number];request.exclude.push(current.question.equivalent)}
       }
       const id=data.patterns.find(entry=>entry.value.kind!=='custom'&&JSON.stringify(entry.value)===JSON.stringify(generated.request.pattern))?.id
-      const saved=await api<SavedPaper>(base+'generate','POST',{meta,request,patternId:id,previous:{id:paper.id,revision:paper.revision}})
+      const saved=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,...(id?{pattern:undefined}:{})},patternId:id,previous:{id:paper.id,revision:paper.revision}})
       setPaper(saved);setManual(null);setNotice(t('Draft saved.'))
     })
   }
@@ -189,6 +195,14 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           editPattern(data.patterns.find(item=>item.id===id)?.value??null)
         }}><option value="">{t('Custom paper')}</option>{scopedPatterns.map(item=><option key={item.id} value={item.id}>{item.value.title} · {item.value.kind}</option>)}</select></Field>
       </div>
+      {quickCounts&&<div className="assessment-fields">{activePattern.sections.flatMap((section,index)=>section.groups.map((group,position)=>
+        <Field key={index+':'+position} label={questionCountLabels[group.types[0]]}><input type="number" min={1} max={40}
+          value={group.count} onChange={event=>{
+            const count=event.target.valueAsNumber
+            if(!Number.isInteger(count)||count<1||count>40) return
+            editPattern({...activePattern,sections:activePattern.sections.map((entry,i)=>i===index
+              ?{...entry,groups:entry.groups.map((row,j)=>j===position?{...row,count,attempt:count}:row)}:entry)})
+          }}/></Field>))}</div>}
       {catalogue.status==='practice'&&<Alert>Original practice materials. Official 2027 curriculum, syllabus and patterns require reviewed sources.</Alert>}
       <fieldset className="assessment-fieldset">
         <legend>{t('Chapter coverage')}</legend>
@@ -294,8 +308,8 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       <Preview paper={paper} set={set} keys={keys}/>
       <p>{t('For searchable text in a PDF, choose Print and use Save as PDF when your browser offers it.')}</p>
       <div className="actions">
-        {(['pdf','word','print'] as const).map(kind=><button className="button outline" key={kind} disabled={pending||kind==='word'&&layout==='two'} onClick={()=>void perform(async()=>{
-          if(kind==='word') await (await import('./assessment/word')).outputWord(paper.snapshot,set,layout==='compact',keys)
+        {(['pdf','word','print'] as const).map(kind=><button className="button outline" key={kind} disabled={pending} onClick={()=>void perform(async()=>{
+          if(kind==='word') await (await import('./assessment/word')).outputWord(paper.snapshot,set,layout,keys)
           else await (await import('./assessment/pdf-print')).outputPdf(paper.snapshot,set,layout,kind,keys)
         })}>{t(kind==='pdf'?'Download PDF':kind==='word'?'Download DOCX':'Print')}</button>)}
         <button className="button outline" disabled={pending} onClick={()=>void perform(async()=>{

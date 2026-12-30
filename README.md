@@ -169,6 +169,6 @@ PowerShell mein upar walay commands chalayen. Browser mein `http://localhost:517
 
 ## Assessment Engine
 
-The Owner portal includes **Academics → Test Generator**. The Grade 10 catalogues use the current PECTAA editions and notice 1266 for 2026–27. Mathematics defaults to English medium and supports the verified 75-mark board pattern. English and Urdu provide original 75-mark practice, chapter reviews, and writing and grammar questions. See the [Owner guide](docs/assessment/OWNER_GUIDE.md), [edition evidence and coverage](docs/assessment/PECTAA_2027_EDITION_RELEASE.md), and [local verification and release instructions](docs/assessment/DEPLOYMENT_GUIDE.md).
+The Owner portal includes **Academics → Test Generator**. The Grade 10 catalogues use the current PECTAA editions and notice 1266 for 2026–27. Mathematics defaults to English medium and supports the verified 75-mark board pattern. English and Urdu provide original 75-mark practice, chapter reviews, and writing and grammar questions. See the [Owner guide](docs/assessment/OWNER_GUIDE.md), [current release evidence and coverage](docs/assessment/FINAL_RELEASE.md), and [local verification and release instructions](docs/assessment/DEPLOYMENT_GUIDE.md).
 
 Use the [Cloud intake checklist](docs/assessment/CLOUD_ACADEMIC_INTAKE.md) for future academic revisions. All source processing stays in the Cloud workspace.

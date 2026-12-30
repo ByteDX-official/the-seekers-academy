@@ -113,7 +113,7 @@ describe('owner acceptance migration and localization',()=>{
 })
 
 describe('production compatibility at migration 0009',()=>{
-  it('maps class names conservatively and leaves all old relationships and credentials intact',async()=>{
+  it('maps class names and preserves populated academy data and credentials through migration 0011',async()=>{
     const {sql,env}=testDatabase(8)
     try {
       sql.exec(`INSERT INTO subjects VALUES('chem-ten','grade-10','Chemistry',3),('chem-nine','grade-9',' CHEMISTRY ',2),
@@ -154,6 +154,13 @@ describe('production compatibility at migration 0009',()=>{
       const links=sql.prepare('SELECT subject_id,master_id FROM class_subject_assignments ORDER BY subject_id').all()
       expect(links.map(row=>row.subject_id)).toEqual(['chem-nine','chem-ten'])
       expect(links[0].master_id).toEqual(links[1].master_id)
+      sql.exec(readFileSync('migrations/0010_notification_readiness.sql','utf8'))
+      const tables=sql.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all()
+      const beforeAssessment=()=>tables.map(({name})=>sql.prepare('SELECT * FROM "'+String(name)+'" ORDER BY rowid').all())
+      const preAssessmentRows=beforeAssessment()
+      sql.exec(readFileSync('migrations/0011_assessment_engine.sql','utf8'))
+      expect(beforeAssessment()).toEqual(preAssessmentRows)
+      expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([])
       Object.assign(env,{APP_ORIGIN:'http://localhost:5173',APP_ENV:'development'})
       const response=await worker.fetch(new Request(env.APP_ORIGIN+'/api/auth/session',{headers:{Cookie:'academy-local='+cookie}}),env,{} as ExecutionContext)
       expect(await response.json()).toMatchObject({user:{role:'owner'},scope:'owner-device',needsSetup:false})

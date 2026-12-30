@@ -1,5 +1,7 @@
 # ByteDX Assessment Engine acceptance
 
+See the [current release review](FINAL_RELEASE.md) for the expanded bank, benchmark and Owner handoff. The sections below retain the prior acceptance evidence.
+
 ## 2026–27 edition-backed update
 
 | Requirement | Status |

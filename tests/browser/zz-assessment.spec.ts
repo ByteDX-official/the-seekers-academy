@@ -359,3 +359,122 @@ test('edition-backed Owner papers use notice 1266 and export three original spec
   }
   await student.close()
 })
+
+test('Owner can create, replace, save and export the release samples from the generator',async({page,context})=>{
+  test.setTimeout(210_000)
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'owner-release')])
+  const shortPattern=await write<{id:string}>(page.request,'pattern',{value:{
+    kind:'custom',title:'Short circle review',duration:10,sections:[{title:'Circle review',instructions:'',groups:[
+      {types:['mcq'],attempt:1,count:1,marks:1,chapters:[]},
+      {types:['short'],attempt:1,count:1,marks:2,chapters:[]},
+    ]}],
+  }})
+  const artifacts=process.env.ACADEMY_ASSESSMENT_ARTIFACTS??'test-results/assessment'
+  mkdirSync(artifacts,{recursive:true})
+  await page.goto('/portal/assessment')
+  await expect(page.getByRole('combobox',{name:'Class',exact:true})).toHaveValue('grade-10')
+  const subject=page.getByRole('combobox',{name:'Subject',exact:true})
+  const pattern=page.getByRole('combobox',{name:'Paper pattern',exact:true})
+  const title=page.getByLabel('Test title',{exact:true})
+  const layout=page.getByRole('combobox',{name:'Print layout',exact:true})
+  const clear=page.getByRole('button',{name:'Clear all',exact:true})
+  const chooseChapter=(name:RegExp)=>page.getByRole('checkbox',{name}).check()
+  const clickGenerate=async()=>{
+    const response=page.waitForResponse(result=>result.url().endsWith(path+'generate')&&result.request().method()==='POST')
+    await page.getByRole('button',{name:'Generate paper',exact:true}).click()
+    const result=await response
+    expect(result.status(),await result.text()).toBe(201)
+    await expect(page.getByRole('heading',{name:'Paper preview'})).toBeVisible()
+    return result.json() as Promise<SavedPaper>
+  }
+  const close=()=>page.getByRole('button',{name:'Close preview',exact:true}).click()
+  const exportPaper=async(file:string)=>{
+    let word=''
+    for(const ext of ['pdf','docx'] as const) {
+      const download=page.waitForEvent('download',{timeout:25_000})
+      await page.getByRole('button',{name:'Download '+ext.toUpperCase(),exact:true}).click()
+      const output=artifacts+'/'+file+'.'+ext
+      await (await download).saveAs(output)
+      const bytes=readFileSync(output)
+      if(ext==='pdf') expect(bytes.subarray(0,5).toString()).toBe('%PDF-')
+      else {
+        word=strFromU8(unzipSync(bytes)['word/document.xml'])
+        expect(word).toContain('<w:pgSz w:w="11906" w:h="16838"/>')
+        expect(word).toContain('<w:t xml:space="preserve">')
+      }
+    }
+    return word
+  }
+
+  await subject.selectOption('demo-math')
+  await expect(page.getByRole('combobox',{name:'Medium',exact:true})).toHaveValue('en')
+  await expect(page.getByRole('combobox',{name:'Syllabus mode',exact:true})).toHaveValue(mathematicsCatalogue.id+'-1266')
+  await pattern.selectOption('pectaa-mathematics-daily')
+  await title.fill('Mathematics · 25-mark chapters 2 and 3')
+  await chooseChapter(/^2\. Quadratic Equations/u)
+  await chooseChapter(/^3\. Matrices/u)
+  await page.getByRole('spinbutton',{name:'MCQ count',exact:true}).fill('3')
+  await page.getByRole('spinbutton',{name:'Short-question count',exact:true}).fill('7')
+  const daily=await clickGenerate()
+  expect(daily.snapshot.generated.total).toBe(25)
+  expect(daily.snapshot.generated.sets[0].items.filter(item=>item.question.type==='mcq')).toHaveLength(3)
+  await page.getByText('Edit draft and choose questions',{exact:true}).click()
+  const replacement=page.waitForResponse(result=>result.url().endsWith(path+'generate')&&result.request().method()==='POST')
+  await page.getByRole('button',{name:'Replace',exact:true}).first().click()
+  const replacementResponse=await replacement
+  expect(replacementResponse.status(),await replacementResponse.text()).toBe(201)
+  const replaced=await replacementResponse.json() as SavedPaper
+  expect(replaced.id).toBe(daily.id)
+  expect(replaced.revision).toBeGreaterThan(daily.revision)
+  expect(replaced.snapshot.generated.sets[0].items[0].question.id).not.toBe(daily.snapshot.generated.sets[0].items[0].question.id)
+  await exportPaper('math-25-chapters')
+  await page.getByLabel('MCQ answer key',{exact:true}).check()
+  const answerWord=await exportPaper('math-25-mcq-key')
+  expect(answerWord).toContain('MCQ answer key')
+  expect(answerWord).not.toContain('Chapter coverage')
+  await close()
+
+  await pattern.selectOption('pectaa-1266-maths-board-em')
+  await title.fill('Mathematics · 75-mark PECTAA pattern')
+  await page.getByRole('button',{name:'Select all',exact:true}).click()
+  const board=await clickGenerate()
+  expect(board.snapshot.generated.total).toBe(75)
+  expect(board.snapshot.generated.sets[0].items).toHaveLength(52)
+  await exportPaper('math-75-pectaa')
+  await layout.selectOption('two')
+  await page.getByRole('button',{name:'Download PDF',exact:true}).click()
+  await expect(page.getByText('This paper exceeds half an A4 sheet at a readable size. Choose compact A4.',{exact:true})).toBeVisible()
+  await close()
+
+  await pattern.selectOption(shortPattern.id)
+  await title.fill('Mathematics · circle review for two copies')
+  await clear.click()
+  await chooseChapter(/^8\. Chords/u)
+  expect((await clickGenerate()).snapshot.generated.total).toBe(3)
+  await layout.selectOption('two')
+  const twoWord=await exportPaper('math-two-copies-a4')
+  expect(twoWord).toContain('w:insideH w:val="dashed"')
+  expect(twoWord.match(/circle review for two copies/gu)).toHaveLength(2)
+  await page.evaluate(()=>{window.print=()=>{document.documentElement.dataset.printed='yes'}})
+  await page.getByRole('button',{name:'Print',exact:true}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-printed','yes')
+  await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))
+  await expect(page.locator('#assessment-print-host')).toHaveCount(0)
+  await close()
+
+  for(const [subjectId,heading,chapter,file] of [
+    ['demo-eng','English · chapter review','My Beloved Pakistan','english-chapter-compact'],
+    ['assessment-urdu','اردو · سبق کی مختصر مشق','سر سید کا بچپن','urdu-chapter-compact'],
+  ]) {
+    await subject.selectOption(subjectId)
+    await title.fill(heading)
+    await chooseChapter(new RegExp(chapter,'u'))
+    expect((await clickGenerate()).snapshot.generated.total).toBe(8)
+    await layout.selectOption('compact')
+    const doc=await exportPaper(file)
+    expect(doc).toContain('w:top="630"')
+    if(subjectId==='assessment-urdu') expect(doc).toContain('<w:bidi/>')
+    await close()
+  }
+})

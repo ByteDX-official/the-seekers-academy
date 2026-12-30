@@ -34,6 +34,8 @@ async function loadCatalogue(c:Ctx,id:string) {
   return result
 }
 const practiceCache=new Map<string,Question[]>()
+// Built-in entries are stable within the isolate; freshly parsed imports are weakly held.
+const generationCache={signatures:new WeakMap<Question,string>(),alignments:new WeakMap<Catalogue,WeakMap<Question,boolean>>()}
 function original(catalogue:string,variant:Question['medium']) {
   if(!practiceCatalogues.some(item=>item.id===catalogue)) return pectaaQuestions(catalogue,variant)
   const cacheKey=catalogue+':'+variant
@@ -76,14 +78,20 @@ assessment.get('/assessment/questions',async c=>{
   }
   return c.json({questions:selected.slice(0,30),next:selected.length>30?query.offset+30:null})
 })
-async function applicableRequest(c:Ctx,request:Selection,catalogue:Catalogue) {
+function requiresCurrentSyllabus(catalogue:Catalogue,scope:Selection['scope']) {
+  return catalogue.status==='reviewed'&&catalogue.grade===10&&scope.session==='2026-27'
+}
+function currentSyllabusQuery(c:Ctx,scope:Selection['scope']) {
+  return db(c).stmt(`SELECT body FROM assessment_resources
+    WHERE institution=? AND kind='syllabus' AND active=1 AND json_extract(body,'$.scope.catalogue')=?
+    AND json_extract(body,'$.scope.session')=? AND json_extract(body,'$.scope.exam')=?
+    AND json_extract(body,'$.scope.medium')=? LIMIT 65`,institution,scope.catalogue,scope.session,scope.exam,scope.medium)
+}
+async function applicableRequest(c:Ctx,request:Selection,catalogue:Catalogue,loaded?:QuestionRow[]) {
   if(catalogue.status==='reviewed'&&!reviewedBook(catalogue,request.scope.medium)) return fail(422,'This edition does not support the selected medium.')
-  if(catalogue.status==='reviewed'&&catalogue.grade===10&&request.scope.session==='2026-27') {
+  if(requiresCurrentSyllabus(catalogue,request.scope)) {
     const {scope}=request
-    const rows=await db(c).all<{body:string}>(`SELECT body FROM assessment_resources
-      WHERE institution=? AND kind='syllabus' AND active=1 AND json_extract(body,'$.scope.catalogue')=?
-      AND json_extract(body,'$.scope.session')=? AND json_extract(body,'$.scope.exam')=?
-      AND json_extract(body,'$.scope.medium')=? LIMIT 65`,institution,scope.catalogue,scope.session,scope.exam,scope.medium)
+    const rows=loaded??(await currentSyllabusQuery(c,scope).all<QuestionRow>()).results
     const entries=[...pectaaSyllabuses.map(row=>row.value).filter(value=>sameScope(value.scope,scope)),
       ...rows.map(row=>JSON.parse(row.body) as Syllabus)]
     const latest=entries.length<=64?latestSyllabus(catalogue,scope,entries):null
@@ -269,16 +277,21 @@ assessment.post('/assessment/pattern/:id/archive',async c=>{
   return c.json({ok:true})
 })
 
-async function candidates(c:Ctx,request:Selection) {
+function candidateQuery(c:Ctx,request:Selection) {
   const allowedTypes=[...new Set(compilePattern(request.pattern).sections.flatMap(section=>section.flatMap(({group})=>group.types)))]
   const chapters=[...new Set(request.coverage.map(ref=>ref.chapter))]
-  const bank=original(request.scope.catalogue,request.scope.medium)
-  const rows=await db(c).all<QuestionRow>(`SELECT body FROM assessment_questions
+  return db(c).stmt(`SELECT body FROM assessment_questions
     WHERE institution=? AND catalogue=? AND medium=? AND active=1
     AND type IN (SELECT value FROM json_each(?)) AND chapter IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1001`,
     institution,request.scope.catalogue,request.scope.medium,JSON.stringify(allowedTypes),JSON.stringify(chapters))
+}
+function candidatePool(request:Selection,rows:QuestionRow[]) {
   if(rows.length>1000) fail(422,'The selected imported pool exceeds 1,000 candidates. Narrow chapter or question type coverage.')
-  return [...bank,...rows.map(row=>JSON.parse(row.body) as Question)]
+  const bank=original(request.scope.catalogue,request.scope.medium)
+  return rows.length?[...bank,...rows.map(row=>JSON.parse(row.body) as Question)]:bank
+}
+async function candidates(c:Ctx,request:Selection) {
+  return candidatePool(request,(await candidateQuery(c,request).all<QuestionRow>()).results)
 }
 const paperRow=(row:{id:string;revision:number;state:'draft'|'final';snapshot:string}):SavedPaper=>({...row,snapshot:JSON.parse(row.snapshot) as PaperSnapshot})
 async function loadPaper(c:Ctx,id:string) {
@@ -309,15 +322,40 @@ async function savePaper(c:Ctx,snapshot:PaperSnapshot,previous?:z.infer<typeof v
     database.stmt('INSERT INTO assessment_papers VALUES(?,?,1,?,?,?,?,?,?)',institution,id,state,snapshot.meta.title,
       snapshot.generated.catalogue.id,snapshot.generated.request.scope.medium,data,at),audit(c,'create','assessment_paper',id),
   ])
-  return {id,revision:(previous?.revision??0)+1,state,snapshot} satisfies SavedPaper
+  const revision=(previous?.revision??0)+1
+  return JSON.stringify({id,revision,state}).slice(0,-1)+',"snapshot":'+data+'}'
 }
-const generateInput=z.object({meta:paperMeta,request:selection,patternId:slug.optional(),previous:version.optional()})
+function savedResponse(c:Ctx,body:string,status:200|201=200) {
+  return c.body(body,status,{'Content-Type':'application/json; charset=UTF-8'})
+}
+const generateInput=z.object({meta:paperMeta,request:selection.omit({pattern:true}).extend({pattern:z.unknown().optional()}),
+  patternId:slug.optional(),previous:version.optional()})
 assessment.post('/assessment/generate',async c=>{
   const data=await json(c,generateInput)
   const database=db(c)
-  const cat=await loadCatalogue(c,data.request.scope.catalogue)
-  const association=await database.one<{className:string;subjectName:string}>(`SELECT cl.name className,s.name subjectName
-    FROM subjects s JOIN classes cl ON cl.id=s.class_id WHERE cl.id=? AND s.id=?`,data.meta.classId,data.meta.subjectId)
+  const [cat,storedPattern]=await Promise.all([
+    loadCatalogue(c,data.request.scope.catalogue),
+    data.patternId?resource<Pattern>(c,'pattern',data.patternId):null,
+  ])
+  if(data.patternId&&!storedPattern) return fail(404,'Saved pattern unavailable')
+  const selectedPattern=storedPattern??pattern.parse(data.request.pattern)
+  if(!storedPattern&&selectedPattern.kind!=='custom') return fail(422,'Use a reviewed saved official pattern')
+  const input={...data.request,pattern:selectedPattern}
+  type Association={className:string;subjectName:string}
+  const [rows,previous,recent]=await Promise.all([
+    database.batch([
+      database.stmt(`SELECT cl.name className,s.name subjectName FROM subjects s JOIN classes cl ON cl.id=s.class_id
+        WHERE cl.id=? AND s.id=?`,data.meta.classId,data.meta.subjectId),
+      candidateQuery(c,input),
+      ...(requiresCurrentSyllabus(cat,input.scope)?[currentSyllabusQuery(c,input.scope)]:[]),
+    ]),
+    data.previous?loadPaper(c,data.previous.id):undefined,
+    input.recent?database.all<{items:string}>(`SELECT (
+      SELECT json_group_array(DISTINCT json_extract(item.value,'$.question.equivalent')) FROM json_each(snapshot,'$.generated.sets') s
+      JOIN json_each(s.value,'$.items') item
+    ) items FROM assessment_papers WHERE institution=? AND catalogue=? AND medium=? AND state='final' ORDER BY updated_at DESC LIMIT ?`,institution,cat.id,input.scope.medium,input.recent):[],
+  ])
+  const association=rows[0].results[0] as Association|undefined
   if(!association) return fail(422,'Select a subject assigned to the Academy class')
   const grade=/^(?:grade|class)[ -]?(\d{1,2})$/iu.exec(data.meta.classId)??/^(?:grade|class)\s+(\d{1,2})$/iu.exec(association.className.trim())
   if(grade&&Number(grade[1])!==cat.grade) fail(422,'The curriculum grade does not match this Academy class')
@@ -325,21 +363,10 @@ assessment.post('/assessment/generate',async c=>{
   const knownSubject=/^(?:maths?|mathematics|ریاضی)$/u.test(subject)?'mathematics':
     /^(?:english|انگریزی)$/u.test(subject)?'english':/^(?:urdu|اردو)$/u.test(subject)?'urdu':null
   if(knownSubject&&knownSubject!==cat.subject) fail(422,'The curriculum subject does not match this Academy subject')
-  const storedPattern=data.patternId?await resource<Pattern>(c,'pattern',data.patternId):null
-  if(data.patternId&&!storedPattern) return fail(404,'Saved pattern unavailable')
-  if(!storedPattern&&data.request.pattern.kind!=='custom') return fail(422,'Use a reviewed saved official pattern')
-  const {request,rules:syllabus}=await applicableRequest(c,{...data.request,pattern:storedPattern??data.request.pattern},cat)
-  const previous=data.previous?await loadPaper(c,data.previous.id):undefined
-  const [bank,recent]=await Promise.all([
-    candidates(c,request),
-    request.recent?database.all<{items:string}>(`SELECT (
-      SELECT json_group_array(DISTINCT json_extract(item.value,'$.question.equivalent')) FROM json_each(snapshot,'$.generated.sets') s
-      JOIN json_each(s.value,'$.items') item
-    ) items FROM assessment_papers WHERE institution=? AND catalogue=? AND medium=? AND state='final' ORDER BY updated_at DESC LIMIT ?`,
-    institution,cat.id,request.scope.medium,request.recent):[],
-  ])
+  const {request,rules:syllabus}=await applicableRequest(c,input,cat,rows[2]?.results as QuestionRow[]|undefined)
+  const bank=candidatePool(request,rows[1].results as QuestionRow[])
   try {
-    const generated=generate(request,cat,syllabus,bank,recent.flatMap(row=>JSON.parse(row.items) as string[]))
+    const generated=generate(request,cat,syllabus,bank,recent.flatMap(row=>JSON.parse(row.items) as string[]),generationCache)
     const edits:Record<string,string>={}
     if(previous) {
       const before=previous.snapshot.generated.sets[0]
@@ -352,7 +379,7 @@ assessment.post('/assessment/generate',async c=>{
         }
       }
     }
-    return c.json(await savePaper(c,{schemaVersion:1,meta:data.meta,...association,
+    return savedResponse(c,await savePaper(c,{schemaVersion:1,meta:data.meta,...association,
       branding:{name:'The Seeker’s Academy',logoUrl:'/assets/branding/academy-mark.webp'},generated,edits},data.previous),201)
   } catch(error) {
     if(error instanceof GenerationError) return fail(422,error.message)
@@ -373,18 +400,18 @@ assessment.post('/assessment/edit',async c=>{
   if(Object.keys(data.edits).length && (paper.snapshot.generated.request.pattern.kind!=='custom'||paper.snapshot.generated.syllabus)) {
     fail(422,'Use a custom full-syllabus practice draft to edit question text')
   }
-  return c.json(await savePaper(c,{...paper.snapshot,meta:{...paper.snapshot.meta,title:data.title,instructions:data.instructions,
+  return savedResponse(c,await savePaper(c,{...paper.snapshot,meta:{...paper.snapshot.meta,title:data.title,instructions:data.instructions,
     date:data.date,showStudentFields:data.showStudentFields},edits:data.edits},data))
 })
 assessment.post('/assessment/finalize',async c=>{
   const data=await json(c,version)
   const paper=await loadPaper(c,data.id)
-  return c.json(await savePaper(c,paper.snapshot,data,true))
+  return savedResponse(c,await savePaper(c,paper.snapshot,data,true))
 })
 assessment.post('/assessment/duplicate',async c=>{
   const data=await json(c,z.object({id:key}))
   const paper=await loadPaper(c,data.id)
-  return c.json(await savePaper(c,paper.snapshot),201)
+  return savedResponse(c,await savePaper(c,paper.snapshot),201)
 })
 assessment.get('/assessment/roster',async c=>{
   const subjectId=key.parse(c.req.query('subject')),day=dateOnly.parse(c.req.query('day'))

@@ -1,4 +1,7 @@
 const labels:Record<string,[string,string]>={
+  'MCQ count':['معروضی سوالات کی تعداد','MCQs ki tadaad'],
+  'Short-question count':['مختصر سوالات کی تعداد','Mukhtasar sawalon ki tadaad'],
+  'Long-question count':['تفصیلی سوالات کی تعداد','Tafseeli sawalon ki tadaad'],
   'Reviewed syllabus pending':['منظور شدہ نصاب کی تصدیق باقی ہے','Manzoor shuda syllabus ki tasdeeq baqi hai'],
   'For searchable text in a PDF, choose Print and use Save as PDF when your browser offers it.':[
     'تلاش کے قابل PDF کے لیے پرنٹ منتخب کریں، پھر اگر براؤزر اجازت دے تو PDF محفوظ کریں۔',
