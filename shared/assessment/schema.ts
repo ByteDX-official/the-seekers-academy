@@ -98,7 +98,7 @@ const slot=z.object({
 }).refine(value=>value.refs||value.types||value.skills,'Add a topic, type or skill constraint for the slot')
 const group=z.object({
   count:z.number().int().min(1).max(40),attempt:z.number().int().min(1).max(40),
-  marks:z.number().int().min(1).max(100),types:z.array(slug).min(1).max(12),chapters:z.array(slug).max(30).default([]),
+  marks:z.number().int().min(1).max(100),types:z.array(slug).min(1).max(12),skills:z.array(slug).min(1).max(12).optional(),chapters:z.array(slug).max(30).default([]),
   slots:z.array(slot.nullable()).min(1).max(40).optional(),
 }).superRefine((value,ctx)=>{
   if(value.attempt>value.count) ctx.addIssue({code:'custom',message:'Required attempts cannot exceed displayed questions'})
@@ -123,7 +123,7 @@ function choiceLevel(depth:number):z.ZodType<Choice> {
     .refine(choice=>choice.attempt<choice.options.length,'Attempt fewer options than the number offered')
 }
 export const pattern=z.object({
-  title:plain(100),duration:z.number().int().min(5).max(300),
+  title:plain(100),duration:z.number().int().min(5).max(300),catalogue:slug.optional(),
   kind:z.enum(['custom','board','model','mock','sample']),official:z.object({source:slug,scope:applicability,revision:plain(100).optional(),document:source.optional()}).optional(),
   sections:z.array(z.object({title:plain(100),instructions:z.string().max(500),groups:z.array(group).max(10),
     choices:z.array(choiceLevel(3)).min(1).max(4).optional(),
@@ -139,7 +139,7 @@ export const dataset=z.object({
   syllabuses:z.array(syllabus).max(8).default([]),patterns:z.array(z.object({id:slug,value:pattern})).max(8).default([]),
 })
 export const selection=z.object({
-  scope:applicability,syllabus:slug.optional(),coverage:z.array(coordinate).min(1).max(64),
+  scope:applicability,syllabus:slug.optional(),fullBookPractice:z.literal(true).optional(),coverage:z.array(coordinate).min(1).max(64),
   pattern, difficulty:z.union([difficulty,z.literal('mixed')]).default('mixed'),
   seed:z.string().min(1).max(80),recent:z.number().int().min(0).max(10).default(0),
   sets:z.number().int().min(1).max(3).default(1),

@@ -1,20 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Block, Catalogue, Question } from '../../../shared/assessment/schema'
+import type { Catalogue, Question } from '../../../shared/assessment/schema'
 import { api, useApi } from '../../api'
-import { renderBlock } from './render'
+import QuestionBlocks from './QuestionBlocks'
 import { Alert, Field, Load } from '../../ui'
 
 type Results={questions:Question[];next:number|null}
-function RichBlock({block}:{block:Block}) {
-  const ref=useRef<HTMLDivElement>(null)
-  useEffect(()=>{
-    const target=ref.current
-    target?.replaceChildren(renderBlock(block))
-    return ()=>target?.replaceChildren()
-  },[block])
-  return <div ref={ref}/>
-}
 export default function Bank({catalogue,medium,onChoose,eligible,attempted}:{catalogue:Catalogue;medium:Question['medium'];
   onChoose?:(id:string)=>void;eligible?:(item:Question)=>boolean;attempted?:string}) {
   const {t}=useTranslation()
@@ -79,8 +70,7 @@ export default function Bank({catalogue,medium,onChoose,eligible,attempted}:{cat
       {data.questions.map(item=><article key={item.id} className="assessment-bank-item">
         <div className="assessment-meta"><span>{item.id}</span><span>{item.type} · {item.marks} · {item.difficulty}</span>
           <span>{item.provenance} · {item.verification}</span></div>
-        {item.body.map((block,index)=>block.format==='text'?<p key={index} dir={block.lang==='ur'?'rtl':'ltr'}>{block.text}</p>:
-          <RichBlock key={index} block={block}/>)}
+        <QuestionBlocks blocks={item.body}/>
         <p className="muted">{item.refs.map(ref=>Object.values(ref).join(' / ')).join(' · ')}</p>
         {source(item)&&<p>{source(item)?.title} · {item.evidence?.page}</p>}
         <div className="actions">

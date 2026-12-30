@@ -85,10 +85,15 @@ export function matchesGroup(question:Question,group:QuestionGroup,position:numb
   const constraint=group.slots?.[position]
   const refs=constraint?.refs
   return group.types.includes(question.type)&&question.marks===group.marks&&
+    (!group.skills||group.skills.every(skill=>question.skills?.includes(skill)))&&
     (!constraint?.types||constraint.types.includes(question.type))&&
     (!constraint?.skills||constraint.skills.every(skill=>question.skills?.includes(skill)))&&
     (!refs||question.refs.every(ref=>refs.some(scope=>contains(scope,ref))))&&
     (!group.chapters.length||question.refs.every(ref=>group.chapters.includes(ref.chapter)))
+}
+
+export function questionSignature(question:Question) {
+  return JSON.stringify([question.body,question.options?.map(option=>JSON.stringify(option)).sort()]).replace(/\s+/gu,' ')
 }
 
 export const attemptedMarks=(pattern:Pattern)=>compilePattern(pattern).total
@@ -152,7 +157,7 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
   for(const item of available) {
     let signature=cache?.signatures.get(item)
     if(signature===undefined) {
-      signature=JSON.stringify([item.body,item.options?.map(option=>JSON.stringify(option)).sort()]).replace(/\s+/gu,' ')
+      signature=questionSignature(item)
       cache?.signatures.set(item,signature)
     }
     const identity=signatures.get(signature)??item.equivalent

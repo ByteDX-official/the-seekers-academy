@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { pkDate } from '../../shared/calendar'
 import { latestSyllabus } from '../../shared/assessment/provenance'
 import { compilePattern } from '../../shared/assessment/pattern-layout'
-import { attemptedMarks, eligibility, matchesGroup, sameScope } from '../../shared/assessment/engine'
+import { attemptedMarks, contains, sameScope } from '../../shared/assessment/engine'
 import type { PaperSet } from '../../shared/assessment/engine'
 import type { SavedPaper } from '../../shared/assessment/paper'
 import type { Catalogue, Coordinate, PaperMeta, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
@@ -12,19 +12,29 @@ import { api, queryClient, useApi } from '../api'
 import { Alert, Field, Load, PageTitle, Panel } from '../ui'
 import Bank from './assessment/Bank'
 import PatternForm from './assessment/PatternForm'
+import DailyPattern from './assessment/DailyPattern'
+import ReplacementPicker from './assessment/ReplacementPicker'
+import QuestionBlocks from './assessment/QuestionBlocks'
+import { questionReference } from './assessment/question-reference'
 import { defaultPattern } from '../../shared/assessment/practice-pattern'
-import { previewDocument } from './assessment/render'
+import { layoutPages } from './assessment/render'
 import type { Layout } from './assessment/render'
 import './assessment/assessment.css'
 
 const base='/owner/assessment/'
 type Option={id:string;name:string}
 type Resources={classes:Option[];subjects:(Option&{class_id:string})[];catalogues:Catalogue[];
-  patterns:{id:string;value:Pattern}[];syllabuses:{id:string;value:Syllabus}[]}
+  references?:Record<string,Pattern>;patterns:{id:string;value:Pattern}[];syllabuses:{id:string;value:Syllabus}[]}
 type History={papers:{id:string;title:string;state:string;revision:number;updated_at:number}[];next:number|null}
 type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
 const defaults={classId:'grade-10',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
-const questionCountLabels:Record<string,string>={mcq:'MCQ count',short:'Short-question count',long:'Long-question count'}
+const wizard=['Setup','Pattern','Questions','Preview and export'] as const
+type Diagnostics={counts:Record<string,number>;shortages:{types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
+function subjectKey(name:string) {
+  const key=name.trim().toLowerCase()
+  return /^(maths?|mathematics|ریاضی)$/u.test(key)?'mathematics':/^(english|انگریزی)$/u.test(key)?'english':
+    /^(urdu|اردو)$/u.test(key)?'urdu':''
+}
 const mediumOptions=[{id:'en',label:'English'},{id:'ur',label:'اردو'},{id:'bilingual',label:'English / اردو'}] as const
 function remembered():typeof defaults {
   try {
@@ -32,15 +42,35 @@ function remembered():typeof defaults {
     return {...defaults,...previous}
   } catch {return defaults}
 }
-function Preview({paper,set,keys}:{paper:SavedPaper;set:PaperSet;keys:boolean}) {
+function Preview({paper,set,keys,layout}:{paper:SavedPaper;set:PaperSet;keys:boolean;layout:Layout}) {
+  const {t}=useTranslation()
   const ref=useRef<HTMLDivElement>(null)
+  const [result,setResult]=useState<{pages:number;error?:string}|null>(null)
   useEffect(()=>{
-    const node=ref.current
-    if(!node) return
-    node.replaceChildren(previewDocument(paper.snapshot,set,keys))
-    return ()=>node.replaceChildren()
-  },[paper,set,keys])
-  return <div className="assessment-preview" ref={ref}/>
+    const view=ref.current
+    if(!view) return
+    let active=true
+    const host=document.createElement('div')
+    host.style.cssText='position:fixed;top:0;left:-10000px;width:794px;pointer-events:none'
+    host.setAttribute('aria-hidden','true')
+    document.body.appendChild(host)
+    const observer=new ResizeObserver(()=>{
+      view.style.setProperty('--paper-zoom',String(Math.min(1,view.clientWidth/794)))
+    })
+    observer.observe(view)
+    layoutPages(host,paper.snapshot,set,layout,keys).then(pages=>{
+      if(!active) return
+      view.replaceChildren(...pages)
+      setResult({pages:pages.length})
+    }).catch(error=>{
+      if(active) setResult({pages:0,error:error instanceof Error?error.message:t('Unable to prepare the paper preview.')})
+    }).finally(()=>host.remove())
+    return ()=>{active=false;observer.disconnect();host.remove();view.replaceChildren();setResult(null)}
+  },[paper,set,keys,layout,t])
+  return <>
+    <p aria-live="polite">{result?.error?t(result.error):result?t('A4 pages')+' · '+result.pages:t('Preparing print preview…')}</p>
+    <div className="assessment-preview" ref={ref}/>
+  </>
 }
 export default function Assessment() {
   const resources=useApi<Resources>(base+'catalogue')
@@ -50,6 +80,17 @@ export default function Assessment() {
 function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unknown>}) {
   const {t}=useTranslation()
   const [tab,setTab]=useState<Tab>('Generate')
+  const [step,setStep]=useState(0)
+  const [fullBook,setFullBook]=useState(false)
+  const [bankCatalogueId,setBankCatalogue]=useState('')
+  const [bankMedium,setBankMedium]=useState<Question['medium']>('en')
+  const [confirmed,setConfirmed]=useState(false)
+  const [questionPage,setQuestionPage]=useState(0)
+  const wizardHeading=useRef<HTMLHeadingElement>(null)
+  function go(next:number) {
+    setStep(next)
+    requestAnimationFrame(()=>wizardHeading.current?.focus())
+  }
   const [prefs,setPrefs]=useState(remembered)
   const [title,setTitle]=useState('')
   const [coverage,setCoverage]=useState<Coordinate[]>([])
@@ -63,11 +104,11 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const [setLabel,setSetLabel]=useState('A')
   const [locked,setLocked]=useState<Record<string,string>>({})
   const [manual,setManual]=useState<number|null>(null)
-  const [layout,setLayout]=useState<Layout>('standard')
+  const [layout,setLayout]=useState<Layout>('compact')
   const [keys,showKeys]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
-  const [coverageReport,setCoverageReport]=useState<Record<string,number>|null>(null)
+  const [coverageReport,setCoverageReport]=useState<Diagnostics|null>(null)
   const [pending,setPending]=useState(false)
   const guard=useRef(false)
   const [historyPage,setHistoryPage]=useState(0)
@@ -80,32 +121,44 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const classId=data.classes.some(item=>item.id===prefs.classId)?prefs.classId:''
   const subjects=data.subjects.filter(item=>item.class_id===classId)
   const subjectId=subjects.some(item=>item.id===prefs.subjectId)?prefs.subjectId:''
-  const catalogue=data.catalogues.find(item=>item.id===prefs.catalogue)??data.catalogues[0]
+  const subject=subjectKey(subjects.find(item=>item.id===subjectId)?.name??'')
+  const catalogues=data.catalogues.filter(item=>!subject||item.subject===subject)
+  const catalogue=catalogues.find(item=>item.id===prefs.catalogue)??catalogues[0]??data.catalogues[0]
   const supported=mediumOptions.filter(option=>catalogue.textbooks?.length
     ?catalogue.textbooks.some(book=>book.medium===option.id)
     :catalogue.subject==='english'?option.id==='en':catalogue.subject==='urdu'?option.id==='ur':true)
+  const bankCatalogue=data.catalogues.find(item=>item.id===bankCatalogueId)??catalogue
+  const bankMedia=mediumOptions.filter(option=>bankCatalogue.textbooks?.length
+    ?bankCatalogue.textbooks.some(book=>book.medium===option.id)
+    :bankCatalogue.subject==='mathematics'||option.id===(bankCatalogue.subject==='urdu'?'ur':'en'))
+  const bankVariant=bankMedia.some(option=>option.id===bankMedium)?bankMedium:bankMedia[0].id
   const variant=supported.some(option=>option.id===prefs.medium)?prefs.medium:supported[0].id
   const syllabuses=data.syllabuses.filter(row=>row.value.scope.catalogue===catalogue.id&&
     row.value.scope.session===prefs.session&&row.value.scope.medium===variant)
-  const mandatory=catalogue.status==='reviewed'&&catalogue.grade===10&&prefs.session==='2026-27'
+  const mandatory=!fullBook&&catalogue.status==='reviewed'&&catalogue.grade===10&&prefs.session==='2026-27'
   const latest=mandatory?latestSyllabus(catalogue,scope(),syllabuses.map(row=>row.value)):null
-  const startingPattern=catalogue.status==='reviewed'?data.patterns.find(item=>item.id===(catalogue.subject==='mathematics'
-    ?'pectaa-maths-chapter-review':catalogue.subject==='urdu'?'pectaa-urdu-chapter-review':'pectaa-language-chapter-review'))?.value??defaultPattern:defaultPattern
-  const subjectPatterns=catalogue.status==='reviewed'?['pectaa-'+catalogue.subject+'-original-practice',
-    ...(catalogue.subject==='mathematics'?['pectaa-mathematics-daily']:[])]:[]
-  const scopedPatterns=data.patterns.filter(item=>item.value.official?sameScope(item.value.official.scope,scope())
-    :!item.id.startsWith('pectaa-')||item.value===startingPattern||subjectPatterns.includes(item.id))
+  const startingPattern=catalogue.status==='reviewed'
+    ?data.patterns.find(item=>item.id==='pectaa-'+catalogue.subject+'-daily')?.value??defaultPattern:defaultPattern
+  const chapterPattern=catalogue.subject==='mathematics'?'pectaa-maths-chapter-review':
+    catalogue.subject==='urdu'?'pectaa-urdu-chapter-review':'pectaa-language-chapter-review'
+  const subjectPatterns=[chapterPattern,'pectaa-'+catalogue.subject+'-daily','pectaa-'+catalogue.subject+'-original-practice']
+  const scopedPatterns=data.patterns.filter(item=>item.value.official?!fullBook&&sameScope(item.value.official.scope,scope())
+    :(!item.value.catalogue||item.value.catalogue===catalogue.id)&&
+      (!item.id.startsWith('pectaa-')||catalogue.status==='reviewed'&&subjectPatterns.includes(item.id)))
   const patternOption=scopedPatterns.find(item=>item.id===chosenPattern)
   const activePattern=patternOption?.value.official?patternOption.value:currentPattern?.kind==='custom'?currentPattern:startingPattern
-  const quickCounts=activePattern.kind==='custom'&&activePattern.sections.every(section=>!section.choices?.length&&
-    section.groups.every(group=>!group.slots?.length&&!group.chapters.length&&group.attempt===group.count&&
-      group.types.length===1&&Boolean(questionCountLabels[group.types[0]])))
   const set=paper?.snapshot.generated.sets.find(item=>item.label===setLabel)??paper?.snapshot.generated.sets[0]
   const roster=useApi<{students:Option[]}>(base+'roster?'+new URLSearchParams({subject:paper?.snapshot.meta.subjectId??'',day:testDay}),Boolean(scheduling&&paper&&testDay))
-  const selectedChapters=coverage.filter(ref=>catalogue.chapters.some(chapter=>chapter.id===ref.chapter))
+  const selectedRules=fullBook?null:latest??syllabuses.find(entry=>entry.id===syllabusId)?.value
+  const visible=(ref:Coordinate)=>!selectedRules||(
+    selectedRules.rules.some(rule=>rule.effect==='include'&&(contains(ref,rule.ref)||contains(rule.ref,ref)))&&
+    !selectedRules.rules.some(rule=>rule.effect==='exclude'&&!rule.type&&contains(rule.ref,ref)))
+  const chapters=catalogue.chapters.filter(chapter=>visible({chapter:chapter.id}))
+  const selectedChapters=coverage.filter(ref=>chapters.some(chapter=>chapter.id===ref.chapter)&&visible(ref))
   function scope(){return {catalogue:catalogue.id,session:prefs.session,exam:Number(prefs.session.slice(0,4))+1,medium:variant}}
   function makeRequest():Selection {
-    return {scope:scope(),coverage:selectedChapters,syllabus:mandatory?latest?.id:syllabusId||undefined,pattern:activePattern,
+    return {scope:scope(),coverage:selectedChapters,syllabus:fullBook?undefined:mandatory?latest?.id:syllabusId||undefined,
+      fullBookPractice:fullBook&&confirmed?true:undefined,pattern:activePattern,
       seed:crypto.randomUUID(),difficulty,sets,recent,locked,exclude:[]}
   }
   function preferences(value:typeof prefs) {
@@ -129,13 +182,22 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   function open(value:SavedPaper) {
     setPaper(value);setSetLabel('A');setLocked({});showKeys(false);setManual(null);setScheduling(false);setTestId('')
   }
+  function startScope(useFullBook:boolean) {
+    setFullBook(useFullBook);setConfirmed(false);setSyllabus('');setChosenPattern('');editPattern(null);setCoverageReport(null)
+  }
+  function changePattern(value:Pattern|null) {
+    editPattern(value);setCoverageReport(null)
+  }
+  async function checkPool() {
+    await perform(async()=>setCoverageReport(await api<Diagnostics>(base+'eligibility','POST',makeRequest())))
+  }
   async function newPaper() {
     await perform(async()=>{
       const request=makeRequest()
       const meta:PaperMeta={classId,subjectId,title:title.trim(),showStudentFields:true,instructions:''}
       const patternId=patternOption?.value.official?patternOption.id:undefined
       const result=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,locked:{},...(patternId?{pattern:undefined}:{})},patternId})
-      open(result);setNotice(t('Draft saved.'))
+      open(result);setQuestionPage(0);go(2);setNotice(t('Draft saved.'))
     })
   }
   function regenerate(number?:number,choice?:string) {
@@ -151,11 +213,24 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         else if(current) {delete request.locked[number];request.exclude.push(current.question.equivalent)}
       }
       const id=data.patterns.find(entry=>entry.value.kind!=='custom'&&JSON.stringify(entry.value)===JSON.stringify(generated.request.pattern))?.id
-      const saved=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,...(id?{pattern:undefined}:{})},patternId:id,previous:{id:paper.id,revision:paper.revision}})
-      setPaper(saved);setManual(null);setNotice(t('Draft saved.'))
+      const saved=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,...(id?{pattern:undefined}:{})},patternId:id,replacementSlot:number,previous:{id:paper.id,revision:paper.revision}})
+      setPaper(saved);setManual(null);setNotice(t(number?'Question replaced.':'Draft saved.'))
     })
   }
   const changeTab=(next:Tab)=>{setTab(next);setError('');setNotice('')}
+  const setupReady=Boolean(classId&&subjectId&&subject&&title.trim()&&selectedChapters.length&&
+    (!mandatory||latest)&&(!fullBook||confirmed))
+  const usefulChapters=chapters.filter(chapter=>chapter.number>0)
+  const reference=(!fullBook&&prefs.session==='2026-27'&&catalogue.status==='reviewed')?data.references?.[catalogue.subject]:undefined
+  const wizardQuestions=paper&&set&&(tab==='Generate'?step===2:false)
+  const wizardPreview=paper&&set&&(tab==='Saved papers'||tab==='Generate'&&step===3)
+  const shownQuestions=set?.items.slice(questionPage*8,questionPage*8+8)??[]
+  const diagnostics=coverageReport&&<div className="stack" aria-live="polite">
+    <p>{Object.entries(coverageReport.counts).map(([name,value])=>t(name)+': '+value).join(' · ')}</p>
+    {coverageReport.shortages.map((row,index)=><p key={index}>{row.types.join(' / ')} · {row.marks} {t('marks')} ·
+      {' '+row.available+'/'+row.needed+' '+t('eligible questions')}{row.emptySlots>0&&' · '+row.emptySlots+' '+t('unfilled pairing slots')}</p>)}
+    {coverageReport.issue&&<Alert error>{t(coverageReport.issue)} {t('Select more chapters, use Mixed difficulty or reduce the given count.')}</Alert>}
+  </div>
   return <div className="stack assessment">
     <PageTitle title="Test Generator" subtitle="Create, review and print Academy examination papers.">
       <Link className="button outline" to="/portal/academics">{t('Academics')}</Link>
@@ -164,20 +239,25 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       <button key={item} className={'button '+(tab===item?'primary':'outline')} aria-pressed={tab===item} onClick={()=>changeTab(item)}>{t(item)}</button>)}</nav>
     {error&&<Alert error>{t(error)}</Alert>}{notice&&<Alert>{notice}</Alert>}
     {pending&&<p role="status">{t('Working…')}</p>}
-    {tab==='Generate'&&<Panel title="New paper"><form className="stack" onSubmit={event=>{event.preventDefault();void newPaper()}}>
+    {tab==='Generate'&&<><ol className="assessment-steps" aria-label={t('Test Generator')}>
+      {wizard.map((name,index)=><li key={name}><button type="button" className={step===index?'active':''}
+        aria-current={step===index?'step':undefined} disabled={pending||index===1&&!setupReady||index>=2&&!paper}
+        onClick={()=>go(index)}>{t(name)}</button></li>)}
+    </ol><h2 className="assessment-step-title" ref={wizardHeading} tabIndex={-1}>{t(wizard[step])}</h2></>}
+    {tab==='Generate'&&step===0&&<form className="stack" onSubmit={event=>{event.preventDefault();if(setupReady) go(1)}}>
       <div className="assessment-fields">
-        <Field label="Class"><select required value={classId} onChange={event=>preferences({...prefs,classId:event.target.value,subjectId:''})}>
+        <Field label="Class"><select required value={classId} onChange={event=>{preferences({...prefs,classId:event.target.value,subjectId:''});setCoverage([]);startScope(false)}}>
           <option value="">{t('Choose…')}</option>{data.classes.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
         <Field label="Subject"><select required value={subjectId} onChange={event=>{
           const selected=subjects.find(item=>item.id===event.target.value)
-          const match=data.catalogues.find(item=>selected&&(selected.name.toLowerCase()===item.subject||
-            (item.subject==='mathematics'&&/^maths?$/iu.test(selected.name))||
-            (item.subject==='urdu'&&selected.name==='اردو')))
-          preferences({...prefs,subjectId:event.target.value,catalogue:match?.id??prefs.catalogue,medium:match?.textbooks?.[0].medium??prefs.medium})
-          if(match?.id!==prefs.catalogue){setCoverage([]);setSyllabus('');setChosenPattern('');editPattern(null)}
+          const match=data.catalogues.find(item=>item.status==='reviewed'&&item.subject===subjectKey(selected?.name??''))
+          preferences({...prefs,subjectId:event.target.value,catalogue:match?.id??'',medium:match?.textbooks?.[0].medium??'en'})
+          setCoverage([]);startScope(false)
         }}><option value="">{t('Choose…')}</option>{subjects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
         <Field label="Test title"><input required maxLength={120} value={title} onChange={event=>setTitle(event.target.value)} placeholder={t('Monthly assessment')}/></Field>
-        <Field label="Curriculum"><select value={catalogue.id} onChange={event=>catalogueChanged(event.target.value)}>{data.catalogues.map(item=>
+      </div>
+      <details className="assessment-fieldset"><summary>{t('Advanced')}</summary><div className="assessment-fields">
+        <Field label="Curriculum"><select value={catalogue.id} onChange={event=>{catalogueChanged(event.target.value);startScope(false)}}>{catalogues.map(item=>
           <option key={item.id} value={item.id}>{item.subject} · {item.edition}</option>)}</select></Field>
         <Field label="Medium"><select value={variant} disabled={supported.length===1} onChange={event=>{
           preferences({...prefs,medium:event.target.value as Question['medium']});setSyllabus('')
@@ -185,31 +265,29 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         <Field label="Academic session"><input required pattern="[0-9]{4}-[0-9]{2}" value={prefs.session} onChange={event=>{
           preferences({...prefs,session:event.target.value});setSyllabus('')
         }}/></Field>
-        <Field label="Syllabus mode"><select value={mandatory?latest?.id??'':syllabusId} disabled={mandatory} onChange={event=>setSyllabus(event.target.value)}>
-          {(!mandatory||!latest)&&<option value="">{t(mandatory?'Reviewed syllabus pending':catalogue.status==='reviewed'?'Full syllabus':'Original practice scope')}</option>}
-          {(mandatory?syllabuses.filter(entry=>entry.id===latest?.id):syllabuses).map(item=><option key={item.id} value={item.id}>{t('Reviewed smart syllabus')} · {item.value.revision}</option>)}</select></Field>
-        <Field label="Difficulty"><select value={difficulty} onChange={event=>setDifficulty(event.target.value as Selection['difficulty'])}>
+        <Field label="Difficulty"><select value={difficulty} onChange={event=>{setDifficulty(event.target.value as Selection['difficulty']);setCoverageReport(null)}}>
           {['mixed','easy','medium','hard'].map(value=><option key={value} value={value}>{t(value)}</option>)}</select></Field>
-        <Field label="Paper pattern"><select value={patternOption?.id??''} onChange={event=>{
-          const id=event.target.value;setChosenPattern(id)
-          editPattern(data.patterns.find(item=>item.id===id)?.value??null)
-        }}><option value="">{t('Custom paper')}</option>{scopedPatterns.map(item=><option key={item.id} value={item.id}>{item.value.title} · {item.value.kind}</option>)}</select></Field>
-      </div>
-      {quickCounts&&<div className="assessment-fields">{activePattern.sections.flatMap((section,index)=>section.groups.map((group,position)=>
-        <Field key={index+':'+position} label={questionCountLabels[group.types[0]]}><input type="number" min={1} max={40}
-          value={group.count} onChange={event=>{
-            const count=event.target.valueAsNumber
-            if(!Number.isInteger(count)||count<1||count>40) return
-            editPattern({...activePattern,sections:activePattern.sections.map((entry,i)=>i===index
-              ?{...entry,groups:entry.groups.map((row,j)=>j===position?{...row,count,attempt:count}:row)}:entry)})
-          }}/></Field>))}</div>}
+        {!mandatory&&!fullBook&&syllabuses.length>0&&<Field label="Syllabus revision"><select value={syllabusId} onChange={event=>setSyllabus(event.target.value)}>
+          <option value="">{t('Full syllabus')}</option>
+          {syllabuses.map(item=><option key={item.id} value={item.id}>{item.value.revision}</option>)}</select></Field>}
+        <Field label="Equivalent sets"><select value={sets} onChange={event=>setSets(Number(event.target.value))}>{[1,2,3].map(value=><option key={value}>{value}</option>)}</select></Field>
+        <Field label="Avoid questions from recent finalized papers"><input type="number" min={0} max={10} value={recent} onChange={event=>setRecent(Number(event.target.value))}/></Field>
+      </div></details>
+      {catalogue.status==='reviewed'&&<Field label="Syllabus mode"><select value={fullBook?'full':prefs.session==='2026-27'?'smart':'session'} onChange={event=>startScope(event.target.value==='full')}>
+        <option value={prefs.session==='2026-27'?'smart':'session'}>{prefs.session==='2026-27'?
+          t('Reviewed smart syllabus')+(latest?' · '+latest.revision:''):t('Full syllabus')}</option>
+        <option value="full">{t('Full Book practice')}</option>
+      </select></Field>}
+      {fullBook&&<label className="check"><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/>
+        {t('I confirm this practice paper may include topics excluded from the current examination.')}</label>}
+      {subjectId&&!subject&&<Alert error>{t('No reviewed curriculum is linked to this subject.')}</Alert>}
       {catalogue.status==='practice'&&<Alert>Original practice materials. Official 2027 curriculum, syllabus and patterns require reviewed sources.</Alert>}
       <fieldset className="assessment-fieldset">
         <legend>{t('Chapter coverage')}</legend>
-        <div className="actions"><button type="button" className="button outline" onClick={()=>setCoverage(catalogue.chapters.map(chapter=>({chapter:chapter.id})))}>{t('Select all')}</button>
+        <div className="actions"><button type="button" className="button outline" onClick={()=>setCoverage(usefulChapters.map(chapter=>({chapter:chapter.id})))}>{t('Select all')}</button>
           <button type="button" className="button outline" onClick={()=>setCoverage([])}>{t('Clear all')}</button></div>
-        <div className="assessment-fields">{catalogue.chapters.map(chapter=>{
-          const selectable=chapter.detail.filter(ref=>!ref.item&&!ref.part&&!ref.section&&(!ref.topic||!ref.exercise))
+        <div className="assessment-fields assessment-chapters">{usefulChapters.map(chapter=>{
+          const selectable=chapter.detail.filter(visible)
           return <div key={chapter.id}>
           <label className="check"><input type="checkbox" checked={coverage.some(ref=>ref.chapter===chapter.id&&Object.keys(ref).length===1)}
             onChange={event=>setCoverage([...coverage.filter(ref=>ref.chapter!==chapter.id),...(event.target.checked?[{chapter:chapter.id}]:[])])}/>
@@ -222,20 +300,35 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
               ?t('Exercise')+' '+value.slice(3).replaceAll('-','.'):value.replaceAll('-',' ')).join(' / ')}</span></label>)}</details>}
         </div>})}</div>
       </fieldset>
-      <details className="assessment-fieldset"><summary>{t('Paper options and saved patterns')} · {attemptedMarks(activePattern)} {t('marks')}</summary>
+      <div className="actions"><button className="button primary" disabled={!setupReady}>{t('Next')} · {t('Pattern')}</button></div>
+    </form>}
+    {tab==='Generate'&&step===1&&<Panel title="Paper pattern"><div className="stack">
+      <Field label="Paper pattern"><select value={patternOption?.id??''} onChange={event=>{
+        const id=event.target.value;setChosenPattern(id)
+        changePattern(scopedPatterns.find(item=>item.id===id)?.value??null)
+      }}><option value="">{t('Custom paper')}</option>{scopedPatterns.map(item=>
+        <option key={item.id} value={item.id}>{item.value.title} · {item.value.kind}</option>)}</select></Field>
+      {catalogue.status==='reviewed'&&catalogue.subject!=='mathematics'&&
+        <Alert>{t('Language papers use original practice content. Official prescribed passages and verses are unavailable for export.')}</Alert>}
+      {reference&&<details className="assessment-fieldset"><summary>{t('Official 2027 reference')}</summary>
+        <ol>{compilePattern(reference).sections.map((section,index)=><li key={index}>
+          <strong>{reference.sections[index].title}</strong> {reference.sections[index].instructions}
+          <ul>{section.map(({group,headings},position)=><li key={position}>
+            {headings.map(heading=>heading.title).join(' · ')} {group.types.join(' / ')} · {group.attempt}/{group.count} × {group.marks}
+          </li>)}</ul></li>)}</ol>
+      </details>}
+      <div className="assessment-marks" role="status">{attemptedMarks(activePattern)} {t('marks')}</div>
+      <DailyPattern key={catalogue.id+chosenPattern} value={activePattern} subject={catalogue.subject} change={changePattern}/>
+      <details className="assessment-fieldset"><summary>{t('Paper options and saved patterns')}</summary>
         <div className="stack">
-          <div className="assessment-fields">
-            <Field label="Equivalent sets"><select value={sets} onChange={event=>setSets(Number(event.target.value))}>{[1,2,3].map(value=><option key={value}>{value}</option>)}</select></Field>
-            <Field label="Avoid questions from recent finalized papers"><input type="number" min={0} max={10} value={recent} onChange={event=>setRecent(Number(event.target.value))}/></Field>
-          </div>
-          <PatternForm value={activePattern} change={editPattern}/>
+          <PatternForm value={activePattern} change={changePattern}/>
           {activePattern.kind==='custom'&&<div className="actions">
             <button type="button" className="button outline" disabled={pending} onClick={()=>void perform(async()=>{
-              const result=await api<{id:string}>(base+'pattern','POST',{value:activePattern})
+              const result=await api<{id:string}>(base+'pattern','POST',{value:{...activePattern,catalogue:catalogue.id}})
               await refresh();setChosenPattern(result.id);setNotice(t('Pattern saved.'))
             })}>{t('Save as new pattern')}</button>
             {patternOption?.id.startsWith('custom-')&&<><button type="button" className="button outline" disabled={pending} onClick={()=>void perform(async()=>{
-              await api(base+'pattern','POST',{id:chosenPattern,value:activePattern,original:patternOption.value});await refresh();setNotice(t('Pattern saved.'))
+              await api(base+'pattern','POST',{id:chosenPattern,value:{...activePattern,catalogue:catalogue.id},original:patternOption.value});await refresh();setNotice(t('Pattern saved.'))
             })}>{t('Update saved pattern')}</button>
             <button type="button" className="button outline" disabled={pending} onClick={()=>void perform(async()=>{
               await api(base+'pattern/'+chosenPattern+'/archive','POST');await refresh();setChosenPattern('')
@@ -244,22 +337,20 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         </div>
       </details>
       <div className="actions">
-        <button className="button primary" disabled={pending||!selectedChapters.length||Boolean(mandatory&&!latest)}>{t('Generate paper')}</button>
-        <button type="button" className="button outline" disabled={pending||!selectedChapters.length||Boolean(mandatory&&!latest)} onClick={()=>void perform(async()=>{
-          const data=await api<{counts:Record<string,number>}>(base+'eligibility','POST',makeRequest())
-          setCoverageReport(data.counts)
-        })}>{t('Check eligible pool')}</button>
+        <button type="button" className="button outline" onClick={()=>go(0)}>{t('Back')} · {t('Setup')}</button>
+        <button type="button" className="button outline" disabled={pending||!setupReady} onClick={()=>void checkPool()}>{t('Check eligible pool')}</button>
+        <button type="button" className="button primary" disabled={pending||!setupReady} onClick={()=>void newPaper()}>{t('Generate paper')}</button>
       </div>
-      {coverageReport&&<p role="status">{Object.entries(coverageReport).map(([key,value])=>t(key)+': '+value).join(' · ')}</p>}
-    </form></Panel>}
+      {diagnostics}
+    </div></Panel>}
     {tab==='Question bank'&&<Panel title="Question bank"><div className="stack">
       <div className="assessment-fields">
-        <Field label="Curriculum"><select value={catalogue.id} onChange={event=>catalogueChanged(event.target.value)}>{data.catalogues.map(item=><option key={item.id} value={item.id}>{item.subject} · {item.edition}</option>)}</select></Field>
-        <Field label="Medium"><select value={variant} disabled={supported.length===1}
-          onChange={event=>preferences({...prefs,medium:event.target.value as Question['medium']})}>{supported.map(option=>
+        <Field label="Curriculum"><select value={bankCatalogue.id} onChange={event=>setBankCatalogue(event.target.value)}>{data.catalogues.map(item=><option key={item.id} value={item.id}>{item.subject} · {item.edition}</option>)}</select></Field>
+        <Field label="Medium"><select value={bankVariant} disabled={bankMedia.length===1}
+          onChange={event=>setBankMedium(event.target.value as Question['medium'])}>{bankMedia.map(option=>
             <option key={option.id} value={option.id}>{option.label}</option>)}</select></Field>
       </div>
-      <Bank key={catalogue.id+variant} catalogue={catalogue} medium={variant}/>
+      <Bank key={bankCatalogue.id+bankVariant} catalogue={bankCatalogue} medium={bankVariant}/>
     </div></Panel>}
     {tab==='Saved papers'&&<Panel title="Saved papers"><Load query={history}>{data=><div className="stack">
       {!data.papers.length&&<p>{t('No saved papers yet.')}</p>}
@@ -295,9 +386,45 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       {report&&<Alert error={report.conflicts.length>0}>{t(report.applied?'Import applied':'Dry run complete')} · {t('Entries')} {report.received} · {t('Identical')} {report.identical}
         {report.conflicts.length>0&&<p>{t('Conflicting IDs')} {report.conflicts.join(', ')}</p>}</Alert>}
     </div></Panel>}
-    {paper&&set&&(tab==='Generate'||tab==='Saved papers')&&<Panel title="Paper preview"><div className="stack">
+    {wizardQuestions&&paper&&set&&<Panel title="Review questions"><div className="stack">
+      {set.items.length>8&&<div className="actions">
+        <button type="button" className="button outline" disabled={questionPage===0} onClick={()=>setQuestionPage(questionPage-1)}>{t('Previous')}</button>
+        <span>{questionPage+1} / {Math.ceil(set.items.length/8)}</span>
+        <button type="button" className="button outline" disabled={(questionPage+1)*8>=set.items.length} onClick={()=>setQuestionPage(questionPage+1)}>{t('Next')}</button>
+      </div>}
+      {shownQuestions.map((item,index)=><article className="assessment-bank-item stack" key={item.number}>
+        {(index===0||shownQuestions[index-1].section!==item.section)&&
+          <h3>{paper.snapshot.generated.request.pattern.sections[item.section].title}</h3>}
+        <div className="assessment-question"><strong>{item.number}.</strong><QuestionBlocks blocks={item.question.body}/></div>
+        <small>{questionReference(paper.snapshot.generated.catalogue,item.question)} · {item.marks} {t('marks')}</small>
+        {item.question.options&&<ol className="assessment-options" type="A">{item.question.options.map((option,i)=>
+          <li key={i}><QuestionBlocks blocks={option}/></li>)}</ol>}
+        {paper.state==='draft'&&set.label==='A'&&<div className="actions">
+          <label className="check"><input type="checkbox" checked={locked[item.number]===item.question.id} onChange={event=>{
+            const next={...locked}
+            if(event.target.checked) next[item.number]=item.question.id
+            else delete next[item.number]
+            setLocked(next)
+          }}/>{t('Lock question')}</label>
+          {paper.snapshot.generated.sets.length===1&&<>
+            <button type="button" className="button outline" disabled={pending||Boolean(locked[item.number])}
+              onClick={()=>regenerate(item.number)}>{t('Auto Replace')}</button>
+            <button type="button" className="button outline" disabled={pending||Boolean(locked[item.number])}
+              onClick={()=>setManual(manual===item.number?null:item.number)}>{t('Choose manually')}</button>
+          </>}
+        </div>}
+        {manual===item.number&&<ReplacementPicker key={item.number} paper={paper} slot={item.number} busy={pending}
+          onChoose={id=>regenerate(item.number,id)} onClose={()=>setManual(null)}/>}
+      </article>)}
+      <div className="actions">
+        <button type="button" className="button outline" onClick={()=>go(1)}>{t('Back')} · {t('Pattern')}</button>
+        {paper.state==='draft'&&<button type="button" className="button outline" disabled={pending} onClick={()=>regenerate()}>{t('Regenerate unlocked questions')}</button>}
+        <button type="button" className="button primary" disabled={pending} onClick={()=>go(3)}>{t('Next')} · {t('Preview and export')}</button>
+      </div>
+    </div></Panel>}
+    {wizardPreview&&paper&&set&&<Panel title="Paper preview"><div className="stack">
       <div className="assessment-history"><div><h2>{paper.snapshot.meta.title}</h2><p>{t(paper.state)} · v{paper.revision}</p></div>
-        <button className="button outline" onClick={()=>setPaper(null)}>{t('Close preview')}</button></div>
+        <button className="button outline" onClick={()=>tab==='Generate'?go(0):setPaper(null)}>{t('Close preview')}</button></div>
       <div className="assessment-fields">
         <Field label="Paper set"><select value={set.label} onChange={event=>setSetLabel(event.target.value)}>{paper.snapshot.generated.sets.map(item=><option key={item.label}>{item.label}</option>)}</select></Field>
         <Field label="Print layout"><select value={layout} onChange={event=>setLayout(event.target.value as Layout)}>
@@ -305,9 +432,10 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         </select></Field>
         <label className="check"><input type="checkbox" checked={keys} onChange={event=>showKeys(event.target.checked)}/>{t('MCQ answer key')}</label>
       </div>
-      <Preview paper={paper} set={set} keys={keys}/>
+      <Preview paper={paper} set={set} keys={keys} layout={layout}/>
       <p>{t('For searchable text in a PDF, choose Print and use Save as PDF when your browser offers it.')}</p>
       <div className="actions">
+        {tab==='Generate'&&<button type="button" className="button outline" onClick={()=>go(2)}>{t('Back')} · {t('Questions')}</button>}
         {(['pdf','word','print'] as const).map(kind=><button className="button outline" key={kind} disabled={pending} onClick={()=>void perform(async()=>{
           if(kind==='word') await (await import('./assessment/word')).outputWord(paper.snapshot,set,layout,keys)
           else await (await import('./assessment/pdf-print')).outputPdf(paper.snapshot,set,layout,kind,keys)
@@ -317,7 +445,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         })}>{t('Duplicate as draft')}</button>
         {paper.state==='draft'?<button className="button primary" disabled={pending} onClick={()=>void perform(async()=>{
           setPaper(await api<SavedPaper>(base+'finalize','POST',{id:paper.id,revision:paper.revision}));setNotice(t('Paper finalized.'))
-        })}>{t('Finalize saved draft')}</button>:<button className="button primary" onClick={()=>setScheduling(!scheduling)}>{t('Schedule physical test')}</button>}
+        })}>{t('Save Test')}</button>:<button className="button primary" onClick={()=>setScheduling(!scheduling)}>{t('Schedule physical test')}</button>}
       </div>
       {paper.state==='draft'&&<details className="assessment-fieldset"><summary>{t('Edit draft and choose questions')}</summary><div className="stack">
         <form className="stack" key={paper.id+'-'+paper.revision} onSubmit={event=>{
@@ -333,7 +461,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           <div className="assessment-fields">
             <Field label="Test title"><input name="title" defaultValue={paper.snapshot.meta.title} required maxLength={120}/></Field>
             <Field label="Test date"><input type="date" name="date" defaultValue={paper.snapshot.meta.date}/></Field>
-            <label className="check"><input type="checkbox" name="student" defaultChecked={paper.snapshot.meta.showStudentFields}/>{t('Show name and roll number fields')}</label>
+            <label className="check"><input type="checkbox" name="student" defaultChecked={paper.snapshot.meta.showStudentFields}/>{t('Show student name field')}</label>
           </div>
           <Field label="Paper instructions"><textarea name="instructions" dir="auto" defaultValue={paper.snapshot.meta.instructions} maxLength={1000}/></Field>
           {paper.snapshot.generated.request.pattern.kind==='custom'&&!paper.snapshot.generated.syllabus&&<details><summary>{t('Private text edits')}</summary>
@@ -345,27 +473,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           </details>}
           <button className="button outline" disabled={pending}>{t('Save draft edits')}</button>
         </form>
-        <button className="button outline" disabled={pending} onClick={()=>regenerate()}>{t('Regenerate unlocked questions')}</button>
-        {set.label==='A'&&set.items.map(item=><div key={item.number} className="assessment-history">
-          <label className="check"><input type="checkbox" checked={locked[item.number]===item.question.id} onChange={event=>{
-            const values={...locked}
-            if(event.target.checked) values[item.number]=item.question.id
-            else delete values[item.number]
-            setLocked(values)
-          }}/>{t('Lock question')} {item.number} · {item.question.type}</label>
-          {paper.snapshot.generated.sets.length===1&&<div className="actions">
-            <button className="button outline" disabled={pending||Boolean(locked[item.number])} onClick={()=>regenerate(item.number)}>{t('Replace')}</button>
-            <button className="button outline" disabled={pending||Boolean(locked[item.number])} onClick={()=>setManual(manual===item.number?null:item.number)}>{t('Choose manually')}</button>
-          </div>}
-        </div>)}
-        {manual!==null&&<Bank key={manual} catalogue={paper.snapshot.generated.catalogue} medium={paper.snapshot.generated.request.scope.medium}
-          onChoose={id=>regenerate(manual,id)} attempted={set.items[manual-1]?.question.id} eligible={question=>{
-            const generated=paper.snapshot.generated
-            const slot=set.items[manual-1]
-            const {group}=compilePattern(generated.request.pattern).sections[slot.section][slot.group]
-            const position=set.items.slice(0,manual-1).filter(item=>item.section===slot.section&&item.group===slot.group).length
-            return matchesGroup(question,group,position)&&eligibility(question,generated.request,generated.syllabus,generated.catalogue)==='eligible'
-          }}/>}
+        <button type="button" className="button outline" onClick={()=>{setTab('Generate');go(2)}}>{t('Review questions')}</button>
       </div></details>}
       {scheduling&&paper.state==='final'&&<form className="stack" onSubmit={event=>{
         event.preventDefault()

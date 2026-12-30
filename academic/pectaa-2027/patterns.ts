@@ -1,4 +1,5 @@
 import type { Choice, Coordinate, Pattern, QuestionGroup } from '../../shared/assessment/schema'
+import { companionChapters } from './textbooks'
 
 const refs=(chapters:number[])=>chapters.map(chapter=>({chapter:'unit-'+chapter}))
 const group=(type:string,marks:number,count:number,attempt=count,slots?:QuestionGroup['slots']):QuestionGroup=>
@@ -37,11 +38,11 @@ function skill(skill:string,refs?:Coordinate[]):NonNullable<QuestionGroup['slots
 const repeated=(count:number,slot:NonNullable<QuestionGroup['slots']>[number])=>Array.from({length:count},()=>slot)
 const early=[...refs([1,2,3,5]),{chapter:'review-1',topic:'documented-retained-content'}]
 const late=[...refs([6,8,9]),{chapter:'review-2',topic:'documented-retained-content'}]
-const grammar=[{chapter:'grammar-and-composition'}]
+const grammar=[{chapter:companionChapters.english}]
 const enSet=(type:string,marks:number,size:number,attempt:number,category:string,refs:Coordinate[])=>
   group(type,marks,size,attempt,repeated(size,skill(category,refs)))
 export const englishPattern:Pattern={
-  kind:'custom',title:'1266 structure for English — pending textbook review',duration:150,
+  kind:'custom',title:'English · PECTAA 1266 reference',duration:150,
   sections:[
     section('Q1 · Objective',[group('mcq',1,19,19,[
       ...repeated(5,skill('verb-form',grammar)),
@@ -54,8 +55,8 @@ export const englishPattern:Pattern={
     section('Q3',[group('translation',8,2,1,[skill('passage',early),skill('passage',late)])],undefined,
       'Translate one of the two passages into Urdu or rewrite one in simple English.'),
     section('Q4',[],[choice('Poetry',1,[
-      option('Summary',[group('poetry',5,1,1,[skill('summary',[{chapter:'retained-poem-1'}])])]),
-      option('Context explanation',[group('poetry',5,1,1,[skill('stanza',[{chapter:'retained-poem-2'}])])]),
+      option('Summary',[group('poetry',5,1,1,[skill('summary',[{chapter:'unit-9'}])])]),
+      option('Context explanation',[group('poetry',5,1,1,[skill('stanza',[{chapter:'unit-2'}])])]),
     ])]),
     section('Q5',[],[choice('Composition',1,[
       option('Essay · 150–200 words',[enSet('writing',15,3,1,'essay',grammar)]),
@@ -70,11 +71,11 @@ export const englishPattern:Pattern={
   ],
 }
 
-const prose=(chapters:number[])=>chapters.map(index=>({chapter:'prose-retained-'+index}))
-const verse=(category:string,size:number)=>Array.from({length:size},(_,index)=>({chapter:category+'-retained-'+(index+1)}))
-const urGrammar=[{chapter:'urdu-grammar-and-composition'}]
+const prose=(positions:number[])=>refs(positions.map(index=>[3,4,6,7,8,9][index-1]))
+const verse=(category:string,size:number)=>refs((category==='nazm'?[1,2,13,14,15]:[17,18,19]).slice(0,size))
+const urGrammar=[{chapter:companionChapters.urdu}]
 export const urduPattern:Pattern={
-  kind:'custom',title:'ساخت 1266 · کتاب کی تصدیق باقی ہے',duration:150,
+  kind:'custom',title:'اردو · سرکاری ترتیب ۱۲۶۶',duration:150,
   sections:[
     section('سوال ۱ · معروضی',[group('mcq',1,15,15,[
       ...prose([1,2,3,4,5,6]).map(ref=>skill('prose',[ref])),skill('prose',prose([1,2,3,4,5,6])),

@@ -36,7 +36,7 @@ describe('edition-backed PECTAA 2027 catalogue',()=>{
         expect(alignedQuestion(book,item)).toBe(true)
         expect(item).toMatchObject({reuse:'original',provenance:'original',medium:scope.medium})
       }
-      dataset.parse({schemaVersion:1,catalogue:book,syllabuses:[rules(book)],patterns:pectaaPatterns})
+      dataset.parse({schemaVersion:1,catalogue:book,syllabuses:[rules(book)],patterns:pectaaPatterns.filter(entry=>entry.id.includes(book.subject)||entry.value.official?.scope.catalogue===book.id)})
     }
     expect(pectaaQuestions(mathematicsCatalogue.id,'ur')).toEqual([])
     expect(pectaaQuestions(mathematicsCatalogue.id,'bilingual')).toEqual([])

@@ -11,3 +11,21 @@
 .assessment-bank-item { overflow-wrap:anywhere; }
 .assessment .check { min-block-size:44px; }
 .assessment code { overflow-wrap:anywhere; }
+.assessment-steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.35rem; padding:0; margin:0; list-style:none; }
+.assessment-steps button { display:block; width:100%; min-height:44px; padding:.35rem; border:1px solid var(--line,#7e859655); border-radius:.6rem; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.assessment-steps button.active { background:#ffce20; color:#07192f; border-color:#ffce20; font-weight:700; }
+.assessment-steps button:disabled { opacity:.6; cursor:default; }
+.assessment-step-title { margin:0; }
+.assessment-chapters > div { border-block-end:1px solid var(--line,#7e859655); align-self:start; }
+.assessment-chapters details { max-height:15rem; overflow:auto; padding-inline-start:1rem; }
+.assessment-marks { font-weight:750; font-size:1.15rem; }
+.assessment-question-list { max-height:24rem; overflow:auto; }
+.assessment-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:.3rem 1.4rem; margin-block:0; }
+.assessment-preview { max-height:74vh; overflow:auto; display:grid; justify-content:center; background:#e6eaf0; }
+.assessment-preview .assessment-sheet { zoom:var(--paper-zoom,1); margin-block-end:10px; }
+@font-face {
+  font-family:"Noto Nastaliq Urdu"; src:url("/assets/fonts/noto-nastaliq-urdu.ttf") format("truetype");
+  font-style:normal; font-weight:400; font-display:swap;
+}
+.assessment-question { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.45rem; }
+.assessment-question math { max-width:100%; }

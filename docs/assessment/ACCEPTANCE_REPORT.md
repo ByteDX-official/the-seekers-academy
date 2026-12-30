@@ -1,6 +1,6 @@
 # ByteDX Assessment Engine acceptance
 
-See the [current release review](FINAL_RELEASE.md) for the expanded bank, benchmark and Owner handoff. The sections below retain the prior acceptance evidence.
+See the [final UAT review](UAT_REFINEMENT.md) for the wizard, academic changes and current release gates. The [prior release review](FINAL_RELEASE.md) contains earlier benchmark and Owner handoff evidence. The sections below retain the prior acceptance evidence.
 
 ## 2026–27 edition-backed update
 
