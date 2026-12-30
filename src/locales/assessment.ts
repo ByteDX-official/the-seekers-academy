@@ -17,6 +17,8 @@ const labels:Record<string,[string,string]>={
   'Difficulty':['مشکل کی سطح','Mushkil ki satah'],'mixed':['ملی جلی','Mili juli'],'easy':['آسان','Aasaan'],
   'medium':['درمیانہ','Darmiyani'],'hard':['مشکل','Mushkil'],'Paper pattern':['پرچے کا نمونہ','Parchay ka pattern'],
   'Custom paper':['اپنی ترتیب کا پرچہ','Apni tarteeb ka parcha'],'Chapter coverage':['شامل ابواب','Shamil abwaab'],
+  'Topics and exercises':['موضوعات اور مشقیں','Mauzuaat aur mashqain'],'Exercise':['مشق','Mashq'],
+  'This edition does not support the selected medium.':['اس ایڈیشن میں منتخب ذریعۂ تعلیم دستیاب نہیں۔','Is edition mein chuni hui taleem ki zaban dastiyab nahin.'],
   'Select all':['سب منتخب کریں','Sab select karein'],'Clear all':['سب ہٹا دیں','Sab hata dein'],
   'Paper options and saved patterns':['پرچے کی ترتیبات اور محفوظ نمونے','Parchay ki settings aur save kiye patterns'],
   'Equivalent sets':['برابر معیار کے سیٹ','Barabar mayaar ke sets'],

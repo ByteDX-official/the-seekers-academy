@@ -1,5 +1,7 @@
 # PECTAA Grade 10 evidence and academic status
 
+This records the notice and mock-paper review before textbook acquisition. The [edition-backed update](PECTAA_2027_EDITION_RELEASE.md) records the subsequent book downloads, verified question coverage and export status.
+
 Scope is Punjab, BISE Gujranwala, Grade 10 / SSC Part II, session 2026–27 and Annual Examination 2027. This pass began at `0842f5adcd6c4a860a064652c05d8be372653187`. The official notices and Board example papers are verified documentary evidence. Edition-level question alignment and release approval remain pending.
 
 ## Network results

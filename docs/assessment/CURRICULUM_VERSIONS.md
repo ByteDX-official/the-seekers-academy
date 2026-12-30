@@ -1,5 +1,7 @@
 # Curriculum versions
 
+See the [Grade 10 edition-backed release](PECTAA_2027_EDITION_RELEASE.md) for the verified textbook files, active catalogue, Mathematics board pairing and original English and Urdu practice papers. Earlier practice-bench and blocked-download details below are historical where they refer to the pre-edition runs.
+
 The initial three catalogue IDs are `mathematics-ssc2-practice`, `english-ssc2-practice` and `urdu-ssc2-practice`. Their edition label is **Original practice strands v1**. They are Grade 10 Academy practice catalogues, independently authored for this project. Official chapter numbering, complete textbook coverage and exercise mappings remain unverified.
 
 The request defaults to the 2026–27 session and calculates the 2027 examination year. The data model separates session and year from textbook edition and scope. English and Urdu language subjects have their own question categories. Mathematics provides parallel English, Urdu and bilingual variants. The alternatives share an equivalent-question identifier and therefore count as one authored mathematical item across mediums.

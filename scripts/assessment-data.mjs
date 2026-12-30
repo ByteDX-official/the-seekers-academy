@@ -46,10 +46,13 @@ if(command==='schema') {
     exclusions:{mathematics:mathExclusions,english:englishExclusions,urdu:urduExclusions},
     pairingDrafts:{mathematics:mathPattern,english:englishPattern,urdu:urduPattern},
     originalMathTopicDrafts:drafts,reconciliation,coverage,draftCoverage},null,2))
+} else if(command==='release-2027') {
+  const { releaseEvidence }=await import('./assessment-release-evidence.mjs')
+  console.log(JSON.stringify(await releaseEvidence(),null,2))
 } else if(command==='reconcile') {
   const { reconcile }=await import('./assessment-reconciliation.mjs')
   console.log(JSON.stringify(await reconcile(process.argv[3]),null,2))
 } else {
-  console.error('Use assessment-data.mjs schema, coverage, official-2027 or reconcile [private-review.json]')
+  console.error('Use assessment-data.mjs schema, coverage, official-2027, release-2027 or reconcile [private-review.json]')
   process.exitCode=1
 }

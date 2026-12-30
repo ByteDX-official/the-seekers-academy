@@ -2,7 +2,9 @@
 
 Open **Academics → Test Generator** or use the Owner dashboard shortcut. Select an Academy class, a subject assigned to it, a curriculum, medium and test title. Choose a chapter or several chapters. Selected curriculum editions can include finer topics and exercises. Use **Select all** for the supplied practice scope.
 
-Generate with the starter 25-mark pattern or open **Paper options and saved patterns** to change groups, marks, attempts, duration and difficulty. Preview pool counts if generation reports a shortage. The UI remembers curriculum and class/subject selections on the device. Generated drafts are saved immediately. Use **Saved papers** to recover a draft on another signed-in session.
+For 2026–27 Mathematics, choose the English-medium PECTAA catalogue and select **Mathematics · PECTAA pairing 1266 · 75 marks** for a whole-book exam. Select suitable chapters and use the smaller custom pattern for a chapter or exercise review. For English or Urdu, select the matching edition and use the original 75-mark practice pattern, or keep the small lesson-review pattern. The 2026–27 smart syllabus applies automatically regardless of pattern. Check the eligible pool when a narrow selection cannot fill all sections. [Edition and coverage details](PECTAA_2027_EDITION_RELEASE.md)
+
+Open **Paper options and saved patterns** to change custom groups, marks, attempts, duration and difficulty. The UI remembers class, subject and curriculum selections on the device. Generated drafts save immediately. Use **Saved papers** to recover a draft on another signed-in session.
 
 Open **Edit draft and choose questions** to lock first-set questions, replace one item, choose manually or edit standalone subjective text in a custom practice draft. Save text and instruction changes before exporting or finalizing. For two or three sets, select the set to view or export it. Individual replacement is available for single-set drafts.
 

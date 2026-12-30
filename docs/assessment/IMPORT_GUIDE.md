@@ -1,5 +1,7 @@
 # Local reviewed imports
 
+An inspected language companion can use a separate entry in `catalogue.companions` with its own edition ID, checksum and textbook source. Original questions that target its skills reference that companion in the alignment fields. Syllabus and official pattern scope remain tied to the primary edition.
+
 1. Obtain authorized source files through your own official academic channels. Retain original files and rights evidence privately. Record SHA-256 with `Get-FileHash -Algorithm SHA256`.
 2. Use a UTF-8 versioned JSON payload with `schemaVersion: 1`. Run `node scripts/assessment-data.mjs schema` for a machine-readable input schema. Runtime validation also checks cross-field constraints, source permissions and existing records.
 3. Use new versioned IDs for changes to a shared catalogue, source questions, syllabus rules or official patterns. A syllabus predecessor is optional and must match catalogue, year and medium when supplied.

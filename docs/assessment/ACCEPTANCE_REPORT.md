@@ -1,5 +1,22 @@
 # ByteDX Assessment Engine acceptance
 
+## 2026–27 edition-backed update
+
+| Requirement | Status |
+| --- | --- |
+| Official Grade 10 book acquisition and edition integrity | Passed. Three main textbooks and the prescribed grammar companions verified and stored privately. |
+| PECTAA notice 1266 | Passed. Mathematics exercise and subpart rules, English units, and Urdu lesson omissions are applied automatically in 2026–27. |
+| English-medium Mathematics | Passed for the 75-mark pairing pattern, chapter and exercise checks, and mixed coverage. Full-book mode remains available in future sessions. |
+| English and Urdu | Passed for original curriculum-aligned lesson and 75-mark practice. Official prescribed excerpt reproduction remains blocked by reuse permissions. |
+| Optional Mathematics bilingual layout | Deferred. The current edition offers English medium. Legacy Urdu and bilingual practice remains independently available. |
+| Fully populated every exercise and 50-day diversity | Partial. Exact coverage, restricted exclusions and sparse pools are listed in the evidence. |
+| Physical Android downloads and printer output | Pending device checks. |
+| Rollout | Owner approval required. This change adds no migration beyond existing 0011. |
+
+The original curriculum-aligned English and Urdu output is a distinct practice product. All 672 edition-linked questions use independently authored text. No prescribed pages or passages are bundled. One 52-item Mathematics snapshot is approximately 91 KB before database overhead. Benchmark and export results are in the [edition evidence report](PECTAA_2027_EDITION_RELEASE.md).
+
+## Historical Phase 1 baseline
+
 **Delivery status:** Owner-only original practice generation and document workflows verified on a fictional local D1 database. Official Punjab Grade 10 assessment use remains blocked on access to applicable sources and permissions.
 
 ## Repository and scope

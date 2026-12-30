@@ -1,5 +1,7 @@
 # Academic source inventory
 
+See the [Grade 10 edition-backed release](PECTAA_2027_EDITION_RELEASE.md) for the verified textbook files, active catalogue, Mathematics board pairing and original English and Urdu practice papers. Earlier practice-bench and blocked-download details below are historical where they refer to the pre-edition runs.
+
 Target scope is Punjab, Pakistan, Grade 10 SSC Part II for BISE Gujranwala, 2026–27 session and 2027 examinations. The Cloud HTTP proxy rejected the initial HTTPS connections with `403` at CONNECT. The origin sites returned no documents or page contents. This is evidence of an outbound access blocker. Publication status remains unresolved.
 
 | Research ID | Authority or platform | Location attempted | Evidence |

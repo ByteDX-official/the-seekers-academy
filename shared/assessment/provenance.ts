@@ -24,6 +24,13 @@ export function reviewedBook(catalogue:Catalogue,medium:Scope['medium']) {
   return edition&&source&&matchesDocument(catalogue,source,'textbook',edition.id,medium)?edition:null
 }
 
+export function reviewedCompanion(catalogue:Catalogue,id:string,medium:Scope['medium']) {
+  if(!reviewedBook(catalogue,medium)) return null
+  const edition=catalogue.companions?.find(entry=>entry.id===id&&entry.medium===medium)
+  const source=catalogue.sources.find(item=>item.id===edition?.source)
+  return edition&&source&&matchesDocument(catalogue,source,'textbook',edition.id,medium)?edition:null
+}
+
 export function reviewedDocument(catalogue:Catalogue,scope:Scope,id:string,document:Source|undefined,kind:Kind) {
   const book=reviewedBook(catalogue,scope.medium)
   const source=document??catalogue.sources.find(item=>item.id===id)
@@ -31,10 +38,10 @@ export function reviewedDocument(catalogue:Catalogue,scope:Scope,id:string,docum
     source.academic?.session===scope.session&&source.academic?.exam===scope.exam)
 }
 
-export function alignedQuestion(catalogue:Catalogue,item:Question) {
-  const edition=reviewedBook(catalogue,item.medium)
+export function alignedQuestion(catalogue:Catalogue,item:Question,isKnown=(ref:Coordinate)=>knownCoordinate(catalogue,ref)) {
+  const edition=item.alignment?.edition&&reviewedCompanion(catalogue,item.alignment.edition,item.medium)||reviewedBook(catalogue,item.medium)
   return Boolean(edition&&item.catalogue===catalogue.id&&item.alignment?.curriculumVersion===catalogue.curriculumVersion&&
-    item.alignment?.edition===edition.id&&item.alignment?.textbook===edition.source&&item.refs.every(ref=>knownCoordinate(catalogue,ref)))
+    item.alignment?.edition===edition.id&&item.alignment?.textbook===edition.source&&item.refs.every(isKnown))
 }
 
 export function licensedQuestion(catalogue:Catalogue,item:Question,scope?:Scope) {

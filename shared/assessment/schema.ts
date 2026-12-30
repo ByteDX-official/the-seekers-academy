@@ -52,6 +52,7 @@ export const source=z.object({
 const textbook=z.object({id:slug,medium,source:slug})
 export const catalogue=z.object({
   id:slug,subject:slug,grade:z.number().int().min(1).max(13),jurisdiction:plain(120),edition:plain(120),curriculumVersion:slug.optional(),textbooks:z.array(textbook).min(1).max(3).optional(),
+  companions:z.array(textbook).max(6).optional(),
   chapters:z.array(z.object({id:slug,number:z.number().int().positive(),name:plain(140),detail:z.array(coordinate).max(120).default([])})).min(1).max(64),
   sources:z.array(source).max(30),status:z.enum(['practice','reviewed']),
 }).superRefine((data,ctx)=>{
@@ -59,6 +60,7 @@ export const catalogue=z.object({
   if(!unique(data.chapters.map(item=>item.id)) || !unique(data.sources.map(item=>item.id))) ctx.addIssue({code:'custom',message:'Duplicate chapter or source ID'})
   if(data.status==='reviewed'&&(!data.curriculumVersion||!data.textbooks||
     !unique(data.textbooks.map(item=>item.medium)))) ctx.addIssue({code:'custom',message:'Reviewed catalogues require a curriculum version and separate medium-specific textbook editions'})
+  if(!unique([...(data.textbooks??[]),...(data.companions??[])].map(item=>item.id))) ctx.addIssue({code:'custom',message:'Duplicate textbook or companion edition'})
   for(const chapter of data.chapters) if(chapter.detail.some(ref=>ref.chapter!==chapter.id)) ctx.addIssue({code:'custom',message:'Chapter references must stay within their chapter'})
 })
 export const question=z.object({
@@ -84,7 +86,10 @@ export const question=z.object({
 export const applicability=z.object({catalogue:slug,session,exam,medium}).refine(validSession,'Session and exam year disagree')
 export const syllabus=z.object({
   id:slug,scope:applicability,revision:plain(80),authoritySource:slug,document:source.optional(),previous:slug.optional(),
-  rules:z.array(z.object({ref:coordinate,type:slug.optional(),effect:z.enum(['include','exclude'])})).min(1).max(800),
+  rules:z.array(z.object({ref:coordinate,type:slug.optional(),effect:z.enum(['include','exclude']),
+    referenceOnly:z.literal(true).optional(),
+  }).refine(rule=>!rule.referenceOnly||(rule.effect==='exclude'&&Boolean(rule.ref.exercise||rule.ref.section==='worked-examples')),
+    'Reference-only exclusions must identify a source exercise or worked example')).min(1).max(800),
 })
 const slot=z.object({
   refs:z.array(coordinate).min(1).max(12).optional(),

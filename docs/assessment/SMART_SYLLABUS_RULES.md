@@ -1,5 +1,7 @@
 # Smart syllabus rules
 
+See the [Grade 10 edition-backed release](PECTAA_2027_EDITION_RELEASE.md) for the verified textbook files, active catalogue, Mathematics board pairing and original English and Urdu practice papers. Earlier practice-bench and blocked-download details below are historical where they refer to the pre-edition runs.
+
 A syllabus version has a stable ID, catalogue, session, examination year, exact medium, source ID, revision and optional predecessor ID. A rule covers a chapter, optional section, topic, subtopic, exercise, item or part, and an optional question type. Populate IDs consistently within the catalogue.
 
 | State | Condition |

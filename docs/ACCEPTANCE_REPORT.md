@@ -176,4 +176,4 @@ The [scope matrix](COMPLIANCE_MATRIX.md), [screen captures](SCREENSHOTS.md) and 
 
 ## Assessment Engine
 
-See the [assessment acceptance report](assessment/ACCEPTANCE_REPORT.md) for the local feature and document checks, official-source blocker and deployment status.
+The current Grade 10 Mathematics edition uses the PECTAA revised 1266 board pattern with original questions. English and Urdu include original chapter and 75-mark practice within the edition rules. The [assessment acceptance report](assessment/ACCEPTANCE_REPORT.md) records the local evidence and remaining production checks.

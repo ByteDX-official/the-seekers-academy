@@ -13,19 +13,58 @@ const overlaps=(left:Coordinate,right:Coordinate)=>fields.every(key=>!left[key]|
 export const sameScope=(a:Selection['scope'],b:Selection['scope'])=>a.catalogue===b.catalogue&&a.session===b.session&&a.exam===b.exam&&a.medium===b.medium
 
 export function eligibility(question:Question, request:Selection, rules:Syllabus|null,catalogue?:Catalogue):Eligibility {
-  if(question.catalogue!==request.scope.catalogue || question.medium!==request.scope.medium ||
-    question.refs.some(ref=>!request.coverage.some(scope=>contains(scope,ref)))) return 'not-applicable'
-  if(question.reuse==='unknown' || question.verification!=='reviewed') return 'unverified'
-  if(question.provenance==='private'&&(request.syllabus||request.pattern.kind!=='custom')) return 'unverified'
-  if((catalogue?.status==='reviewed'||request.syllabus||request.pattern.kind!=='custom')&&
-    (!catalogue||!alignedQuestion(catalogue,question)||!licensedQuestion(catalogue,question,request.scope))) return 'unverified'
-  if(!request.syllabus) return 'eligible'
-  if(!rules || rules.id!==request.syllabus || !sameScope(request.scope,rules.scope)) return 'unverified'
-  const applicable=rules.rules.filter(rule=>!rule.type||rule.type===question.type)
-  if(question.refs.some(ref=>applicable.some(rule=>rule.effect==='exclude'&&contains(rule.ref,ref)))) return 'excluded'
-  if(question.refs.some(ref=>applicable.some(rule=>rule.effect==='exclude'&&overlaps(rule.ref,ref)) ||
-    !applicable.some(rule=>rule.effect==='include'&&contains(rule.ref,ref)))) return 'unverified'
-  return 'eligible'
+  return eligibilityFor(request,rules,catalogue)(question)
+}
+
+export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:Catalogue) {
+  const requested=request.syllabus&&rules?.id===request.syllabus&&sameScope(request.scope,rules.scope)?rules:null
+  const perChapter=new Map<string,Syllabus['rules']>()
+  for(const rule of requested?.rules??[]) {
+    const group=perChapter.get(rule.ref.chapter)
+    if(group) group.push(rule)
+    else perChapter.set(rule.ref.chapter,[rule])
+  }
+  const cached=new Map<string,Eligibility>()
+  const known=new Map<string,boolean>()
+  const covered=new Map<string,boolean>()
+  const key=(ref:Coordinate)=>fields.map(field=>ref[field]??'').join('/')
+  function isKnown(ref:Coordinate) {
+    const coordinate=key(ref)
+    const result=known.get(coordinate)??Boolean(catalogue&&knownCoordinate(catalogue,ref))
+    known.set(coordinate,result)
+    return result
+  }
+  function inCoverage(ref:Coordinate) {
+    const coordinate=key(ref)
+    const result=covered.get(coordinate)??request.coverage.some(scope=>contains(scope,ref))
+    covered.set(coordinate,result)
+    return result
+  }
+  function ruleStatus(ref:Coordinate,type:string,original:boolean):Eligibility {
+    const token=key(ref)+':'+type+':'+original
+    const existing=cached.get(token)
+    if(existing) return existing
+    const relevant=(perChapter.get(ref.chapter)??[]).filter(rule=>!rule.type||rule.type===type)
+    const exactExclude=relevant.some(rule=>rule.effect==='exclude'&&contains(rule.ref,ref))
+    const includes=relevant.filter(rule=>rule.effect==='include'&&contains(rule.ref,ref))
+    // Source-item omissions do not suppress an independently authored and explicitly retained concept.
+    const originalTopic=original&&ref.topic&&!ref.item&&includes.some(rule=>rule.ref.topic===ref.topic)
+    const uncertain=!includes.length||relevant.some(rule=>rule.effect==='exclude'&&overlaps(rule.ref,ref)&&!(rule.referenceOnly&&originalTopic))
+    const result=exactExclude?'excluded':uncertain?'unverified':'eligible'
+    cached.set(token,result)
+    return result
+  }
+  return (question:Question):Eligibility=>{
+    if(question.catalogue!==request.scope.catalogue||question.medium!==request.scope.medium||!question.refs.every(inCoverage)) return 'not-applicable'
+    if(question.reuse==='unknown'||question.verification!=='reviewed') return 'unverified'
+    if(question.provenance==='private'&&(request.syllabus||request.pattern.kind!=='custom')) return 'unverified'
+    if((catalogue?.status==='reviewed'||request.syllabus||request.pattern.kind!=='custom')&&
+      (!catalogue||!alignedQuestion(catalogue,question,isKnown)||!licensedQuestion(catalogue,question,request.scope))) return 'unverified'
+    if(!request.syllabus) return 'eligible'
+    if(!requested) return 'unverified'
+    const status=question.refs.map(ref=>ruleStatus(ref,question.type,question.provenance==='original'))
+    return status.includes('excluded')?'excluded':status.includes('unverified')?'unverified':'eligible'
+  }
 }
 
 export function matchesGroup(question:Question,group:QuestionGroup,position:number) {
@@ -79,9 +118,10 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
     }
   }
   const excluded=new Set([...request.exclude,...recent])
+  const evaluate=eligibilityFor(request,rules,catalogue)
   const available=bank.filter(q=>availability(q)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)
   function availability(q:Question) {
-    return eligibility(q,request,rules,catalogue)==='eligible' && (request.difficulty==='mixed'||q.difficulty===request.difficulty) &&
+    return evaluate(q)==='eligible' && (request.difficulty==='mixed'||q.difficulty===request.difficulty) &&
       (!excluded.has(q.equivalent)||Object.values(request.locked).includes(q.id))
   }
   const signatures=new Map<string,string>()
@@ -98,6 +138,7 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
   if(compiled.invalidChoice || compiled.displayed>100 || compiled.total>2000) throw new GenerationError('The selected paper pattern is invalid.')
   const slots=compiled.sections.flatMap((section,s)=>section.flatMap(({group},g)=>
     Array.from({length:group.count},(_,position)=>({s,g,group,position}))))
+  const byTypeAndMarks=Object.groupBy(available,q=>q.type+':'+q.marks)
   if(Object.keys(request.locked).some(number=>Number(number)>slots.length)) throw new GenerationError('A locked question no longer has a slot.')
   const next=random(request.seed)
   const sets:PaperSet[]=[]
@@ -106,7 +147,8 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
     const candidates=slots.map(({group,position},index)=>{
       const fixed=setIndex===0?request.locked[index+1]:undefined
       const comparable=setIndex>0?sets[0].items[index].question:undefined
-      return available.filter(q=>!used.has(identity(q))&&(!fixed||q.id===fixed)&&matchesGroup(q,group,position)&&
+      return [...new Set(group.types)].flatMap(type=>byTypeAndMarks[type+':'+group.marks]??[])
+        .filter(q=>!used.has(identity(q))&&(!fixed||q.id===fixed)&&matchesGroup(q,group,position)&&
         (!comparable||(q.type===comparable.type&&q.difficulty===comparable.difficulty&&
           q.refs.map(ref=>ref.chapter).sort().join()===comparable.refs.map(ref=>ref.chapter).sort().join())))
     })

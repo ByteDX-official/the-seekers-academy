@@ -23,7 +23,8 @@ type Resources={classes:Option[];subjects:(Option&{class_id:string})[];catalogue
   patterns:{id:string;value:Pattern}[];syllabuses:{id:string;value:Syllabus}[]}
 type History={papers:{id:string;title:string;state:string;revision:number;updated_at:number}[];next:number|null}
 type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
-const defaults={classId:'',subjectId:'',catalogue:'mathematics-ssc2-practice',medium:'en' as Question['medium'],session:'2026-27'}
+const defaults={classId:'',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
+const mediumOptions=[{id:'en',label:'English'},{id:'ur',label:'اردو'},{id:'bilingual',label:'English / اردو'}] as const
 function remembered():typeof defaults {
   try {
     const previous=JSON.parse(localStorage.getItem('academy-assessment-selection')??'null') as Partial<typeof defaults>|null
@@ -53,7 +54,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const [coverage,setCoverage]=useState<Coordinate[]>([])
   const [syllabusId,setSyllabus]=useState('')
   const [chosenPattern,setChosenPattern]=useState('')
-  const [currentPattern,editPattern]=useState<Pattern>(defaultPattern)
+  const [currentPattern,editPattern]=useState<Pattern|null>(null)
   const [difficulty,setDifficulty]=useState<Selection['difficulty']>('mixed')
   const [sets,setSets]=useState(1)
   const [recent,setRecent]=useState(0)
@@ -79,14 +80,21 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const subjects=data.subjects.filter(item=>item.class_id===classId)
   const subjectId=subjects.some(item=>item.id===prefs.subjectId)?prefs.subjectId:''
   const catalogue=data.catalogues.find(item=>item.id===prefs.catalogue)??data.catalogues[0]
-  const variant=catalogue.subject==='english'?'en':catalogue.subject==='urdu'?'ur':prefs.medium
+  const supported=mediumOptions.filter(option=>catalogue.textbooks?.length
+    ?catalogue.textbooks.some(book=>book.medium===option.id)
+    :catalogue.subject==='english'?option.id==='en':catalogue.subject==='urdu'?option.id==='ur':true)
+  const variant=supported.some(option=>option.id===prefs.medium)?prefs.medium:supported[0].id
   const syllabuses=data.syllabuses.filter(row=>row.value.scope.catalogue===catalogue.id&&
     row.value.scope.session===prefs.session&&row.value.scope.medium===variant)
   const mandatory=catalogue.status==='reviewed'&&catalogue.grade===10&&prefs.session==='2026-27'
   const latest=mandatory?latestSyllabus(catalogue,scope(),syllabuses.map(row=>row.value)):null
-  const scopedPatterns=data.patterns.filter(item=>!item.value.official||sameScope(item.value.official.scope,scope()))
+  const startingPattern=catalogue.status==='reviewed'?data.patterns.find(item=>item.id===(catalogue.subject==='mathematics'
+    ?'pectaa-maths-chapter-review':'pectaa-language-chapter-review'))?.value??defaultPattern:defaultPattern
+  const scopedPatterns=data.patterns.filter(item=>item.value.official?sameScope(item.value.official.scope,scope())
+    :item.id.startsWith('pectaa-')?item.value===startingPattern||catalogue.status==='reviewed'&&item.id===
+      'pectaa-'+catalogue.subject+'-original-practice':true)
   const patternOption=scopedPatterns.find(item=>item.id===chosenPattern)
-  const activePattern=patternOption?.value.official?patternOption.value:currentPattern.kind==='custom'?currentPattern:defaultPattern
+  const activePattern=patternOption?.value.official?patternOption.value:currentPattern?.kind==='custom'?currentPattern:startingPattern
   const set=paper?.snapshot.generated.sets.find(item=>item.label===setLabel)??paper?.snapshot.generated.sets[0]
   const roster=useApi<{students:Option[]}>(base+'roster?'+new URLSearchParams({subject:paper?.snapshot.meta.subjectId??'',day:testDay}),Boolean(scheduling&&paper&&testDay))
   const selectedChapters=coverage.filter(ref=>catalogue.chapters.some(chapter=>chapter.id===ref.chapter))
@@ -101,8 +109,8 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     try {localStorage.setItem('academy-assessment-selection',JSON.stringify(value))} catch { /* Keep selection for this page. */ }
   }
   function catalogueChanged(id:string) {
-    preferences({...prefs,catalogue:id})
-    setCoverage([]);setSyllabus('')
+    preferences({...prefs,catalogue:id,medium:data.catalogues.find(item=>item.id===id)?.textbooks?.[0].medium??prefs.medium})
+    setCoverage([]);setSyllabus('');setChosenPattern('');editPattern(null)
   }
   async function perform(action:()=>Promise<void>) {
     if(guard.current) return
@@ -159,15 +167,15 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           const match=data.catalogues.find(item=>selected&&(selected.name.toLowerCase()===item.subject||
             (item.subject==='mathematics'&&/^maths?$/iu.test(selected.name))||
             (item.subject==='urdu'&&selected.name==='اردو')))
-          preferences({...prefs,subjectId:event.target.value,catalogue:match?.id??prefs.catalogue})
-          if(match?.id!==prefs.catalogue){setCoverage([]);setSyllabus('')}
+          preferences({...prefs,subjectId:event.target.value,catalogue:match?.id??prefs.catalogue,medium:match?.textbooks?.[0].medium??prefs.medium})
+          if(match?.id!==prefs.catalogue){setCoverage([]);setSyllabus('');setChosenPattern('');editPattern(null)}
         }}><option value="">{t('Choose…')}</option>{subjects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
         <Field label="Test title"><input required maxLength={120} value={title} onChange={event=>setTitle(event.target.value)} placeholder={t('Monthly assessment')}/></Field>
         <Field label="Curriculum"><select value={catalogue.id} onChange={event=>catalogueChanged(event.target.value)}>{data.catalogues.map(item=>
           <option key={item.id} value={item.id}>{item.subject} · {item.edition}</option>)}</select></Field>
-        <Field label="Medium"><select value={variant} disabled={catalogue.subject==='english'||catalogue.subject==='urdu'} onChange={event=>{
+        <Field label="Medium"><select value={variant} disabled={supported.length===1} onChange={event=>{
           preferences({...prefs,medium:event.target.value as Question['medium']});setSyllabus('')
-        }}><option value="en">English</option><option value="ur">اردو</option><option value="bilingual">English / اردو</option></select></Field>
+        }}>{supported.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select></Field>
         <Field label="Academic session"><input required pattern="[0-9]{4}-[0-9]{2}" value={prefs.session} onChange={event=>{
           preferences({...prefs,session:event.target.value});setSyllabus('')
         }}/></Field>
@@ -178,7 +186,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           {['mixed','easy','medium','hard'].map(value=><option key={value} value={value}>{t(value)}</option>)}</select></Field>
         <Field label="Paper pattern"><select value={patternOption?.id??''} onChange={event=>{
           const id=event.target.value;setChosenPattern(id)
-          editPattern(data.patterns.find(item=>item.id===id)?.value??defaultPattern)
+          editPattern(data.patterns.find(item=>item.id===id)?.value??null)
         }}><option value="">{t('Custom paper')}</option>{scopedPatterns.map(item=><option key={item.id} value={item.id}>{item.value.title} · {item.value.kind}</option>)}</select></Field>
       </div>
       {catalogue.status==='practice'&&<Alert>Original practice materials. Official 2027 curriculum, syllabus and patterns require reviewed sources.</Alert>}
@@ -186,16 +194,19 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         <legend>{t('Chapter coverage')}</legend>
         <div className="actions"><button type="button" className="button outline" onClick={()=>setCoverage(catalogue.chapters.map(chapter=>({chapter:chapter.id})))}>{t('Select all')}</button>
           <button type="button" className="button outline" onClick={()=>setCoverage([])}>{t('Clear all')}</button></div>
-        <div className="assessment-fields">{catalogue.chapters.map(chapter=><div key={chapter.id}>
+        <div className="assessment-fields">{catalogue.chapters.map(chapter=>{
+          const selectable=chapter.detail.filter(ref=>!ref.item&&!ref.part&&!ref.section&&(!ref.topic||!ref.exercise))
+          return <div key={chapter.id}>
           <label className="check"><input type="checkbox" checked={coverage.some(ref=>ref.chapter===chapter.id&&Object.keys(ref).length===1)}
             onChange={event=>setCoverage([...coverage.filter(ref=>ref.chapter!==chapter.id),...(event.target.checked?[{chapter:chapter.id}]:[])])}/>
             <span>{chapter.number}. {chapter.name}</span></label>
-          {chapter.detail.map(ref=><label className="check" key={JSON.stringify(ref)}><input type="checkbox"
+          {selectable.length>0&&<details><summary>{t('Topics and exercises')}</summary>{selectable.map(ref=><label className="check" key={JSON.stringify(ref)}><input type="checkbox"
             checked={coverage.some(item=>JSON.stringify(item)===JSON.stringify(ref))}
             onChange={event=>setCoverage(event.target.checked?[...coverage.filter(item=>item.chapter!==chapter.id||Object.keys(item).length>1),ref]:
               coverage.filter(item=>JSON.stringify(item)!==JSON.stringify(ref)))}/>
-            <span>{Object.entries(ref).filter(([key])=>key!=='chapter').map(([,value])=>value).join(' / ')}</span></label>)}
-        </div>)}</div>
+            <span>{Object.entries(ref).filter(([key])=>key!=='chapter').map(([,value])=>value.startsWith('ex-')
+              ?t('Exercise')+' '+value.slice(3).replaceAll('-','.'):value.replaceAll('-',' ')).join(' / ')}</span></label>)}</details>}
+        </div>})}</div>
       </fieldset>
       <details className="assessment-fieldset"><summary>{t('Paper options and saved patterns')} · {attemptedMarks(activePattern)} {t('marks')}</summary>
         <div className="stack">
@@ -209,7 +220,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
               const result=await api<{id:string}>(base+'pattern','POST',{value:activePattern})
               await refresh();setChosenPattern(result.id);setNotice(t('Pattern saved.'))
             })}>{t('Save as new pattern')}</button>
-            {patternOption&&<><button type="button" className="button outline" disabled={pending} onClick={()=>void perform(async()=>{
+            {patternOption?.id.startsWith('custom-')&&<><button type="button" className="button outline" disabled={pending} onClick={()=>void perform(async()=>{
               await api(base+'pattern','POST',{id:chosenPattern,value:activePattern,original:patternOption.value});await refresh();setNotice(t('Pattern saved.'))
             })}>{t('Update saved pattern')}</button>
             <button type="button" className="button outline" disabled={pending} onClick={()=>void perform(async()=>{
@@ -230,8 +241,9 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     {tab==='Question bank'&&<Panel title="Question bank"><div className="stack">
       <div className="assessment-fields">
         <Field label="Curriculum"><select value={catalogue.id} onChange={event=>catalogueChanged(event.target.value)}>{data.catalogues.map(item=><option key={item.id} value={item.id}>{item.subject} · {item.edition}</option>)}</select></Field>
-        <Field label="Medium"><select value={variant} disabled={catalogue.subject==='english'||catalogue.subject==='urdu'}
-          onChange={event=>preferences({...prefs,medium:event.target.value as Question['medium']})}><option value="en">English</option><option value="ur">اردو</option><option value="bilingual">English / اردو</option></select></Field>
+        <Field label="Medium"><select value={variant} disabled={supported.length===1}
+          onChange={event=>preferences({...prefs,medium:event.target.value as Question['medium']})}>{supported.map(option=>
+            <option key={option.id} value={option.id}>{option.label}</option>)}</select></Field>
       </div>
       <Bank key={catalogue.id+variant} catalogue={catalogue} medium={variant}/>
     </div></Panel>}

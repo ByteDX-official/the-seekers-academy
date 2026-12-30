@@ -4,18 +4,23 @@ import { dateOnly, ids, key } from '../../shared/domain'
 import { activeStudents, audit, db, fail, json, now, requireRole, uid } from '../core'
 import type { AppContext, Ctx } from '../core'
 import { compilePattern } from '../../shared/assessment/pattern-layout'
-import { alignedQuestion, knownCoordinate, latestSyllabus, licensedQuestion, patternSourceKind, reviewedBook, reviewedDocument } from '../../shared/assessment/provenance'
-import { eligibility, generate, GenerationError, sameScope } from '../../shared/assessment/engine'
+import { alignedQuestion, knownCoordinate, latestSyllabus, licensedQuestion, patternSourceKind, reviewedBook, reviewedCompanion, reviewedDocument } from '../../shared/assessment/provenance'
+import { eligibilityFor, generate, GenerationError, sameScope } from '../../shared/assessment/engine'
 import { dataset, medium, paperMeta, pattern, question, selection, slug } from '../../shared/assessment/schema'
 import type { Catalogue, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
 import type { PaperSnapshot, SavedPaper } from '../../shared/assessment/paper'
 import { originalQuestions, practiceCatalogues } from './practice'
+import { pectaaCatalogues, pectaaPatterns, pectaaQuestions, pectaaSyllabuses } from './pectaa'
 
 const institution='academy'
 export const assessment=new Hono<AppContext>()
 assessment.use('/assessment/*',async(c,next)=>{requireRole(c,'owner');await next()})
 type Resource='catalogue'|'syllabus'|'pattern'
+const builtInCatalogues=[...pectaaCatalogues,...practiceCatalogues]
+const builtInResources={catalogue:pectaaCatalogues.map(value=>({id:value.id,value})),syllabus:pectaaSyllabuses,pattern:pectaaPatterns}
 async function resource<T>(c:Ctx,kind:Resource,id:string) {
+  const builtIn=builtInResources[kind].find(item=>item.id===id)
+  if(builtIn) return builtIn.value as T
   const row=await db(c).one<{body:string}>('SELECT body FROM assessment_resources WHERE institution=? AND kind=? AND id=? AND active=1',institution,kind,id)
   return row?JSON.parse(row.body) as T:null
 }
@@ -24,13 +29,13 @@ async function resources<T>(c:Ctx,kind:Resource,limit=100) {
   return rows.map(row=>({id:row.id,value:JSON.parse(row.body) as T}))
 }
 async function loadCatalogue(c:Ctx,id:string) {
-  const result=practiceCatalogues.find(item=>item.id===id)??await resource<Catalogue>(c,'catalogue',id)
+  const result=builtInCatalogues.find(item=>item.id===id)??await resource<Catalogue>(c,'catalogue',id)
   if(!result) return fail(404,'Curriculum unavailable')
   return result
 }
 const practiceCache=new Map<string,Question[]>()
 function original(catalogue:string,variant:Question['medium']) {
-  if(!practiceCatalogues.some(item=>item.id===catalogue)) return []
+  if(!practiceCatalogues.some(item=>item.id===catalogue)) return pectaaQuestions(catalogue,variant)
   const cacheKey=catalogue+':'+variant
   const values=practiceCache.get(cacheKey)??originalQuestions(catalogue,variant)
   practiceCache.set(cacheKey,values)
@@ -48,11 +53,13 @@ assessment.get('/assessment/catalogue',async c=>{
     db(c).all('SELECT id,name,class_id FROM subjects ORDER BY name LIMIT 350'),resources<Catalogue>(c,'catalogue'),
     resources<Pattern>(c,'pattern'),resources<Syllabus>(c,'syllabus'),
   ])
-  return c.json({classes,subjects,catalogues:[...practiceCatalogues,...catalogues.map(row=>row.value)],patterns,syllabuses})
+  return c.json({classes,subjects,catalogues:[...builtInCatalogues,...catalogues.map(row=>row.value)],
+    patterns:[...pectaaPatterns,...patterns],syllabuses:[...pectaaSyllabuses,...syllabuses]})
 })
 assessment.get('/assessment/questions',async c=>{
   const query=bankQuery.parse(c.req.query())
-  await loadCatalogue(c,query.catalogue)
+  const catalogue=await loadCatalogue(c,query.catalogue)
+  if(catalogue.status==='reviewed'&&!reviewedBook(catalogue,query.medium)) return fail(422,'This edition does not support the selected medium.')
   const bank=original(query.catalogue,query.medium).filter(q=>(!query.type||q.type===query.type)&&
     (!query.chapter||q.refs.some(ref=>ref.chapter===query.chapter))&&(!query.q||q.body.some(block=>
       block.format==='text'&&block.text.toLowerCase().includes(query.q.toLowerCase()))))
@@ -70,13 +77,16 @@ assessment.get('/assessment/questions',async c=>{
   return c.json({questions:selected.slice(0,30),next:selected.length>30?query.offset+30:null})
 })
 async function applicableRequest(c:Ctx,request:Selection,catalogue:Catalogue) {
+  if(catalogue.status==='reviewed'&&!reviewedBook(catalogue,request.scope.medium)) return fail(422,'This edition does not support the selected medium.')
   if(catalogue.status==='reviewed'&&catalogue.grade===10&&request.scope.session==='2026-27') {
     const {scope}=request
     const rows=await db(c).all<{body:string}>(`SELECT body FROM assessment_resources
       WHERE institution=? AND kind='syllabus' AND active=1 AND json_extract(body,'$.scope.catalogue')=?
       AND json_extract(body,'$.scope.session')=? AND json_extract(body,'$.scope.exam')=?
       AND json_extract(body,'$.scope.medium')=? LIMIT 65`,institution,scope.catalogue,scope.session,scope.exam,scope.medium)
-    const latest=rows.length<=64?latestSyllabus(catalogue,scope,rows.map(row=>JSON.parse(row.body) as Syllabus)):null
+    const entries=[...pectaaSyllabuses.map(row=>row.value).filter(value=>sameScope(value.scope,scope)),
+      ...rows.map(row=>JSON.parse(row.body) as Syllabus)]
+    const latest=entries.length<=64?latestSyllabus(catalogue,scope,entries):null
     if(!latest) return fail(422,'A single reviewed current syllabus revision is required for Grade 10 in 2026–27')
     if(request.syllabus&&request.syllabus!==latest.id) return fail(422,'Select the latest applicable syllabus revision')
     return {request:{...request,syllabus:latest.id},rules:latest}
@@ -94,7 +104,8 @@ assessment.post('/assessment/eligibility',async c=>{
   const {request,rules}=await applicableRequest(c,input,catalogue)
   const bank=await candidates(c,request)
   const counts={eligible:0,excluded:0,unverified:0,'not-applicable':0}
-  for(const item of bank) counts[eligibility(item,request,rules,catalogue)]++
+  const evaluate=eligibilityFor(request,rules,catalogue)
+  for(const item of bank) counts[evaluate(item)]++
   return c.json({counts})
 })
 
@@ -108,8 +119,9 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
     return value
   }
   if(input.catalogue) {
-    if(practiceCatalogues.some(value=>value.id===input.catalogue?.id)) fail(409,'Built-in catalogue IDs are reserved')
-    if(input.catalogue.status==='reviewed'&&!input.catalogue.textbooks?.every(book=>reviewedBook(input.catalogue!,book.medium))) {
+    if(builtInCatalogues.some(value=>value.id===input.catalogue?.id)) fail(409,'Built-in catalogue IDs are reserved')
+    if(input.catalogue.status==='reviewed'&&(!input.catalogue.textbooks?.every(book=>reviewedBook(input.catalogue!,book.medium))||
+      input.catalogue.companions?.some(book=>!reviewedCompanion(input.catalogue!,book.id,book.medium)))) {
       fail(422,'Each reviewed textbook edition requires matching inspected and checksummed evidence')
     }
     catalogues.set(input.catalogue.id,input.catalogue)
@@ -118,13 +130,16 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
   if(!unique(input.questions.map(q=>q.id)) || !unique(input.syllabuses.map(q=>q.id)) || !unique(input.patterns.map(q=>q.id))) {
     fail(422,'Duplicate IDs in upload')
   }
+  if(input.syllabuses.some(entry=>pectaaSyllabuses.some(value=>value.id===entry.id))||
+    input.patterns.some(entry=>pectaaPatterns.some(value=>value.id===entry.id))) fail(409,'Built-in syllabus and pattern IDs are reserved')
   const check=(catalogue:Catalogue,refs:Question['refs'])=>{
     if(refs.some(ref=>!knownCoordinate(catalogue,ref))) fail(422,'Reference uses an unknown curriculum coordinate')
   }
   for(const item of input.questions) {
     const cat=await get(item.catalogue)
     check(cat,item.refs)
-    if(item.id.startsWith('private-') || practiceCatalogues.some(value=>value.subject+'-'===item.id.slice(0,value.subject.length+1))) {
+    if(item.id.startsWith('private-') || item.id.startsWith('p27-') ||
+      practiceCatalogues.some(value=>value.subject+'-'===item.id.slice(0,value.subject.length+1))) {
       fail(422,'Question namespace is reserved')
     }
     if(item.evidence&&!licensedQuestion(cat,item)) fail(422,'Question lacks authorized source evidence')

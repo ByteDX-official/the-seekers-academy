@@ -1,6 +1,6 @@
 # Cloud academic intake for the 2027 examinations
 
-Academic completion and production release are pending. The Academy remains a practice generator until the official scope can be verified. All source processing, review, tests and Git work happen in Cloud Codex.
+The initial access investigation below documents the earlier proxy restriction. The enabled Google Drive access later supplied all three primary textbooks and both companion books. See the [2027 edition evidence](PECTAA_2027_EDITION_RELEASE.md) for the current status. All source processing, review, tests and Git work happen in Cloud Codex.
 
 ## Authorized access in this chat
 

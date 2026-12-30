@@ -9,6 +9,9 @@ import type { SavedPaper } from '../../shared/assessment/paper'
 import { pkDate } from '../../shared/calendar'
 import { draftCatalogue, mathematicsDrafts } from '../../academic/pectaa-2027/math-drafts'
 import { mathPattern } from '../../academic/pectaa-2027/patterns'
+import { mathematicsCatalogue } from '../../academic/pectaa-2027/mathematics'
+import { englishCatalogue, scope2027, urduCatalogue } from '../../academic/pectaa-2027/textbooks'
+import { pectaaPatterns } from '../../worker/assessment/pectaa'
 
 const origin='http://localhost:5173'
 const path='/api/owner/assessment/'
@@ -36,14 +39,14 @@ async function write<T>(request:APIRequestContext,endpoint:string,data:unknown,e
 }
 
 function setupFixtures() {
-  execute(`INSERT OR IGNORE INTO users(id,role,name,language,created_at) VALUES('assessment-fixture-owner','owner','Fictional Owner','en',0);
-    INSERT OR IGNORE INTO subjects(id,class_id,name,weight) VALUES('assessment-urdu','grade-10','Urdu',1);`)
+  execute("INSERT OR IGNORE INTO users(id,role,name,language,created_at) VALUES('assessment-fixture-owner','owner','Fictional Owner','en',0)")
   const demo=execute("SELECT count(*) n FROM students WHERE id='demo-s1'")
   if(demo[0].results[0].n===0) {
     const fixture=spawnSync(process.execPath,['scripts/demo.mjs'],{encoding:'utf8',env:process.env})
     expect(fixture.status,fixture.stderr).toBe(0)
   }
-  execute("UPDATE users SET language='en',display_language='en' WHERE role='owner'")
+  execute(`INSERT OR IGNORE INTO subjects(id,class_id,name,weight) VALUES('assessment-urdu','grade-10','Urdu',1);
+    UPDATE users SET language='en',display_language='en' WHERE role='owner'`)
 }
 
 test('assessment owner workflow uses isolated APIs, real documents and the existing results ledger',async({page,context,browser})=>{
@@ -70,6 +73,7 @@ test('assessment owner workflow uses isolated APIs, real documents and the exist
   mkdirSync(artifacts,{recursive:true})
   await page.getByRole('combobox',{name:'Class',exact:true}).selectOption('grade-10')
   await page.getByRole('combobox',{name:'Subject',exact:true}).selectOption('demo-math')
+  await page.getByRole('combobox',{name:'Curriculum',exact:true}).selectOption('mathematics-ssc2-practice')
   await page.getByLabel('Test title',{exact:true}).fill('Mathematics · English practice')
   await page.getByRole('button',{name:'Select all',exact:true}).click()
   await page.getByRole('button',{name:'Generate paper',exact:true}).click()
@@ -284,4 +288,74 @@ test('notice 1266 mathematics structure exports three clearly labeled local prac
       }
     }
   }
+})
+
+test('edition-backed Owner papers use notice 1266 and export three original specimens',async({page,context,browser})=>{
+  test.setTimeout(180_000)
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'owner-edition')])
+  const artifacts=process.env.ACADEMY_ASSESSMENT_ARTIFACTS??'test-results/assessment'
+  mkdirSync(artifacts,{recursive:true})
+  const owner=page.request
+  const student=await browser.newContext({baseURL:origin})
+  await student.addCookies([session("id='demo-s1-user'",'student-edition')])
+  const query='questions?catalogue='+mathematicsCatalogue.id+'&medium='
+  expect((await student.request.get(path+query+'en')).status()).toBe(403)
+  expect((await owner.get(path+query+'ur')).status()).toBe(422)
+  expect((await owner.get(path+query+'bilingual')).status()).toBe(422)
+  const {subjects}=await (await owner.get(path+'catalogue')).json() as {subjects:{id:string;name:string;class_id:string}[]}
+  const editions=[
+    {book:mathematicsCatalogue,slug:'pectaa-math-en',title:'2027 Mathematics · Notice 1266',marks:75,patternId:'pectaa-1266-maths-board-em'},
+    {book:englishCatalogue,slug:'pectaa-english-en',title:'2027 English · Original practice',marks:75,patternId:'pectaa-english-original-practice'},
+    {book:urduCatalogue,slug:'pectaa-urdu-ur',title:'۲۰۲۷ اردو · درسی اسباق کی مشق',marks:75,patternId:'pectaa-urdu-original-practice'},
+  ]
+  await page.goto('/portal/assessment')
+  await expect(page.getByRole('heading',{name:'Test Generator',exact:true})).toBeVisible()
+  await page.getByRole('combobox',{name:'Class',exact:true}).selectOption('grade-10')
+  await page.getByRole('combobox',{name:'Subject',exact:true}).selectOption('demo-math')
+  await expect(page.getByRole('combobox',{name:'Curriculum',exact:true})).toHaveValue(mathematicsCatalogue.id)
+  await expect(page.getByRole('combobox',{name:'Medium',exact:true})).toHaveValue('en')
+  await expect(page.getByRole('combobox',{name:'Medium',exact:true})).toBeDisabled()
+  const a11y=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()
+  expect(a11y.violations.map(item=>item.id)).toEqual([])
+  await page.setViewportSize({width:390,height:850})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.screenshot({path:artifacts+'/pectaa-catalogue-mobile.png',fullPage:true})
+  await page.setViewportSize({width:1440,height:1000})
+  for(const {book,slug,title,marks,patternId} of editions) {
+    const names=book.subject==='mathematics'?['mathematics','maths','math']:[book.subject]
+    const subjectId=subjects.find(item=>item.class_id==='grade-10'&&names.includes(item.name.toLowerCase()))?.id
+    expect(subjectId).toBeDefined()
+    const pattern=pectaaPatterns.find(item=>item.id===patternId)!.value
+    const data={meta:{title,classId:'grade-10',subjectId,showStudentFields:true,instructions:''},
+      request:{scope:scope2027(book),coverage:book.chapters.map(({id:chapter})=>({chapter})),seed:'released-curriculum',pattern},
+      ...(pattern.kind!=='custom'?{patternId}:{})}
+    const paper=await write<SavedPaper>(owner,'generate',data)
+    expect(paper.snapshot.generated.total).toBe(marks)
+    expect(paper.snapshot.generated.syllabus?.revision).toBe('1266')
+    expect(paper.snapshot.generated.sets[0].items.every(item=>item.question.verification==='reviewed')).toBe(true)
+    expect((await student.request.get(path+'papers/'+paper.id)).status()).toBe(403)
+    await page.reload()
+    await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+    const row=page.locator('.assessment-history').filter({hasText:title})
+    await row.getByRole('button',{name:'Open paper',exact:true}).click()
+    await expect(page.getByRole('heading',{name:'Paper preview'})).toBeVisible()
+    for(const ext of ['pdf','docx'] as const) {
+      const download=page.waitForEvent('download')
+      await page.getByRole('button',{name:'Download '+ext.toUpperCase(),exact:true}).click()
+      const file=artifacts+'/'+slug+'.'+ext
+      await (await download).saveAs(file)
+      const data=readFileSync(file)
+      if(ext==='pdf') expect(data.subarray(0,5).toString()).toBe('%PDF-')
+      else {
+        const doc=strFromU8(unzipSync(data)['word/document.xml'])
+        expect(doc).toContain(title)
+        expect(doc).toContain('<w:t xml:space="preserve">')
+        if(scope2027(book).medium==='ur') expect(doc).toContain('<w:bidi/>')
+      }
+    }
+    await page.screenshot({path:artifacts+'/'+slug+'.png',fullPage:true})
+    await page.getByRole('button',{name:'Generate',exact:true}).click()
+  }
+  await student.close()
 })

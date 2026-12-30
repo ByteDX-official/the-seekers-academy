@@ -1,5 +1,7 @@
 # Question bank coverage
 
+See the [Grade 10 edition-backed release](PECTAA_2027_EDITION_RELEASE.md) for the verified textbook files, active catalogue, Mathematics board pairing and original English and Urdu practice papers. Earlier practice-bench and blocked-download details below are historical where they refer to the pre-edition runs.
+
 The built-in bank contains **1,296 language variants across 720 original question identities**. The totals below come from `node scripts/assessment-data.mjs coverage`. Every built-in item conforms to the question schema. All original Mathematics MCQ answers were checked with deterministic tests. Independent academic review of the original items remains outstanding.
 
 | Subject | Medium | Original practice variants | Verified 2027 eligible | Verified 2027 excluded | 2027 eligibility unverified | Authorized official-source items |

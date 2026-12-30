@@ -228,4 +228,4 @@ These rows apply the latest Owner instructions where they supersede the original
 
 ## Assessment Engine
 
-See the [assessment acceptance report](assessment/ACCEPTANCE_REPORT.md) for the evidence and requirement-level statuses for the Grade 10 generator.
+See the [assessment acceptance report](assessment/ACCEPTANCE_REPORT.md) for requirement-level statuses and the [PECTAA edition report](assessment/PECTAA_2027_EDITION_RELEASE.md) for syllabus, question and export evidence.
