@@ -33,6 +33,7 @@ export function matchesGroup(question:Question,group:QuestionGroup,position:numb
   const refs=constraint?.refs
   return group.types.includes(question.type)&&question.marks===group.marks&&
     (!constraint?.types||constraint.types.includes(question.type))&&
+    (!constraint?.skills||constraint.skills.every(skill=>question.skills?.includes(skill)))&&
     (!refs||question.refs.every(ref=>refs.some(scope=>contains(scope,ref))))&&
     (!group.chapters.length||question.refs.every(ref=>group.chapters.includes(ref.chapter)))
 }

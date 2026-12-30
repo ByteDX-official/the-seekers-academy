@@ -63,7 +63,7 @@ export const catalogue=z.object({
 })
 export const question=z.object({
   id:slug,catalogue:slug,revision:z.number().int().positive().max(10000),equivalent:slug,
-  type:slug,medium,refs:z.array(coordinate).min(1).max(12), difficulty,marks:z.number().int().min(1).max(100),
+  type:slug,skills:z.array(slug).min(1).max(12).optional(),medium,refs:z.array(coordinate).min(1).max(12), difficulty,marks:z.number().int().min(1).max(100),
   body:blocks,options:z.array(blocks).min(2).max(5).optional(),answer:z.number().int().min(0).max(4).optional(),
   provenance:z.enum(['original','textbook','model','mock','sample','official','private']),
   evidence:z.object({source:slug,page:plain(80),document:source.optional()}).optional(),
@@ -89,7 +89,8 @@ export const syllabus=z.object({
 const slot=z.object({
   refs:z.array(coordinate).min(1).max(12).optional(),
   types:z.array(slug).min(1).max(12).optional(),
-}).refine(value=>value.refs||value.types,'Add a topic or type constraint for the slot')
+  skills:z.array(slug).min(1).max(12).optional(),
+}).refine(value=>value.refs||value.types||value.skills,'Add a topic, type or skill constraint for the slot')
 const group=z.object({
   count:z.number().int().min(1).max(40),attempt:z.number().int().min(1).max(40),
   marks:z.number().int().min(1).max(100),types:z.array(slug).min(1).max(12),chapters:z.array(slug).max(30).default([]),

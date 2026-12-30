@@ -67,3 +67,7 @@ Use the reconciliation command with a private review JSON to report each practic
 ## Curriculum transition to verify
 
 The owner reports the new curriculum starting in Grade 9 and 11 in 2025–26, and in Grade 10 and 12 in 2026–27, with revisions where applicable to Mathematics, Physics, Chemistry, Biology, English, Urdu, Islamiat Compulsory and Pakistan Studies. The owner reports that General Science, Education, Islamiat Elective and Tarjuma-tul-Quran retain existing books, and that the compulsory Islamiat course is assigned to Grade 9 while compulsory Pakistan Studies is assigned to Grade 10 without the prior split arrangements. These are review hypotheses. No student subject assignments or other live records were changed. Confirm Grade 10 applicability and the official adoption notices first.
+
+## Later source-access update
+
+The applied government allowlist now provides access to PECTAA and the Gujranwala Board. The remaining textbook links use `drive.google.com`. Read the [official document review and current handoff](PECTAA_2027_VERIFICATION.md) for the specific links, verified revisions and current blocker.

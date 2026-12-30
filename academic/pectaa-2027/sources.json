@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "jurisdiction": "Punjab, Pakistan — BISE Gujranwala",
+  "grade": 10,
+  "session": "2026-27",
+  "exam": 2027,
+  "publicationIndex": "https://pectaa.edu.pk/curriculum-compliance/",
+  "sources": [
+    {
+      "id": "pectaa-1257",
+      "kind": "original-notification",
+      "authority": "Punjab Education, Curriculum, Training and Assessment Authority",
+      "printedReference": "PECTAA/C&C Unit/2026/1257",
+      "printedDate": "2026-11-14",
+      "url": "https://pectaa.edu.pk/wp-content/uploads/2026/11/ALPs-Notification-14.11.2026-1257.pdf",
+      "sha256": "ea4ad5be73463a326f538e1403e56d732a9d16043fe7ae51080651344aef459c",
+      "pdfPages": 76,
+      "subjectPages": {"english": "2–6", "urdu": "7–13", "mathematics": "14–20"},
+      "status": "superseded",
+      "reuse": "metadata-only"
+    },
+    {
+      "id": "pectaa-1266",
+      "kind": "revised-notification",
+      "authority": "Punjab Education, Curriculum, Training and Assessment Authority",
+      "printedReference": "PECTAA/C&C Unit/2026/1266",
+      "printedDate": "2026-11-20",
+      "url": "https://pectaa.edu.pk/wp-content/uploads/2026/11/Revised-ALP-Notification-Grade-10-1257.pdf",
+      "sha256": "a74b42b19413fc1c261a844e9f862a0b0d33cfdf2227af16d129aeebbcec0624",
+      "pdfPages": 79,
+      "subjectPages": {"english": "2–6", "urdu": "7–13", "mathematics": "14–20"},
+      "supersedes": "pectaa-1257",
+      "status": "latest-located",
+      "reuse": "metadata-only"
+    },
+    {
+      "id": "grw-math-mock",
+      "kind": "mock",
+      "subject": "mathematics",
+      "medium": "bilingual",
+      "url": "https://www.bisegrw.edu.pk/download/general/2026/Math_10th_paper.pdf",
+      "sha256": "a98436f985e159a588a24371b1bda72682d14aab9958b4e20ddccb1528989cb8",
+      "pdfPages": 4,
+      "status": "inspected",
+      "reuse": "metadata-only"
+    },
+    {
+      "id": "grw-math-rubrics",
+      "kind": "mock-marking",
+      "subject": "mathematics",
+      "url": "https://www.bisegrw.edu.pk/download/general/2026/Math_10th_Mock1_Rubrics.pdf",
+      "sha256": "b32961a1871a309be76d71c7a329e9ee505a0c92b5ea89b4a8cb7109dd81e0e6",
+      "pdfPages": 7,
+      "status": "inspected",
+      "reuse": "metadata-only"
+    },
+    {
+      "id": "grw-english-mock",
+      "kind": "mock",
+      "subject": "english",
+      "medium": "en",
+      "url": "https://www.bisegrw.edu.pk/download/general/2026/English_Paper_bisegrw.pdf",
+      "sha256": "aabd9255ae7eeb3bdfe818e13ea10ee5a90030c7dbf614de169991c0386c96ee",
+      "pdfPages": 3,
+      "status": "inspected",
+      "reuse": "metadata-only"
+    },
+    {
+      "id": "grw-english-rubrics",
+      "kind": "mock-marking",
+      "subject": "english",
+      "url": "https://www.bisegrw.edu.pk/download/general/2026/English_Rubrics_bisegrw.pdf",
+      "sha256": "e2eba0ad112a7ff94cf42f9125ee14f305374810a2826f939741bdb5d4c792f6",
+      "pdfPages": 7,
+      "status": "inspected",
+      "reuse": "metadata-only"
+    },
+    {
+      "id": "grw-urdu-mock",
+      "kind": "mock",
+      "subject": "urdu",
+      "medium": "ur",
+      "url": "https://www.bisegrw.edu.pk/download/general/2026/Urdu_BiseGrw.pdf",
+      "sha256": "214af98263eb3c4a9adf4cbe5e8407cd9dcf719603178206947fabc5376a954d",
+      "pdfPages": 3,
+      "status": "inspected",
+      "reuse": "metadata-only"
+    },
+    {
+      "id": "grw-urdu-rubrics",
+      "kind": "mock-marking",
+      "subject": "urdu",
+      "url": "https://www.bisegrw.edu.pk/download/general/2026/Urdu_10th_Mock_Rubrics_bisegrw.pdf",
+      "sha256": "45d4b0d5fadf94cf7e1f7a1ac0037cbcc8237938b4edd329c7c0464c099748ce",
+      "pdfPages": 7,
+      "status": "inspected",
+      "reuse": "metadata-only"
+    }
+  ],
+  "textbookLinks": [
+    {"subject": "mathematics", "medium": "en", "status": "edition-unverified", "url": "https://drive.google.com/file/d/1MKYcHg2WdNDIjqeD2JFKpcs_79oZ_3fq/view"},
+    {"subject": "mathematics", "medium": "ur", "status": "edition-unverified", "url": "https://drive.google.com/file/d/1v8x9tS8T7s6xt1KepoIvdWA3uQlW3qgm/view"},
+    {"subject": "english", "medium": "en", "status": "edition-unverified", "url": "https://drive.google.com/file/d/1DIhnZpXMa_5-GiS4KLq9B0ITTAOnPlr4/view"},
+    {"subject": "urdu", "medium": "ur", "status": "edition-unverified", "url": "https://drive.google.com/file/d/1rvX2aIfWwwH_N7V4jsGwMmkpwteDlUmB/view"}
+  ]
+}

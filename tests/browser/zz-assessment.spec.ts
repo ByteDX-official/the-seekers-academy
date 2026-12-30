@@ -7,6 +7,8 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { strFromU8, unzipSync } from 'fflate'
 import type { SavedPaper } from '../../shared/assessment/paper'
 import { pkDate } from '../../shared/calendar'
+import { draftCatalogue, mathematicsDrafts } from '../../academic/pectaa-2027/math-drafts'
+import { mathPattern } from '../../academic/pectaa-2027/patterns'
 
 const origin='http://localhost:5173'
 const path='/api/owner/assessment/'
@@ -33,8 +35,7 @@ async function write<T>(request:APIRequestContext,endpoint:string,data:unknown,e
   return JSON.parse(text) as T
 }
 
-test('assessment owner workflow uses isolated APIs, real documents and the existing results ledger',async({page,context,browser})=>{
-  test.setTimeout(140_000)
+function setupFixtures() {
   execute(`INSERT OR IGNORE INTO users(id,role,name,language,created_at) VALUES('assessment-fixture-owner','owner','Fictional Owner','en',0);
     INSERT OR IGNORE INTO subjects(id,class_id,name,weight) VALUES('assessment-urdu','grade-10','Urdu',1);`)
   const demo=execute("SELECT count(*) n FROM students WHERE id='demo-s1'")
@@ -43,6 +44,11 @@ test('assessment owner workflow uses isolated APIs, real documents and the exist
     expect(fixture.status,fixture.stderr).toBe(0)
   }
   execute("UPDATE users SET language='en',display_language='en' WHERE role='owner'")
+}
+
+test('assessment owner workflow uses isolated APIs, real documents and the existing results ledger',async({page,context,browser})=>{
+  test.setTimeout(140_000)
+  setupFixtures()
   await context.addCookies([session("role='owner'",'owner')])
   const request=page.request
   const anonymous=await browser.newContext({baseURL:origin})
@@ -233,4 +239,49 @@ test('assessment owner workflow uses isolated APIs, real documents and the exist
   })
   expect(leaks).toEqual([])
   await anonymous.close();await family.close();await student.close()
+})
+
+test('notice 1266 mathematics structure exports three clearly labeled local practice specimens',async({page,context})=>{
+  test.setTimeout(155_000)
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'format-owner')])
+  const request=page.request
+  const artifacts=process.env.ACADEMY_ASSESSMENT_ARTIFACTS??'test-results/assessment'
+  mkdirSync(artifacts,{recursive:true})
+  await write(request,'import',{apply:true,data:{schemaVersion:1,catalogue:draftCatalogue}},200)
+  for(const medium of ['en','ur','bilingual'] as const) {
+    // The fixture mark is local practice only. Published draft records retain their unverified status.
+    const fixtures=mathematicsDrafts(medium).map(item=>({...item,verification:'reviewed'}))
+    for(let offset=0;offset<fixtures.length;offset+=72) {
+      await write(request,'import',{apply:true,data:{schemaVersion:1,questions:fixtures.slice(offset,offset+72)}},200)
+    }
+    const title='Mathematics structure specimen · '+medium
+    const paper=await write<SavedPaper>(request,'generate',{
+      meta:{title,classId:'grade-10',subjectId:'demo-math',instructions:'Practice format specimen. The textbook edition and exercise links are pending review.'},
+      request:{scope:{catalogue:draftCatalogue.id,session:'2026-27',exam:2027,medium},pattern:mathPattern,
+        coverage:draftCatalogue.chapters.map(({id})=>({chapter:id})),difficulty:'mixed',seed:'notice-1266-format-review'},
+    })
+    expect(paper.snapshot.generated.total).toBe(75)
+    expect(paper.snapshot.generated.sets[0].items).toHaveLength(52)
+    expect(paper.snapshot.generated.syllabus).toBeNull()
+    await page.goto('/portal/assessment')
+    await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+    await expect(page.getByText(title,{exact:true}).first()).toBeVisible()
+    await page.getByRole('button',{name:'Open paper',exact:true}).first().click()
+    await expect(page.getByText(/Original Academy practice|اکیڈمی کا مشقی پرچہ/u)).toBeVisible()
+    for(const type of ['PDF','DOCX'] as const) {
+      const received=page.waitForEvent('download',{timeout:45000})
+      await page.getByRole('button',{name:'Download '+type,exact:true}).click()
+      const file=artifacts+'/mathematics-1266-practice-'+medium+'.'+type.toLowerCase()
+      await (await received).saveAs(file)
+      const bytes=readFileSync(file)
+      if(type==='PDF') expect(bytes.subarray(0,5).toString()).toBe('%PDF-')
+      else {
+        const xml=strFromU8(unzipSync(bytes)['word/document.xml'])
+        expect(xml).toContain('<m:begChr m:val="|"/>')
+        expect(xml).toContain('Practice format specimen')
+        expect(xml.includes('<w:bidi/>')).toBe(medium!=='en')
+      }
+    }
+  }
 })
