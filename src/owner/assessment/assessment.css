@@ -10,3 +10,4 @@
 .assessment-preview { border-radius:.7rem; overflow:hidden; background:white; color:#171717; }
 .assessment-bank-item { overflow-wrap:anywhere; }
 .assessment .check { min-block-size:44px; }
+.assessment code { overflow-wrap:anywhere; }

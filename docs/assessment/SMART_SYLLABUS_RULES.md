@@ -12,3 +12,7 @@ A syllabus version has a stable ID, catalogue, session, examination year, exact 
 Exclusion wins over inclusion and mixed-concept items must pass every reference. A chapter inclusion and a narrower excluded exercise part can coexist. An item missing a part identifier fails closed when the exclusion could apply. Full mode disregards temporary exclusions and continues checking coverage, permissions and review. A custom scope narrows the curriculum selection independently of the rule version.
 
 Reviewed imports are available in the Owner menu for the matching scope. The Owner expressly selects an applicable revision. There is no automatic source watcher or automatic official activation. Historical snapshots retain the chosen rule content even after later imports change available revisions.
+
+## 2026–27 reviewed mode
+
+For a reviewed Grade 10 catalogue in 2026–27, the Academy resolves the latest reviewed revision from a single unbroken supersession chain for the exact medium, edition, session and year. Missing, forked or incomparable revisions block generation. Practice catalogues continue separately. From 2027–28 the default is full book unless the Owner selects an applicable reviewed restriction. Rules and origin documents are retained in snapshots.

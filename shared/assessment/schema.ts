@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { math } from './notation'
+export { math } from './notation'
+import { compilePattern } from './pattern-layout'
 
 export const slug=z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/u)
 export const subject=z.enum(['mathematics','english','urdu'])
@@ -6,78 +9,123 @@ export const medium=z.enum(['en','ur','bilingual'])
 export const difficulty=z.enum(['easy','medium','hard'])
 const plain=(size:number)=>z.string().trim().min(1).max(size)
 const day=z.iso.date()
-export const math=z.object({
-  kind:z.enum(['fraction','root','power','matrix']),
-  rows:z.array(z.array(plain(80)).min(1).max(5)).min(1).max(5),
-  equals:plain(80).optional(),
-}).refine(value=>value.kind==='matrix' ? value.rows.every(row=>row.length===value.rows[0].length)
-  : value.rows.length===1 && value.rows[0].length===(value.kind==='root'?1:2),'Invalid expression dimensions')
+const position=z.number().min(0).max(100)
 export const block=z.discriminatedUnion('format',[
   z.object({format:z.literal('text'),text:plain(2200),lang:z.enum(['en','ur']).default('en')}),
   z.object({format:z.literal('math'),expression:math}),
-  z.object({format:z.literal('diagram'),alt:plain(160),lines:z.array(z.tuple([
-    z.number().min(0).max(100),z.number().min(0).max(100),z.number().min(0).max(100),z.number().min(0).max(100),
-  ])).min(1).max(24)}),
+  z.object({format:z.literal('diagram'),alt:plain(160),
+    lines:z.array(z.tuple([position,position,position,position])).max(24).default([]),
+    circles:z.array(z.object({x:position,y:position,r:position.positive()}).refine(
+      ({x,y,r})=>x-r>=0&&y-r>=0&&x+r<=100&&y+r<=100,'Keep circles within the diagram area',
+    )).max(12).optional(),
+    labels:z.array(z.object({x:position,y:position,text:plain(16)})).max(16).optional(),
+  }).refine(value=>Boolean(value.lines.length||value.circles?.length),'A diagram needs at least one shape'),
 ])
 const blocks=z.array(block).min(1).max(10)
 export const coordinate=z.object({
   chapter:slug,section:slug.optional(),topic:slug.optional(),subtopic:slug.optional(),
   exercise:slug.optional(),item:slug.optional(),part:slug.optional(),
 })
+const session=z.string().regex(/^\d{4}-\d{2}$/u)
+const exam=z.number().int().min(2000).max(2100)
+const validSession=(value:{session:string;exam:number})=>value.exam===Number(value.session.slice(0,4))+1 && value.session.slice(5)===String(value.exam).slice(2)
+const sha256=z.string().regex(/^[a-f0-9]{64}$/u)
+export const sourceKind=z.enum(['textbook','syllabus','pairing','model','mock','sample','marking','transition'])
 export const source=z.object({
-  id:slug,title:plain(180),authority:plain(150),url:z.url({protocol:/^https$/u}).refine(value=>{const url=new URL(value);return !url.username&&!url.password},'Source URL cannot contain credentials'),published:day.optional(),
-  retrieved:day,revision:plain(100),pages:plain(150),sha256:z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  id:slug,title:plain(180),authority:plain(150),
+  url:z.url({protocol:/^https$/u}).refine(value=>{const url=new URL(value);return !url.username&&!url.password},'Source URL cannot contain credentials').optional(),
+  published:day.optional(),retrieved:day,revision:plain(100),pages:plain(150),sha256:sha256.optional(),
   verification:z.enum(['reviewed','unverified']),reuse:z.enum(['authorized','metadata-only','unknown']),
+  permissionReference:plain(180).optional(),
+  academic:z.object({
+    kind:sourceKind,jurisdiction:plain(120),grade:z.number().int().min(1).max(13),subject:slug,medium,
+    edition:slug,session:session.optional(),exam:exam.optional(),
+    deliveredBy:z.enum(['official-download','private-attachment','private-repository']),
+  }).refine(value=>value.session===undefined&&value.exam===undefined||Boolean(value.session&&value.exam&&validSession({session:value.session,exam:value.exam})),
+    'Publication scope requires a consistent session and exam year').optional(),
+}).superRefine((value,ctx)=>{
+  if(value.academic?.deliveredBy==='official-download'&&!value.url) ctx.addIssue({code:'custom',message:'Official download requires a source URL'})
+  if(value.academic&&value.verification==='reviewed'&&(!value.sha256||(value.reuse==='authorized'&&!value.permissionReference))) {
+    ctx.addIssue({code:'custom',message:'Reviewed files require a checksum and documented permission for reuse'})
+  }
 })
+const textbook=z.object({id:slug,medium,source:slug})
 export const catalogue=z.object({
-  id:slug,subject:slug,grade:z.number().int().min(1).max(13),jurisdiction:plain(120),edition:plain(120),
+  id:slug,subject:slug,grade:z.number().int().min(1).max(13),jurisdiction:plain(120),edition:plain(120),curriculumVersion:slug.optional(),textbooks:z.array(textbook).min(1).max(3).optional(),
   chapters:z.array(z.object({id:slug,number:z.number().int().positive(),name:plain(140),detail:z.array(coordinate).max(120).default([])})).min(1).max(64),
   sources:z.array(source).max(30),status:z.enum(['practice','reviewed']),
 }).superRefine((data,ctx)=>{
   const unique=(values:string[])=>values.length===new Set(values).size
   if(!unique(data.chapters.map(item=>item.id)) || !unique(data.sources.map(item=>item.id))) ctx.addIssue({code:'custom',message:'Duplicate chapter or source ID'})
-  if(data.status==='reviewed'&&!data.sources.some(item=>item.verification==='reviewed')) ctx.addIssue({code:'custom',message:'Reviewed catalogues require inspected evidence'})
+  if(data.status==='reviewed'&&(!data.curriculumVersion||!data.textbooks||
+    !unique(data.textbooks.map(item=>item.medium)))) ctx.addIssue({code:'custom',message:'Reviewed catalogues require a curriculum version and separate medium-specific textbook editions'})
   for(const chapter of data.chapters) if(chapter.detail.some(ref=>ref.chapter!==chapter.id)) ctx.addIssue({code:'custom',message:'Chapter references must stay within their chapter'})
 })
 export const question=z.object({
   id:slug,catalogue:slug,revision:z.number().int().positive().max(10000),equivalent:slug,
   type:slug,medium,refs:z.array(coordinate).min(1).max(12), difficulty,marks:z.number().int().min(1).max(100),
   body:blocks,options:z.array(blocks).min(2).max(5).optional(),answer:z.number().int().min(0).max(4).optional(),
-  provenance:z.enum(['original','textbook','model','mock','official','private']),
-  evidence:z.object({source:slug,page:plain(80)}).optional(),
+  provenance:z.enum(['original','textbook','model','mock','sample','official','private']),
+  evidence:z.object({source:slug,page:plain(80),document:source.optional()}).optional(),
+  alignment:z.object({curriculumVersion:slug,edition:slug,textbook:slug,pages:plain(120),reviewed:day}).optional(),
   verification:z.enum(['reviewed','unverified']),reuse:z.enum(['original','authorized','private','unknown']),
 }).superRefine((item,ctx)=>{
   if(item.type==='mcq' ? (!item.options || item.answer===undefined || item.answer>=item.options.length ||
     new Set(item.options.map(option=>JSON.stringify(option))).size!==item.options.length) : (item.options || item.answer!==undefined)) {
     ctx.addIssue({code:'custom',message:'Check the MCQ options and correct answer'})
   }
-  if(['textbook','model','mock','official'].includes(item.provenance) && (!item.evidence || item.reuse!=='authorized')) {
+  if(['textbook','model','mock','sample','official'].includes(item.provenance) && (!item.evidence || item.reuse!=='authorized')) {
     ctx.addIssue({code:'custom',message:'Source questions require permission and a page reference'})
   }
   if(item.provenance==='original' && item.reuse!=='original' || item.provenance==='private' && item.reuse!=='private') {
     ctx.addIssue({code:'custom',message:'Reuse classification must match provenance'})
   }
 })
-export const applicability=z.object({
-  catalogue:slug,session:z.string().regex(/^\d{4}-\d{2}$/u),exam:z.number().int().min(2000).max(2100),medium,
-}).refine(value=>value.exam===Number(value.session.slice(0,4))+1 && value.session.slice(5)===String(value.exam).slice(2),'Session and exam year disagree')
+export const applicability=z.object({catalogue:slug,session,exam,medium}).refine(validSession,'Session and exam year disagree')
 export const syllabus=z.object({
-  id:slug,scope:applicability,revision:plain(80),authoritySource:slug,previous:slug.optional(),
+  id:slug,scope:applicability,revision:plain(80),authoritySource:slug,document:source.optional(),previous:slug.optional(),
   rules:z.array(z.object({ref:coordinate,type:slug.optional(),effect:z.enum(['include','exclude'])})).min(1).max(800),
 })
+const slot=z.object({
+  refs:z.array(coordinate).min(1).max(12).optional(),
+  types:z.array(slug).min(1).max(12).optional(),
+}).refine(value=>value.refs||value.types,'Add a topic or type constraint for the slot')
 const group=z.object({
   count:z.number().int().min(1).max(40),attempt:z.number().int().min(1).max(40),
   marks:z.number().int().min(1).max(100),types:z.array(slug).min(1).max(12),chapters:z.array(slug).max(30).default([]),
-}).refine(value=>value.attempt<=value.count,'Required attempts cannot exceed displayed questions')
+  slots:z.array(slot.nullable()).min(1).max(40).optional(),
+}).superRefine((value,ctx)=>{
+  if(value.attempt>value.count) ctx.addIssue({code:'custom',message:'Required attempts cannot exceed displayed questions'})
+  if(value.slots&&(value.slots.length!==value.count||value.slots.some(rule=>
+    rule?.types?.some(type=>!value.types.includes(type)) ||
+    (value.chapters.length>0&&rule?.refs?.some(ref=>!value.chapters.includes(ref.chapter)))))) {
+    ctx.addIssue({code:'custom',message:'Slot rules must match the group count and narrow the group constraints'})
+  }
+})
+export type QuestionGroup=z.infer<typeof group>
+export interface Choice {
+  title:string
+  attempt:number
+  options:{title:string;groups:QuestionGroup[];choices?:Choice[]}[]
+}
+function choiceLevel(depth:number):z.ZodType<Choice> {
+  const options=z.object({
+    title:plain(120),groups:z.array(group).max(10),
+    choices:depth>1?z.array(choiceLevel(depth-1)).min(1).max(4).optional():z.never().optional(),
+  }).refine(option=>option.groups.length>0||Boolean(option.choices?.length),'Each alternative must contain questions')
+  return z.object({title:plain(120),attempt:z.number().int().min(1).max(5),options:z.array(options).min(2).max(6)})
+    .refine(choice=>choice.attempt<choice.options.length,'Attempt fewer options than the number offered')
+}
 export const pattern=z.object({
   title:plain(100),duration:z.number().int().min(5).max(300),
-  kind:z.enum(['custom','board','model','mock']),official:z.object({source:slug,scope:applicability}).optional(),
-  sections:z.array(z.object({title:plain(100),instructions:z.string().max(500),groups:z.array(group).min(1).max(10)})).min(1).max(12),
+  kind:z.enum(['custom','board','model','mock','sample']),official:z.object({source:slug,scope:applicability,revision:plain(100).optional(),document:source.optional()}).optional(),
+  sections:z.array(z.object({title:plain(100),instructions:z.string().max(500),groups:z.array(group).max(10),
+    choices:z.array(choiceLevel(3)).min(1).max(4).optional(),
+  }).refine(section=>section.groups.length>0||Boolean(section.choices?.length),'Each section must contain questions')).min(1).max(12),
 }).superRefine((value,ctx)=>{
-  const groups=value.sections.flatMap(item=>item.groups)
-  if(groups.reduce((total,item)=>total+item.count,0)>100 || groups.reduce((total,item)=>total+item.attempt*item.marks,0)>2000) {
-    ctx.addIssue({code:'custom',message:'Paper exceeds question or mark limit'})
-  }
+  const compiled=compilePattern(value)
+  if(compiled.displayed>100 || compiled.total>2000) ctx.addIssue({code:'custom',message:'Paper exceeds question or mark limit'})
+  if(compiled.invalidChoice) ctx.addIssue({code:'custom',message:'Alternatives must have equal attempted marks'})
   if((value.kind==='custom')===Boolean(value.official)) ctx.addIssue({code:'custom',message:'Official patterns require source and applicability'})
 })
 export const dataset=z.object({

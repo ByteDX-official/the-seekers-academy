@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { answerKey, attemptedMarks, eligibility, generate } from '../shared/assessment/engine'
+import { compilePattern } from '../shared/assessment/pattern-layout'
+import { expressionTree } from '../shared/assessment/notation'
+import { latestSyllabus, reviewedDocument } from '../shared/assessment/provenance'
 import type { Catalogue, Pattern, Question, Selection, Source, Syllabus } from '../shared/assessment/schema'
 import { dataset, math, pattern, question } from '../shared/assessment/schema'
 import { defaultPattern } from '../shared/assessment/practice-pattern'
@@ -12,30 +15,40 @@ function selection(overrides:Partial<Selection>={}):Selection {
     difficulty:'mixed',seed:'assessment-fixture',recent:0,sets:1,locked:{},exclude:[],...overrides}
 }
 const bank=originalQuestions(catalogue.id,'en')
-const inspected:Source={id:'fictional-board-test',authority:'Local test fixture',title:'Fictional eligibility specimen',
-  url:'https://example.com/specimen',retrieved:'2026-01-01',revision:'fixture',pages:'2–4',reuse:'metadata-only',verification:'reviewed'}
-const reviewed:Catalogue={...catalogue,status:'reviewed',sources:[inspected]}
-const rules:Syllabus={id:'rule-fixture',scope:selection().scope,authoritySource:inspected.id,revision:'2',rules:[
+const book:Source={id:'fictional-textbook',authority:'Local test fixture',title:'Fictional textbook specimen',
+  retrieved:'2026-01-01',revision:'fixture',pages:'2–4',reuse:'metadata-only',verification:'reviewed',sha256:'a'.repeat(64),
+  academic:{kind:'textbook',jurisdiction:catalogue.jurisdiction,grade:10,subject:'mathematics',medium:'en',edition:'fictional-edition',
+    deliveredBy:'private-attachment'}}
+const inspected:Source={...book,id:'fictional-syllabus',sha256:'b'.repeat(64),
+  academic:{...book.academic!,kind:'syllabus',session:'2026-27',exam:2027}}
+const reviewed:Catalogue={...catalogue,status:'reviewed',curriculumVersion:'fictional-curriculum',
+  textbooks:[{id:'fictional-edition',medium:'en',source:book.id}],sources:[book],
+  chapters:catalogue.chapters.map((chapter,index)=>index===0?{...chapter,detail:['a','b'].map(part=>({
+    chapter:chapter.id,exercise:'ex-1',item:'q-2',part,
+  }))}:chapter)}
+const rules:Syllabus={id:'rule-fixture',scope:selection().scope,authoritySource:inspected.id,document:inspected,revision:'2',rules:[
   {ref:{chapter:'strand-1'},effect:'include'},
   {ref:{chapter:'strand-1',exercise:'ex-1',item:'q-2',part:'b'},effect:'exclude'},
 ]}
+const aligned={curriculumVersion:'fictional-curriculum',edition:'fictional-edition',textbook:book.id,pages:'3',reviewed:'2026-01-01'}
 describe('Assessment academic constraints',()=>{
   it('fails closed on unverified, narrower or cross-concept official coverage',()=>{
     const request=selection({syllabus:rules.id})
-    const good={...bank[0],refs:[{chapter:'strand-1',exercise:'ex-1',item:'q-2',part:'a'}]}
+    const good={...bank[0],alignment:aligned,refs:[{chapter:'strand-1',exercise:'ex-1',item:'q-2',part:'a'}]}
     const excluded={...good,refs:[{...good.refs[0],part:'b'}]}
-    expect(eligibility(good,request,rules)).toBe('eligible')
-    expect(eligibility(excluded,request,rules)).toBe('excluded')
+    expect(eligibility(good,request,rules,reviewed)).toBe('eligible')
+    expect(eligibility(excluded,request,rules,reviewed)).toBe('excluded')
     expect(eligibility(excluded,selection(),rules)).toBe('eligible')
-    expect(eligibility({...good,refs:[{chapter:'strand-1',exercise:'ex-1',item:'q-2'}]},request,rules)).toBe('unverified')
-    expect(eligibility({...good,refs:[...good.refs,{chapter:'strand-2'}]},request,rules)).toBe('unverified')
-    expect(eligibility({...good,verification:'unverified'},request,rules)).toBe('unverified')
-    expect(eligibility(good,request,{...rules,scope:{...rules.scope,session:'2027-28',exam:2028}})).toBe('unverified')
+    expect(eligibility({...good,refs:[{chapter:'strand-1',exercise:'ex-1',item:'q-2'}]},request,rules,reviewed)).toBe('unverified')
+    expect(eligibility({...good,refs:[...good.refs,{chapter:'strand-2'}]},request,rules,reviewed)).toBe('unverified')
+    expect(eligibility({...good,verification:'unverified'},request,rules,reviewed)).toBe('unverified')
+    expect(eligibility(good,request,{...rules,scope:{...rules.scope,session:'2027-28',exam:2028}},reviewed)).toBe('unverified')
     expect(()=>generate(request,catalogue,rules,[good])).toThrow('No reviewed official syllabus')
     const exact:Pattern={kind:'custom',title:'One question',duration:20,sections:[{title:'A',instructions:'',
       groups:[{count:1,attempt:1,marks:1,types:['mcq'],chapters:[]}]}]}
     const result=generate({...request,pattern:exact},reviewed,rules,[good])
     expect(result.syllabus?.revision).toBe('2')
+    expect(()=>generate({...request,pattern:exact},reviewed,rules,[{...good,alignment:undefined}])).toThrow(/cannot fill/u)
   })
   it('requires evidence for official labels and refuses invalid choice totals',()=>{
     expect(pattern.safeParse({...defaultPattern,kind:'board'}).success).toBe(false)
@@ -108,5 +121,51 @@ describe('Assessment generation',()=>{
       expect(options.filter(q=>q.type==='comprehension'&&q.body.length>1)).toHaveLength(24)
       expect(options.every(q=>q.provenance==='original'&&q.evidence===undefined)).toBe(true)
     }
+  })
+})
+
+describe('Source scope, pairing and document notation',()=>{
+  it('selects the sole reviewed syllabus chain and rejects a broken chain or scope mismatch',()=>{
+    const scope=selection().scope
+    const latest={...rules,id:'revised',revision:'3',previous:rules.id,document:{...inspected,sha256:'c'.repeat(64)}}
+    expect(latestSyllabus(reviewed,scope,[latest,rules])?.id).toBe('revised')
+    expect(latestSyllabus(reviewed,scope,[latest])).toBeNull()
+    expect(latestSyllabus(reviewed,scope,[{...latest,previous:undefined},rules])).toBeNull()
+    expect(reviewedDocument(reviewed,scope,inspected.id,{...inspected,sha256:undefined},'syllabus')).toBe(false)
+    expect(reviewedDocument(reviewed,{...scope,medium:'ur'},inspected.id,inspected,'syllabus')).toBe(false)
+    expect(reviewedDocument(reviewed,{...scope,session:'2027-28',exam:2028},inspected.id,inspected,'syllabus')).toBe(false)
+    expect(reviewedDocument(reviewed,scope,inspected.id,inspected,'mock')).toBe(false)
+  })
+
+  it('pairs exact slots and counts only the attempted branches of a nested choice',()=>{
+    const g={count:1,attempt:1,marks:1,types:['mcq'],chapters:[]}
+    const typed=pattern.parse({kind:'custom',title:'Nested local fixture',duration:20,sections:[{title:'One',instructions:'',groups:[
+      {...g,count:2,attempt:2,slots:[{refs:[{chapter:'strand-1'}]},{refs:[{chapter:'strand-2'}]}]},
+    ],choices:[{title:'Either',attempt:1,options:[
+      {title:'Direct',groups:[g]},
+      {title:'Nested',groups:[],choices:[{title:'One of two',attempt:1,options:[
+        {title:'First',groups:[g]},{title:'Second',groups:[g]},
+      ]}]},
+    ]}]}]})
+    const generated=generate(selection({pattern:typed}),catalogue,null,bank)
+    expect(generated.total).toBe(3)
+    expect(generated.sets[0].items).toHaveLength(5)
+    expect(generated.sets[0].items.slice(0,2).map(item=>item.question.refs[0].chapter)).toEqual(['strand-1','strand-2'])
+    expect(compilePattern(typed).sections[0][2].headings.map(item=>item.kind)).toEqual(['option','choice','option'])
+    expect(pattern.safeParse({...typed,sections:typed.sections.map(section=>({...section,groups:[],choices:[
+      {title:'Unequal',attempt:1,options:[{title:'First',groups:[g]},{title:'Second',groups:[{...g,marks:2}]}]},
+    ]}))}).success).toBe(false)
+  })
+
+  it('validates editable composite equations and checks determinant dimensions',()=>{
+    const token=(value:string)=>({kind:'token',value})
+    const found=math.parse({kind:'formula',tree:{kind:'fraction',numerator:{
+      kind:'determinant',rows:[[token('x'),token('1')],[token('2'),token('3')]],
+    },denominator:{kind:'root',value:token('x'),degree:token('3')}}})
+    expect(expressionTree(found)).toMatchObject({kind:'fraction',numerator:{kind:'determinant'},denominator:{kind:'root'}})
+    expect(math.safeParse({kind:'determinant',rows:[['1','2','3'],['4','5','6']]}).success).toBe(false)
+    let tree:unknown=token('x')
+    for(let depth=0;depth<8;depth++) tree={kind:'root',value:tree}
+    expect(math.safeParse({kind:'formula',tree}).success).toBe(false)
   })
 })

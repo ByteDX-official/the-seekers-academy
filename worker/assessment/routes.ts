@@ -3,7 +3,9 @@ import { z } from 'zod'
 import { dateOnly, ids, key } from '../../shared/domain'
 import { activeStudents, audit, db, fail, json, now, requireRole, uid } from '../core'
 import type { AppContext, Ctx } from '../core'
-import { eligibility, generate, GenerationError } from '../../shared/assessment/engine'
+import { compilePattern } from '../../shared/assessment/pattern-layout'
+import { alignedQuestion, knownCoordinate, latestSyllabus, licensedQuestion, patternSourceKind, reviewedBook, reviewedDocument } from '../../shared/assessment/provenance'
+import { eligibility, generate, GenerationError, sameScope } from '../../shared/assessment/engine'
 import { dataset, medium, paperMeta, pattern, question, selection, slug } from '../../shared/assessment/schema'
 import type { Catalogue, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
 import type { PaperSnapshot, SavedPaper } from '../../shared/assessment/paper'
@@ -67,13 +69,32 @@ assessment.get('/assessment/questions',async c=>{
   }
   return c.json({questions:selected.slice(0,30),next:selected.length>30?query.offset+30:null})
 })
-assessment.post('/assessment/eligibility',async c=>{
-  const request=await json(c,selection)
-  await loadCatalogue(c,request.scope.catalogue)
+async function applicableRequest(c:Ctx,request:Selection,catalogue:Catalogue) {
+  if(catalogue.status==='reviewed'&&catalogue.grade===10&&request.scope.session==='2026-27') {
+    const {scope}=request
+    const rows=await db(c).all<{body:string}>(`SELECT body FROM assessment_resources
+      WHERE institution=? AND kind='syllabus' AND active=1 AND json_extract(body,'$.scope.catalogue')=?
+      AND json_extract(body,'$.scope.session')=? AND json_extract(body,'$.scope.exam')=?
+      AND json_extract(body,'$.scope.medium')=? LIMIT 65`,institution,scope.catalogue,scope.session,scope.exam,scope.medium)
+    const latest=rows.length<=64?latestSyllabus(catalogue,scope,rows.map(row=>JSON.parse(row.body) as Syllabus)):null
+    if(!latest) return fail(422,'A single reviewed current syllabus revision is required for Grade 10 in 2026–27')
+    if(request.syllabus&&request.syllabus!==latest.id) return fail(422,'Select the latest applicable syllabus revision')
+    return {request:{...request,syllabus:latest.id},rules:latest}
+  }
   const rules=request.syllabus?await resource<Syllabus>(c,'syllabus',request.syllabus):null
+  if(request.syllabus&&(!rules||!sameScope(request.scope,rules.scope)||
+    !reviewedDocument(catalogue,request.scope,rules.authoritySource,rules.document,'syllabus'))) {
+    return fail(422,'No reviewed official syllabus applies to this selection.')
+  }
+  return {request,rules}
+}
+assessment.post('/assessment/eligibility',async c=>{
+  const input=await json(c,selection)
+  const catalogue=await loadCatalogue(c,input.scope.catalogue)
+  const {request,rules}=await applicableRequest(c,input,catalogue)
   const bank=await candidates(c,request)
   const counts={eligible:0,excluded:0,unverified:0,'not-applicable':0}
-  for(const item of bank) counts[eligibility(item,request,rules)]++
+  for(const item of bank) counts[eligibility(item,request,rules,catalogue)]++
   return c.json({counts})
 })
 
@@ -88,6 +109,9 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
   }
   if(input.catalogue) {
     if(practiceCatalogues.some(value=>value.id===input.catalogue?.id)) fail(409,'Built-in catalogue IDs are reserved')
+    if(input.catalogue.status==='reviewed'&&!input.catalogue.textbooks?.every(book=>reviewedBook(input.catalogue!,book.medium))) {
+      fail(422,'Each reviewed textbook edition requires matching inspected and checksummed evidence')
+    }
     catalogues.set(input.catalogue.id,input.catalogue)
   }
   const unique=(values:string[])=>values.length===new Set(values).size
@@ -95,7 +119,7 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
     fail(422,'Duplicate IDs in upload')
   }
   const check=(catalogue:Catalogue,refs:Question['refs'])=>{
-    if(refs.some(ref=>!catalogue.chapters.some(ch=>ch.id===ref.chapter))) fail(422,'Reference uses an unknown chapter')
+    if(refs.some(ref=>!knownCoordinate(catalogue,ref))) fail(422,'Reference uses an unknown curriculum coordinate')
   }
   for(const item of input.questions) {
     const cat=await get(item.catalogue)
@@ -103,26 +127,41 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
     if(item.id.startsWith('private-') || practiceCatalogues.some(value=>value.subject+'-'===item.id.slice(0,value.subject.length+1))) {
       fail(422,'Question namespace is reserved')
     }
-    if(item.evidence && !cat.sources.some(source=>source.id===item.evidence?.source&&source.reuse==='authorized'&&
-      (item.verification!=='reviewed'||source.verification==='reviewed'))) fail(422,'Question lacks authorized source evidence')
+    if(item.evidence&&!licensedQuestion(cat,item)) fail(422,'Question lacks authorized source evidence')
+    if(cat.status==='reviewed'&&item.verification==='reviewed'&&!alignedQuestion(cat,item)) {
+      fail(422,'Question requires an edition-specific curriculum review and page reference')
+    }
   }
   for(const rule of input.syllabuses) {
     const cat=await get(rule.scope.catalogue)
     check(cat,rule.rules.map(item=>item.ref))
-    if(cat.status!=='reviewed'||!cat.sources.some(source=>source.id===rule.authoritySource&&source.verification==='reviewed')) {
+    if(!reviewedDocument(cat,rule.scope,rule.authoritySource,rule.document,'syllabus')) {
       fail(422,'Syllabus requires reviewed authority evidence')
     }
     if(rule.previous) {
       const previous=input.syllabuses.find(item=>item.id===rule.previous)??await resource<Syllabus>(c,'syllabus',rule.previous)
-      if(!previous||previous.id===rule.id||previous.scope.catalogue!==rule.scope.catalogue||
-        previous.scope.exam!==rule.scope.exam||previous.scope.medium!==rule.scope.medium) fail(422,'Syllabus revision refers to an incompatible predecessor')
+      if(!previous||previous.id===rule.id||!sameScope(previous.scope,rule.scope)) fail(422,'Syllabus revision refers to an incompatible predecessor')
+      const seen=new Set([rule.id])
+      let ancestor=previous
+      while(ancestor) {
+        if(seen.has(ancestor.id)) fail(422,'Syllabus revisions cannot contain a cycle')
+        seen.add(ancestor.id)
+        if(!ancestor.previous) break
+        const id=ancestor.previous
+        ancestor=input.syllabuses.find(item=>item.id===id)??await resource<Syllabus>(c,'syllabus',id)
+        if(seen.size>64||!ancestor) fail(422,'Syllabus revision history is incomplete or exceeds the review limit')
+      }
     }
   }
   for(const item of input.patterns) {
     if(item.value.official) {
       const evidence=item.value.official
       const cat=await get(evidence.scope.catalogue)
-      if(cat.status!=='reviewed'||!cat.sources.some(source=>source.id===evidence.source&&source.verification==='reviewed')) {
+      for(const section of compilePattern(item.value).sections) for(const {group} of section) {
+        check(cat,[...group.chapters.map(chapter=>({chapter})),...(group.slots??[]).flatMap(slot=>slot?.refs??[])])
+      }
+      const kind=item.value.kind
+      if(kind==='custom'||!evidence.revision||!reviewedDocument(cat,evidence.scope,evidence.source,evidence.document,patternSourceKind[kind])) {
         fail(422,'Official pattern requires reviewed authority evidence')
       }
     }
@@ -216,7 +255,7 @@ assessment.post('/assessment/pattern/:id/archive',async c=>{
 })
 
 async function candidates(c:Ctx,request:Selection) {
-  const allowedTypes=[...new Set(request.pattern.sections.flatMap(section=>section.groups.flatMap(group=>group.types)))]
+  const allowedTypes=[...new Set(compilePattern(request.pattern).sections.flatMap(section=>section.flatMap(({group})=>group.types)))]
   const chapters=[...new Set(request.coverage.map(ref=>ref.chapter))]
   const bank=original(request.scope.catalogue,request.scope.medium)
   const rows=await db(c).all<QuestionRow>(`SELECT body FROM assessment_questions
@@ -274,8 +313,7 @@ assessment.post('/assessment/generate',async c=>{
   const storedPattern=data.patternId?await resource<Pattern>(c,'pattern',data.patternId):null
   if(data.patternId&&!storedPattern) return fail(404,'Saved pattern unavailable')
   if(!storedPattern&&data.request.pattern.kind!=='custom') return fail(422,'Use a reviewed saved official pattern')
-  const request={...data.request,pattern:storedPattern??data.request.pattern}
-  const syllabus=request.syllabus?await resource<Syllabus>(c,'syllabus',request.syllabus):null
+  const {request,rules:syllabus}=await applicableRequest(c,{...data.request,pattern:storedPattern??data.request.pattern},cat)
   const previous=data.previous?await loadPaper(c,data.previous.id):undefined
   const [bank,recent]=await Promise.all([
     candidates(c,request),

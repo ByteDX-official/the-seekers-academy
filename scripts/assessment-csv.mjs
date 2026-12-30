@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs'
 import Papa from 'papaparse'
-import { dataset } from '../shared/assessment/schema.ts'
+import { registerHooks } from 'node:module'
+
+registerHooks({resolve(specifier,context,next){
+  return next(specifier.startsWith('.')&&!/\.[a-z]+$/u.test(specifier)?specifier+'.ts':specifier,context)
+}})
+const { dataset }=await import('../shared/assessment/schema.ts')
 
 const source=process.argv[2]
 if(!source) throw new Error('Pass a UTF-8 questions CSV path')

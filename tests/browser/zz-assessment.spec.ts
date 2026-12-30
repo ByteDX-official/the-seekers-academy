@@ -101,7 +101,26 @@ test('assessment owner workflow uses isolated APIs, real documents and the exist
       expect(parts['word/media/picture1.png']).toBeDefined()
       if(label.endsWith('-ur')) expect(document).toContain('<w:bidi/>')
       if(label==='math-ur') expect(document).toContain('<m:sSup>')
+      if(label==='advanced-notation') {
+        expect(document).toContain('<m:f>')
+        expect(document).toContain('<m:rad>')
+        expect(document).toContain('<m:m>')
+        expect(document).toContain('<m:begChr m:val="|"/>')
+        expect(document).toContain('Complete 1 of 2 whole options')
+        expect(parts['word/media/picture2.png']).toBeDefined()
+      }
     }
+  }
+  const searchable=async(label:string)=>{
+    await page.evaluate(()=>{
+      window.print=()=>{document.documentElement.dataset.printed='yes'}
+      delete document.documentElement.dataset.printed
+    })
+    await page.getByRole('button',{name:'Print',exact:true}).click()
+    await expect(page.locator('html')).toHaveAttribute('data-printed','yes')
+    await page.pdf({path:artifacts+'/'+label+'.pdf',preferCSSPageSize:true})
+    await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))
+    await expect(page.locator('#assessment-print-host')).toHaveCount(0)
   }
   await save('math-en','PDF')
   await save('math-en','DOCX')
@@ -162,7 +181,41 @@ test('assessment owner workflow uses isolated APIs, real documents and the exist
     await page.getByRole('combobox',{name:'Print layout',exact:true}).selectOption('compact')
     await save(name,'PDF')
     await save(name,'DOCX')
+    if(name==='math-ur') await searchable('math-ur-searchable')
   }
+  const token=(value:string)=>({kind:'token',value})
+  const formal={schemaVersion:1,questions:[{id:'cloud-formula-specimen',equivalent:'cloud-formula-specimen',revision:1,
+    catalogue:'mathematics-ssc2-practice',medium:'en',provenance:'original',verification:'reviewed',reuse:'original',
+    type:'short',marks:2,difficulty:'medium',refs:[{chapter:'strand-1'}],body:[
+      {format:'text',lang:'en',text:'Evaluate the displayed expression. Then name the points in the diagram.'},
+      {format:'math',expression:{kind:'formula',tree:{kind:'fraction',
+        numerator:{kind:'determinant',rows:[[token('2'),token('5')],[token('1'),token('3')]]},
+        denominator:{kind:'root',value:token('16'),degree:token('4')},
+      }}},
+      {format:'diagram',alt:'A circle with a horizontal diameter connecting A and B',lines:[[20,50,80,50]],
+        circles:[{x:50,y:50,r:30}],labels:[{x:15,y:47,text:'A'},{x:83,y:47,text:'B'}]},
+    ],
+  }]}
+  await write(request,'import',{apply:true,data:formal},200)
+  const leaf={count:1,attempt:1,marks:2,types:['short'],chapters:[]}
+  const advanced={kind:'custom',title:'Advanced notation',duration:15,sections:[{title:'Rendered choices',instructions:'',
+    groups:[{...leaf,slots:[{refs:[{chapter:'strand-1'}]}]}],
+    choices:[{title:'Alternative questions',attempt:1,options:[
+      {title:'First option',groups:[leaf]},{title:'Second option',groups:[leaf]},
+    ]}],
+  }]}
+  const advancedPaper=await write<SavedPaper>(request,'generate',{meta:{...generated.snapshot.meta,title:'Advanced notation'},
+    request:{...generated.snapshot.generated.request,pattern:advanced,locked:{1:'cloud-formula-specimen'}}})
+  expect(advancedPaper.snapshot.generated.total).toBe(4)
+  await page.reload()
+  await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+  await expect(page.getByText('Advanced notation',{exact:true}).first()).toBeVisible()
+  await page.getByRole('button',{name:'Open paper',exact:true}).first().click()
+  await expect(page.locator('math mfrac')).toHaveCount(1)
+  await expect(page.getByRole('img',{name:'A circle with a horizontal diameter connecting A and B'})).toBeVisible()
+  await save('advanced-notation','PDF')
+  await save('advanced-notation','DOCX')
+
   const shortPattern={kind:'custom',title:'Two copies',duration:15,sections:[{title:'Short quiz',instructions:'',
     groups:[{count:2,attempt:2,marks:1,types:['mcq'],chapters:[]}]}]}
   await write<SavedPaper>(request,'generate',{meta:{...generated.snapshot.meta,title:'Two copies'},request:{...generated.snapshot.generated.request,pattern:shortPattern}})
@@ -172,9 +225,7 @@ test('assessment owner workflow uses isolated APIs, real documents and the exist
   await page.getByRole('button',{name:'Open paper',exact:true}).first().click()
   await page.getByRole('combobox',{name:'Print layout',exact:true}).selectOption('two')
   await save('math-two-copy','PDF')
-  await page.evaluate(()=>{window.print=()=>{document.documentElement.dataset.printed='yes'}})
-  await page.getByRole('button',{name:'Print',exact:true}).click()
-  await expect(page.locator('html')).toHaveAttribute('data-printed','yes')
+  await searchable('math-two-copy-searchable')
   const leaks=await page.evaluate(async()=>{
     const keys=await caches.keys()
     const entries=await Promise.all(keys.map(async key=>(await (await caches.open(key)).keys()).map(request=>request.url)))

@@ -1,9 +1,12 @@
+import { expressionTree } from '../../../shared/assessment/notation'
+import type { MathNode } from '../../../shared/assessment/notation'
+import { compilePattern } from '../../../shared/assessment/pattern-layout'
 import { strToU8, zipSync } from 'fflate'
 import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { coverage, diagramCanvas, documentLabels, editingText, headerDetails, useUrdu } from './render'
+import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, paperFormat, useUrdu } from './render'
 import { download } from './download'
 
 const xml=(value:string)=>Array.from(value).filter(character=>{
@@ -21,15 +24,28 @@ const para=(value:string,rtl=false,bold=false,center=false,keep=false)=>'<w:p><w
   '</w:pPr><w:r><w:rPr>'+(rtl?'<w:rtl/><w:lang w:bidi="ur-PK"/>':'')+(bold?'<w:b/><w:bCs/>':'')+
   '</w:rPr><w:t xml:space="preserve">'+xml(value)+'</w:t></w:r></w:p>'
 const mathRun=(value:string)=>'<m:r><m:t>'+xml(value)+'</m:t></m:r>'
+function omml(node:MathNode):string {
+  switch(node.kind) {
+    case 'token': return mathRun(node.value)
+    case 'row': return node.items.map(omml).join('')
+    case 'fraction': return '<m:f><m:num>'+omml(node.numerator)+'</m:num><m:den>'+omml(node.denominator)+'</m:den></m:f>'
+    case 'root': return '<m:rad>'+(!node.degree?'<m:radPr><m:degHide m:val="1"/></m:radPr>':'')+
+      '<m:deg>'+(node.degree?omml(node.degree):'')+'</m:deg><m:e>'+omml(node.value)+'</m:e></m:rad>'
+    case 'power':
+    case 'subscript': {
+      const [tag,part]=node.kind==='power'?['sSup','sup']:['sSub','sub']
+      return '<m:'+tag+'><m:e>'+omml(node.base)+'</m:e><m:'+part+'>'+omml(node.index)+'</m:'+part+'></m:'+tag+'>'
+    }
+    case 'matrix':
+    case 'determinant': {
+      const [open,close]=node.kind==='determinant'?['|','|']:['[',']']
+      return '<m:d><m:dPr><m:begChr m:val="'+open+'"/><m:endChr m:val="'+close+'"/></m:dPr><m:e><m:m>'+
+        node.rows.map(row=>'<m:mr>'+row.map(value=>'<m:e>'+omml(value)+'</m:e>').join('')+'</m:mr>').join('')+'</m:m></m:e></m:d>'
+    }
+  }
+}
 function equation(block:Extract<Block,{format:'math'}>) {
-  const {kind,rows}=block.expression
-  const [a,b]=rows[0].map(mathRun)
-  const expression=kind==='fraction'?'<m:f><m:num>'+a+'</m:num><m:den>'+b+'</m:den></m:f>':
-    kind==='root'?'<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>'+a+'</m:e></m:rad>':
-    kind==='power'?'<m:sSup><m:e>'+a+'</m:e><m:sup>'+b+'</m:sup></m:sSup>':
-      '<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:m>'+
-      rows.map(row=>'<m:mr>'+row.map(value=>'<m:e>'+mathRun(value)+'</m:e>').join('')+'</m:mr>').join('')+'</m:m></m:e></m:d>'
-  return '<w:p><w:pPr><w:keepNext/></w:pPr><m:oMath>'+expression+(block.expression.equals?mathRun(' = '+block.expression.equals):'')+'</m:oMath></w:p>'
+  return '<w:p><w:pPr><w:keepNext/></w:pPr><m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath></w:p>'
 }
 export async function outputWord(paper:PaperSnapshot,set:PaperSet,compact:boolean,keys=false) {
   const rtl=useUrdu(paper),labels=documentLabels(rtl)
@@ -67,18 +83,22 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,compact:boolea
     para(headerDetails(paper,set,labels).join(' | '),rtl,false,true)
   if(keys) body+=answerKey(set).map(item=>para(item.number+'. '+item.answer)).join('')
   else {
-    body+=para(labels.coverage+' — '+coverage(paper),rtl)
+    body+=para(paperFormat(paper),rtl,false,true)+para(labels.coverage+' — '+coverage(paper),rtl)
     if(paper.meta.showStudentFields) body+=para(labels.student+' ______________________    '+labels.roll+' __________',rtl)
     if(paper.meta.instructions) body+=para(paper.meta.instructions,rtl)
+    const groups=compilePattern(paper.generated.request.pattern).sections
     set.items.forEach((item,index)=>{
       const before=set.items[index-1]
       const section=paper.generated.request.pattern.sections[item.section]
-      const group=section.groups[item.group]
+      const {group,headings}=groups[item.section][item.group]
       if(before?.section!==item.section){
         body+=para(section.title,rtl,true,false,true)
         if(section.instructions) body+=para(section.instructions,rtl,false,false,true)
       }
-      if(before?.section!==item.section||before.group!==item.group) body+=para(labels.choice(group.attempt,group.count,group.marks),rtl,false,false,true)
+      if(before?.section!==item.section||before.group!==item.group) {
+        for(const heading of headings) body+=para(groupHeading(heading,rtl),rtl,true,false,true)
+        body+=para(labels.choice(group.attempt,group.count,group.marks),rtl,false,false,true)
+      }
       const question=item.question
       const edit=editingText(paper,set.label,item.number)
       const options=question.options??[]

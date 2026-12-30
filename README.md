@@ -170,3 +170,5 @@ PowerShell mein upar walay commands chalayen. Browser mein `http://localhost:517
 ## Assessment Engine
 
 The Owner portal includes **Academics → Test Generator**. The initial catalogue provides original Grade 10 practice papers in Mathematics, English and Urdu. Official 2027 generation requires reviewed source imports. See the [Owner guide](docs/assessment/OWNER_GUIDE.md), [coverage counts](docs/assessment/QUESTION_BANK_COVERAGE.md), and [local verification and release instructions](docs/assessment/DEPLOYMENT_GUIDE.md).
+
+For Cloud-based academic research or mobile PDF handoff, use the [Cloud intake checklist](docs/assessment/CLOUD_ACADEMIC_INTAKE.md). All source processing stays in the Cloud workspace.

@@ -8,7 +8,7 @@ registerHooks({resolve(specifier,context,next){
 const command=process.argv[2]
 if(command==='schema') {
   const { dataset }=await import('../shared/assessment/schema.ts')
-  console.log(JSON.stringify(z.toJSONSchema(dataset,{io:'input',target:'draft-2020-12'}),null,2))
+  console.log(JSON.stringify(z.toJSONSchema(dataset,{io:'input',target:'draft-2020-12',reused:'ref'}),null,2))
 } else if(command==='coverage') {
   const { practiceCatalogues,originalQuestions }=await import('../worker/assessment/practice.ts')
   const result=practiceCatalogues.flatMap(catalogue=>['en','ur','bilingual'].flatMap(medium=>{
@@ -21,7 +21,10 @@ if(command==='schema') {
     }))}]
   }))
   console.log(JSON.stringify(result,null,2))
+} else if(command==='reconcile') {
+  const { reconcile }=await import('./assessment-reconciliation.mjs')
+  console.log(JSON.stringify(await reconcile(process.argv[3]),null,2))
 } else {
-  console.error('Use assessment-data.mjs schema or assessment-data.mjs coverage')
+  console.error('Use assessment-data.mjs schema, coverage or reconcile [private-review.json]')
   process.exitCode=1
 }

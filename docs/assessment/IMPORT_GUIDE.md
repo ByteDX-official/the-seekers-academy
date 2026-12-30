@@ -26,3 +26,13 @@ if ($LASTEXITCODE -ne 0) { throw 'CSV validation failed.' }
 ```
 
 Keep real bank files out of Git. The import accepts structured text, equations and geometry line diagrams. It accepts no raw HTML, SVG, PDF or document uploads. Transcribe only permitted content in the structured format.
+
+## Cloud academic evidence
+
+Use the [Cloud-only PDF intake guide](CLOUD_ACADEMIC_INTAKE.md) for official source processing and mobile file delivery. The CSV conversion example above is optional. The Cloud workflow needs no Windows setup.
+
+The current v1 schema adds explicit curriculum and edition identifiers. A reviewed catalogue has a `curriculumVersion` and at least one `textbooks` entry identified by edition ID, medium and textbook source ID. A reviewed PDF source records `academic` kind, jurisdiction, grade, subject, medium, edition, delivery channel, source pages and SHA-256. Syllabus, pairing, mock, model and sample sources additionally carry their exact session and exam year. Record a permission reference only when reuse is actually authorized. The textbook edition ID can recur in later sessions. Model, mock and sample sources stay separately typed.
+
+Attach new source metadata as `syllabus.document` or `pattern.official.document` without rewriting the textbook catalogue. Use a new syllabus ID linked to its predecessor and a new official pattern ID with its own revision. A reviewed item includes `alignment` with curriculum version, edition, textbook source, cited pages and review date. Each coordinate must be declared in the catalogue. Official copied items also need explicit rights and matching provenance. An unchanged practice mapping can keep its question identity via `equivalent` when the independently reviewed item is stored under a new ID.
+
+Create a private review JSON with `schemaVersion: 1`, `catalogues`, `questions`, and `decisions`. Each decision contains `from` (practice variant ID), `status` (`retained`, `revised` or `quarantined`), `reason`, and `to` (reviewed variant ID for retained or revised items). Run `node scripts/assessment-data.mjs reconcile /path/to/private-review.json` to produce the detailed comparison without changing papers or the practice bank.

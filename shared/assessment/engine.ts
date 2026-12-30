@@ -1,4 +1,6 @@
-import type { Catalogue, Coordinate, Pattern, Question, Selection, Syllabus } from './schema'
+import { alignedQuestion, knownCoordinate, licensedQuestion, patternSourceKind, reviewedDocument } from './provenance'
+import { compilePattern } from './pattern-layout'
+import type { Catalogue, Coordinate, Pattern, Question, QuestionGroup, Selection, Syllabus } from './schema'
 
 export type Eligibility='eligible'|'excluded'|'unverified'|'not-applicable'
 export interface PaperItem { number:number; section:number; group:number; marks:number; question:Question }
@@ -10,10 +12,13 @@ export const contains=(broad:Coordinate,narrow:Coordinate)=>fields.every(key=>!b
 const overlaps=(left:Coordinate,right:Coordinate)=>fields.every(key=>!left[key]||!right[key]||left[key]===right[key])
 export const sameScope=(a:Selection['scope'],b:Selection['scope'])=>a.catalogue===b.catalogue&&a.session===b.session&&a.exam===b.exam&&a.medium===b.medium
 
-export function eligibility(question:Question, request:Selection, rules:Syllabus|null):Eligibility {
+export function eligibility(question:Question, request:Selection, rules:Syllabus|null,catalogue?:Catalogue):Eligibility {
   if(question.catalogue!==request.scope.catalogue || question.medium!==request.scope.medium ||
     question.refs.some(ref=>!request.coverage.some(scope=>contains(scope,ref)))) return 'not-applicable'
   if(question.reuse==='unknown' || question.verification!=='reviewed') return 'unverified'
+  if(question.provenance==='private'&&(request.syllabus||request.pattern.kind!=='custom')) return 'unverified'
+  if((catalogue?.status==='reviewed'||request.syllabus||request.pattern.kind!=='custom')&&
+    (!catalogue||!alignedQuestion(catalogue,question)||!licensedQuestion(catalogue,question,request.scope))) return 'unverified'
   if(!request.syllabus) return 'eligible'
   if(!rules || rules.id!==request.syllabus || !sameScope(request.scope,rules.scope)) return 'unverified'
   const applicable=rules.rules.filter(rule=>!rule.type||rule.type===question.type)
@@ -23,8 +28,16 @@ export function eligibility(question:Question, request:Selection, rules:Syllabus
   return 'eligible'
 }
 
-export const attemptedMarks=(pattern:Pattern)=>pattern.sections.reduce((sum,section)=>sum+
-  section.groups.reduce((subtotal,group)=>subtotal+group.attempt*group.marks,0),0)
+export function matchesGroup(question:Question,group:QuestionGroup,position:number) {
+  const constraint=group.slots?.[position]
+  const refs=constraint?.refs
+  return group.types.includes(question.type)&&question.marks===group.marks&&
+    (!constraint?.types||constraint.types.includes(question.type))&&
+    (!refs||question.refs.every(ref=>refs.some(scope=>contains(scope,ref))))&&
+    (!group.chapters.length||question.refs.every(ref=>group.chapters.includes(ref.chapter)))
+}
+
+export const attemptedMarks=(pattern:Pattern)=>compilePattern(pattern).total
 
 export class GenerationError extends Error {}
 
@@ -50,20 +63,24 @@ function shuffleOptions(question:Question, next:()=>number):Question {
 }
 
 export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|null,bank:Question[],recent:string[]=[]):GeneratedPaper {
-  if(request.scope.catalogue!==catalogue.id || request.coverage.some(ref=>!catalogue.chapters.some(chapter=>chapter.id===ref.chapter))) {
+  if(request.scope.catalogue!==catalogue.id || request.coverage.some(ref=>!knownCoordinate(catalogue,ref))) {
     throw new GenerationError('Select coverage from the selected curriculum.')
   }
-  const sources=new Set(catalogue.sources.filter(source=>source.verification==='reviewed').map(source=>source.id))
-  if(request.syllabus && (catalogue.status!=='reviewed'||!rules||rules.id!==request.syllabus||
-    !sameScope(rules.scope,request.scope)||!sources.has(rules.authoritySource))) throw new GenerationError('No reviewed official syllabus applies to this selection.')
-  if(request.pattern.kind!=='custom' && (catalogue.status!=='reviewed'||!request.pattern.official||
-    !sameScope(request.scope,request.pattern.official.scope)||!sources.has(request.pattern.official.source))) {
-    throw new GenerationError('No reviewed official pattern applies to this selection.')
+  if(request.syllabus && (!rules||rules.id!==request.syllabus||!sameScope(rules.scope,request.scope)||
+    !reviewedDocument(catalogue,request.scope,rules.authoritySource,rules.document,'syllabus'))) {
+    throw new GenerationError('No reviewed official syllabus applies to this selection.')
+  }
+  if(request.pattern.kind!=='custom') {
+    const official=request.pattern.official
+    if(!official?.revision||!sameScope(request.scope,official.scope)||
+      !reviewedDocument(catalogue,request.scope,official.source,official.document,patternSourceKind[request.pattern.kind])) {
+      throw new GenerationError('No reviewed official pattern applies to this selection.')
+    }
   }
   const excluded=new Set([...request.exclude,...recent])
   const available=bank.filter(q=>availability(q)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)
   function availability(q:Question) {
-    return eligibility(q,request,rules)==='eligible' && (request.difficulty==='mixed'||q.difficulty===request.difficulty) &&
+    return eligibility(q,request,rules,catalogue)==='eligible' && (request.difficulty==='mixed'||q.difficulty===request.difficulty) &&
       (!excluded.has(q.equivalent)||Object.values(request.locked).includes(q.id))
   }
   const signatures=new Map<string,string>()
@@ -76,18 +93,19 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
   }
   const identity=(q:Question)=>identities.get(q.id)??q.equivalent
   let visits=0
-  const slots=request.pattern.sections.flatMap((section,s)=>section.groups.flatMap((group,g)=>
-    Array.from({length:group.count},()=>({s,g,group}))))
+  const compiled=compilePattern(request.pattern)
+  if(compiled.invalidChoice || compiled.displayed>100 || compiled.total>2000) throw new GenerationError('The selected paper pattern is invalid.')
+  const slots=compiled.sections.flatMap((section,s)=>section.flatMap(({group},g)=>
+    Array.from({length:group.count},(_,position)=>({s,g,group,position}))))
   if(Object.keys(request.locked).some(number=>Number(number)>slots.length)) throw new GenerationError('A locked question no longer has a slot.')
   const next=random(request.seed)
   const sets:PaperSet[]=[]
   const used=new Set<string>()
   for(let setIndex=0;setIndex<request.sets;setIndex++){
-    const candidates=slots.map(({group},index)=>{
+    const candidates=slots.map(({group,position},index)=>{
       const fixed=setIndex===0?request.locked[index+1]:undefined
       const comparable=setIndex>0?sets[0].items[index].question:undefined
-      return available.filter(q=>!used.has(identity(q))&&(!fixed||q.id===fixed)&&group.types.includes(q.type)&&
-        q.marks===group.marks&&(!group.chapters.length||q.refs.every(ref=>group.chapters.includes(ref.chapter)))&&
+      return available.filter(q=>!used.has(identity(q))&&(!fixed||q.id===fixed)&&matchesGroup(q,group,position)&&
         (!comparable||(q.type===comparable.type&&q.difficulty===comparable.difficulty&&
           q.refs.map(ref=>ref.chapter).sort().join()===comparable.refs.map(ref=>ref.chapter).sort().join())))
     })
@@ -134,7 +152,7 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
       return {number:index+1,section:s,group:g,marks:group.marks,question:shuffleOptions(question,next)}
     })})
   }
-  return {sets,total:attemptedMarks(request.pattern),request,catalogue,syllabus:rules}
+  return {sets,total:compiled.total,request,catalogue,syllabus:rules}
 }
 
 export function answerKey(set:PaperSet) {

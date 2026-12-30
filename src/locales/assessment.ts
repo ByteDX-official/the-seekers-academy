@@ -1,4 +1,9 @@
 const labels:Record<string,[string,string]>={
+  'Reviewed syllabus pending':['منظور شدہ نصاب کی تصدیق باقی ہے','Manzoor shuda syllabus ki tasdeeq baqi hai'],
+  'For searchable text in a PDF, choose Print and use Save as PDF when your browser offers it.':[
+    'تلاش کے قابل PDF کے لیے پرنٹ منتخب کریں، پھر اگر براؤزر اجازت دے تو PDF محفوظ کریں۔',
+    'Text search wali PDF ke liye Print chunain aur agar browser mein option ho to Save as PDF karein.',
+  ],
   'Test Generator':['پرچہ تیار کریں','Test ka parcha banayein'],
   'Create, review and print Academy examination papers.':['اکیڈمی کے امتحانی پرچے بنائیں، جانچیں اور پرنٹ کریں۔','Academy ke parchay banayein, check karein aur print karein.'],
   'Generate':['پرچہ بنائیں','Parcha banayein'],'Question bank':['سوالات کا ذخیرہ','Sawalaat ka bank'],

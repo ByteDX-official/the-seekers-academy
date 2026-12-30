@@ -7,3 +7,5 @@ The worker adapter binds a fixed institution context. SQL queries use bound para
 Generation and import have limits for batch bytes, question and section counts, set counts, selection search, history and resource reads. Oversized snapshots fail explicitly. No private data is published through service-worker precaches. Browser-generated files contain the selected paper or answer key and should be treated as private after download and printing.
 
 Database draft changes use revision preconditions. Final snapshots have UPDATE and DELETE triggers. Test scheduling and test-link uniqueness use an atomic batch. Preserve official review evidence, permissions and private references in backups with the same access controls as other Academy data.
+
+The SHA-256 identifies the bytes inspected. It does not certify academic applicability or redistribution rights. Both require a documented review. The Cloud intake tool keeps raw files and page text in private scratch outside Git and serves none of them through the web application. Review and import only the structured academic metadata and authorized content.

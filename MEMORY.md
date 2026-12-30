@@ -61,3 +61,5 @@
 ## ByteDX Assessment Engine Phase 1
 
 The Academy Owner can generate, edit, finalize, export and schedule papers using the existing results ledger. The core lives in `shared/assessment`; the Academy D1/auth adapter lives in `worker/assessment`. Migration 0011 is additive. The original practice bank is Worker-side only. Cloud egress blocked official source acquisition, so 2027 official modes require inspected and rights-cleared imports. The current signed APK and descriptor are reused on a future approved web-only deployment. See `docs/assessment/` for status and the production handoff.
+
+The Cloud academic refinement keeps original practice data separate from reviewed textbook editions. Official Grade 10 generation for 2026–27 requires a single verified applicable syllabus revision chain and edition-specific item alignment. See `docs/assessment/CLOUD_ACADEMIC_INTAKE.md` for Android PDF handoff, approved host access and private Cloud extraction. Missing official PDFs still block academic acceptance.
