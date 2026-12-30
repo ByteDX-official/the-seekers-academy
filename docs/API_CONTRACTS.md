@@ -70,3 +70,7 @@ Published community materials can be opened by all signed-in users. Private atta
 ## Web and native release versions
 
 The public web-release endpoint reports the Worker build revision. The Android release endpoint returns a null release until the signed APK is available. A published direct release includes package ID, version name and code, minimum version code, channel, publish date, byte size, SHA-256, signer fingerprint, fixed download path, notes, availability, verification and policy. The wrapper determines its own installed version locally. Owner Settings can read the release metadata.
+
+## Owner assessment API
+
+Owner session, central same-origin policy and no-store headers apply to all endpoints under `/api/owner/assessment/`. The input schema is versioned by `shared/assessment/schema.ts`. Catalogue enumerates Academy classes/subjects and available reviewed resources. Questions use catalogue, medium, optional type/chapter/text and offset. Generate takes metadata, selection, optional reviewed pattern ID and current draft revision. Papers list and show saved versions; edit, finalize and duplicate produce snapshots. Schedule links a finalized paper to an existing physical test and result roster. Import validates or applies a versioned dataset. See [Assessment architecture](assessment/ARCHITECTURE.md) and the [import contract](assessment/IMPORT_GUIDE.md).

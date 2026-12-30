@@ -135,6 +135,7 @@ function DeskPage() {
         <Check name="confirmed" label="I reviewed these activities, homework and published remarks"/></FormDialog>}>
         <p className="panel-copy">{t('Students with records: {{students}} · Reports published: {{reports}}',{students:targets.size,reports:desk.reports.length})}</p>
       </Panel>
+      <div className="actions"><Link className="button outline" to="/portal/assessment">{t("Test Generator")}</Link></div>
       <div className="two-column"><Panel title="Syllabus & revision" icon={<GraduationCap size={21}/>} action={<Link className="button outline" to="/portal/academics/progress">{t("Open syllabus")}</Link>}>
         <p className="panel-copy">{t("Update cumulative coverage, baseline dates and verified exam preparation.")}</p>
       </Panel><Panel title="Physical tests" icon={<ClipboardCheck size={20}/>} action={<NewTest desk={desk}/>}>

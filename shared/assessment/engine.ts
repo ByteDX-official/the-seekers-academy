@@ -1,0 +1,143 @@
+import type { Catalogue, Coordinate, Pattern, Question, Selection, Syllabus } from './schema'
+
+export type Eligibility='eligible'|'excluded'|'unverified'|'not-applicable'
+export interface PaperItem { number:number; section:number; group:number; marks:number; question:Question }
+export interface PaperSet { label:string; items:PaperItem[] }
+export interface GeneratedPaper { sets:PaperSet[]; total:number; request:Selection; catalogue:Catalogue; syllabus:Syllabus|null }
+
+const fields=['chapter','section','topic','subtopic','exercise','item','part'] as const
+export const contains=(broad:Coordinate,narrow:Coordinate)=>fields.every(key=>!broad[key]||broad[key]===narrow[key])
+const overlaps=(left:Coordinate,right:Coordinate)=>fields.every(key=>!left[key]||!right[key]||left[key]===right[key])
+export const sameScope=(a:Selection['scope'],b:Selection['scope'])=>a.catalogue===b.catalogue&&a.session===b.session&&a.exam===b.exam&&a.medium===b.medium
+
+export function eligibility(question:Question, request:Selection, rules:Syllabus|null):Eligibility {
+  if(question.catalogue!==request.scope.catalogue || question.medium!==request.scope.medium ||
+    question.refs.some(ref=>!request.coverage.some(scope=>contains(scope,ref)))) return 'not-applicable'
+  if(question.reuse==='unknown' || question.verification!=='reviewed') return 'unverified'
+  if(!request.syllabus) return 'eligible'
+  if(!rules || rules.id!==request.syllabus || !sameScope(request.scope,rules.scope)) return 'unverified'
+  const applicable=rules.rules.filter(rule=>!rule.type||rule.type===question.type)
+  if(question.refs.some(ref=>applicable.some(rule=>rule.effect==='exclude'&&contains(rule.ref,ref)))) return 'excluded'
+  if(question.refs.some(ref=>applicable.some(rule=>rule.effect==='exclude'&&overlaps(rule.ref,ref)) ||
+    !applicable.some(rule=>rule.effect==='include'&&contains(rule.ref,ref)))) return 'unverified'
+  return 'eligible'
+}
+
+export const attemptedMarks=(pattern:Pattern)=>pattern.sections.reduce((sum,section)=>sum+
+  section.groups.reduce((subtotal,group)=>subtotal+group.attempt*group.marks,0),0)
+
+export class GenerationError extends Error {}
+
+function random(seed:string) {
+  let state=2166136261
+  for(const character of seed) state=Math.imul(state^character.charCodeAt(0),16777619)
+  return ()=>{
+    state=(state+0x6d2b79f5)|0
+    let value=Math.imul(state^(state>>>15),1|state)
+    value=(value+Math.imul(value^(value>>>7),61|value))^value
+    return ((value^(value>>>14))>>>0)/4294967296
+  }
+}
+
+function shuffleOptions(question:Question, next:()=>number):Question {
+  if(!question.options) return question
+  const options=question.options.map((body,index)=>({body,correct:index===question.answer}))
+  for(let index=options.length-1;index>0;index--) {
+    const other=Math.floor(next()*(index+1))
+    ;[options[index],options[other]]=[options[other],options[index]]
+  }
+  return {...question,options:options.map(option=>option.body),answer:options.findIndex(option=>option.correct)}
+}
+
+export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|null,bank:Question[],recent:string[]=[]):GeneratedPaper {
+  if(request.scope.catalogue!==catalogue.id || request.coverage.some(ref=>!catalogue.chapters.some(chapter=>chapter.id===ref.chapter))) {
+    throw new GenerationError('Select coverage from the selected curriculum.')
+  }
+  const sources=new Set(catalogue.sources.filter(source=>source.verification==='reviewed').map(source=>source.id))
+  if(request.syllabus && (catalogue.status!=='reviewed'||!rules||rules.id!==request.syllabus||
+    !sameScope(rules.scope,request.scope)||!sources.has(rules.authoritySource))) throw new GenerationError('No reviewed official syllabus applies to this selection.')
+  if(request.pattern.kind!=='custom' && (catalogue.status!=='reviewed'||!request.pattern.official||
+    !sameScope(request.scope,request.pattern.official.scope)||!sources.has(request.pattern.official.source))) {
+    throw new GenerationError('No reviewed official pattern applies to this selection.')
+  }
+  const excluded=new Set([...request.exclude,...recent])
+  const available=bank.filter(q=>availability(q)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)
+  function availability(q:Question) {
+    return eligibility(q,request,rules)==='eligible' && (request.difficulty==='mixed'||q.difficulty===request.difficulty) &&
+      (!excluded.has(q.equivalent)||Object.values(request.locked).includes(q.id))
+  }
+  const signatures=new Map<string,string>()
+  const identities=new Map<string,string>()
+  for(const item of available) {
+    const signature=JSON.stringify([item.body,item.options?.map(option=>JSON.stringify(option)).sort()]).replace(/\s+/gu,' ')
+    const identity=signatures.get(signature)??item.equivalent
+    signatures.set(signature,identity)
+    identities.set(item.id,identity)
+  }
+  const identity=(q:Question)=>identities.get(q.id)??q.equivalent
+  let visits=0
+  const slots=request.pattern.sections.flatMap((section,s)=>section.groups.flatMap((group,g)=>
+    Array.from({length:group.count},()=>({s,g,group}))))
+  if(Object.keys(request.locked).some(number=>Number(number)>slots.length)) throw new GenerationError('A locked question no longer has a slot.')
+  const next=random(request.seed)
+  const sets:PaperSet[]=[]
+  const used=new Set<string>()
+  for(let setIndex=0;setIndex<request.sets;setIndex++){
+    const candidates=slots.map(({group},index)=>{
+      const fixed=setIndex===0?request.locked[index+1]:undefined
+      const comparable=setIndex>0?sets[0].items[index].question:undefined
+      return available.filter(q=>!used.has(identity(q))&&(!fixed||q.id===fixed)&&group.types.includes(q.type)&&
+        q.marks===group.marks&&(!group.chapters.length||q.refs.every(ref=>group.chapters.includes(ref.chapter)))&&
+        (!comparable||(q.type===comparable.type&&q.difficulty===comparable.difficulty&&
+          q.refs.map(ref=>ref.chapter).sort().join()===comparable.refs.map(ref=>ref.chapter).sort().join())))
+    })
+    const order=slots.map((_,index)=>index).sort((a,b)=>candidates[a].length-candidates[b].length)
+    const assigned=new Map<number,Question>()
+    const owners=new Map<string,number>()
+    const loads=new Map<string,number>()
+    const rank=available.map(q=>[q.id,next()] as const)
+    const randomRank=new Map(rank)
+    const rankings=new Map<number,Question[]>()
+    function match(index:number,visited:Set<string>):boolean {
+      const sorted=rankings.get(index)??[...candidates[index]].sort((a,b)=>score(a)-score(b))
+      rankings.set(index,sorted)
+      for(const item of sorted) {
+        if(++visits>240000) throw new GenerationError('The selected pattern needs a more selective pool. Reduce overlapping groups or choose fewer questions.')
+        const token=identity(item)
+        if(visited.has(token)) continue
+        visited.add(token)
+        const owner=owners.get(token)
+        if(owner!==undefined && !match(owner,visited)) continue
+        owners.set(token,index)
+        assigned.set(index,item)
+        return true
+      }
+      return false
+    }
+    function score(q:Question) {
+      return (loads.get(q.refs[0].chapter)??0)*2+(loads.get(q.difficulty)??0)+(randomRank.get(q.id)??0)
+    }
+    for(const index of order) {
+      rankings.clear()
+      if(!match(index,new Set())) {
+        const {s,g,group}=slots[index]
+        throw new GenerationError('Set '+String.fromCharCode(65+setIndex)+', section '+(s+1)+', group '+(g+1)+
+          ' cannot fill '+group.count+' distinct '+group.types.join('/')+' slots at '+group.marks+
+          ' marks. Expand eligible coverage, reduce the question count or relax difficulty/reuse limits.')
+      }
+      loads.clear()
+      for(const q of assigned.values()) for(const key of [q.refs[0].chapter,q.difficulty]) loads.set(key,(loads.get(key)??0)+1)
+    }
+    sets.push({label:String.fromCharCode(65+setIndex),items:slots.map(({s,g,group},index)=>{
+      const question=assigned.get(index)!
+      used.add(identity(question))
+      return {number:index+1,section:s,group:g,marks:group.marks,question:shuffleOptions(question,next)}
+    })})
+  }
+  return {sets,total:attemptedMarks(request.pattern),request,catalogue,syllabus:rules}
+}
+
+export function answerKey(set:PaperSet) {
+  return set.items.flatMap(({number,question})=>question.type==='mcq'&&question.answer!==undefined
+    ?[{number,answer:String.fromCharCode(65+question.answer)}]:[])
+}

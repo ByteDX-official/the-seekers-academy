@@ -1,0 +1,185 @@
+import { expect, test } from '@playwright/test'
+import type { APIRequestContext } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import { spawnSync } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { strFromU8, unzipSync } from 'fflate'
+import type { SavedPaper } from '../../shared/assessment/paper'
+import { pkDate } from '../../shared/calendar'
+
+const origin='http://localhost:5173'
+const path='/api/owner/assessment/'
+function execute(command:string) {
+  const state=process.env.ACADEMY_TEST_STATE
+  if(!state) throw new Error('Use isolated local assessment fixtures')
+  const result=spawnSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','execute','DB','--local','--persist-to',state,'--json','--command',command],
+    {encoding:'utf8',env:process.env})
+  expect(result.status,result.stderr).toBe(0)
+  return JSON.parse(result.stdout) as {results:Record<string,unknown>[]}[]
+}
+function session(user:string,role:string) {
+  const token=randomBytes(32).toString('base64url'),at=Date.now()
+  const digest=createHash('sha256').update(token).digest('base64url')
+  execute(`INSERT INTO device_sessions(id,digest,user_id,label,created_at,seen_at,idle_until,expires_at,reauth_at)
+    SELECT 'assessment-'||'${role}','${digest}',id,'Assessment test',${at},${at},${at+90_000_000},${at+90_000_000},${at}
+    FROM users WHERE ${user};`)
+  return {name:'academy-local',value:token,url:origin,httpOnly:true,sameSite:'Strict' as const}
+}
+async function write<T>(request:APIRequestContext,endpoint:string,data:unknown,expected=201):Promise<T> {
+  const response=await request.post(path+endpoint,{data,headers:{Origin:origin}})
+  const text=await response.text()
+  expect(response.status(),text.slice(0,350)).toBe(expected)
+  return JSON.parse(text) as T
+}
+
+test('assessment owner workflow uses isolated APIs, real documents and the existing results ledger',async({page,context,browser})=>{
+  test.setTimeout(140_000)
+  execute(`INSERT OR IGNORE INTO users(id,role,name,language,created_at) VALUES('assessment-fixture-owner','owner','Fictional Owner','en',0);
+    INSERT OR IGNORE INTO subjects(id,class_id,name,weight) VALUES('assessment-urdu','grade-10','Urdu',1);`)
+  const demo=execute("SELECT count(*) n FROM students WHERE id='demo-s1'")
+  if(demo[0].results[0].n===0) {
+    const fixture=spawnSync(process.execPath,['scripts/demo.mjs'],{encoding:'utf8',env:process.env})
+    expect(fixture.status,fixture.stderr).toBe(0)
+  }
+  execute("UPDATE users SET language='en',display_language='en' WHERE role='owner'")
+  await context.addCookies([session("role='owner'",'owner')])
+  const request=page.request
+  const anonymous=await browser.newContext({baseURL:origin})
+  const family=await browser.newContext({baseURL:origin})
+  const student=await browser.newContext({baseURL:origin})
+  await family.addCookies([session("id='demo-guardian-1'",'parent')])
+  await student.addCookies([session("id='demo-s1-user'",'student')])
+  expect((await anonymous.request.get(path+'catalogue')).status()).toBe(401)
+  for(const account of [family,student]) {
+    expect((await account.request.get(path+'catalogue')).status()).toBe(403)
+    expect((await account.request.get(path+'questions?catalogue=mathematics-ssc2-practice&medium=en')).status()).toBe(403)
+    expect((await account.request.post(path+'generate',{data:{},headers:{Origin:origin}})).status()).toBe(403)
+  }
+  await page.goto('/portal/assessment')
+  await expect(page.getByRole('heading',{name:'Test Generator',exact:true})).toBeVisible()
+  const axes=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()
+  expect(axes.violations.map(item=>[item.id,item.nodes.map(node=>node.target)])).toEqual([])
+  const artifacts=process.env.ACADEMY_ASSESSMENT_ARTIFACTS??'test-results/assessment'
+  mkdirSync(artifacts,{recursive:true})
+  await page.getByRole('combobox',{name:'Class',exact:true}).selectOption('grade-10')
+  await page.getByRole('combobox',{name:'Subject',exact:true}).selectOption('demo-math')
+  await page.getByLabel('Test title',{exact:true}).fill('Mathematics · English practice')
+  await page.getByRole('button',{name:'Select all',exact:true}).click()
+  await page.getByRole('button',{name:'Generate paper',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'Paper preview'})).toBeVisible()
+  const history=await (await request.get(path+'papers')).json() as {papers:{id:string}[]}
+  const access=await request.get(path+'papers/'+history.papers[0].id)
+  const generated=await access.json() as SavedPaper
+  expect(access.headers()['cache-control']).toBe('private, no-store')
+  expect(generated.snapshot.generated.total).toBe(25)
+  expect(generated.snapshot.generated.sets[0].items).toHaveLength(12)
+  for(const account of [family,student]) expect((await account.request.get(path+'papers/'+generated.id)).status()).toBe(403)
+  await page.screenshot({path:artifacts+'/assessment-desktop.png',fullPage:true})
+  for(const width of [320,390,768]) {
+    await page.setViewportSize({width,height:850})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
+  await page.setViewportSize({width:390,height:850})
+  await page.screenshot({path:artifacts+'/assessment-mobile.png',fullPage:true})
+  await page.setViewportSize({width:1440,height:1000})
+
+  const save=async(label:string,kind:'PDF'|'DOCX')=>{
+    const received=page.waitForEvent('download',{timeout:30000})
+    await page.getByRole('button',{name:'Download '+kind,exact:true}).click()
+    const file=artifacts+'/'+label+'.'+kind.toLowerCase()
+    await (await received).saveAs(file)
+    const bytes=readFileSync(file)
+    if(kind==='PDF') {
+      expect(bytes.subarray(0,5).toString()).toBe('%PDF-')
+      expect(bytes.length).toBeGreaterThan(15000)
+    } else {
+      const parts=unzipSync(bytes)
+      const document=strFromU8(parts['word/document.xml'])
+      expect(document).toContain('<w:t xml:space="preserve">')
+      expect(document).toContain('<w:pgSz w:w="11906" w:h="16838"/>')
+      expect(parts['word/media/picture1.png']).toBeDefined()
+      if(label.endsWith('-ur')) expect(document).toContain('<w:bidi/>')
+      if(label==='math-ur') expect(document).toContain('<m:sSup>')
+    }
+  }
+  await save('math-en','PDF')
+  await save('math-en','DOCX')
+  const imported={
+    schemaVersion:1,
+    questions:[{id:'assessment-import-fictional',equivalent:'assessment-import-fictional',
+      catalogue:'mathematics-ssc2-practice',revision:1,medium:'en',type:'short',marks:2,difficulty:'easy',
+      refs:[{chapter:'strand-1'}],body:[{format:'text',lang:'en',text:'Fictional local import question. Factor x² − 9.'}],
+      provenance:'private',verification:'unverified',reuse:'private'}],
+  }
+  const dry=await write<{received:number;applied:boolean}>(request,'import',{data:imported,apply:false},200)
+  expect(dry).toMatchObject({received:1,applied:false})
+  await write(request,'import',{data:imported,apply:true},200)
+  expect(await write(request,'import',{data:imported,apply:true},200)).toMatchObject({received:1,identical:1,applied:true})
+  const bank=await request.get(path+'questions?catalogue=mathematics-ssc2-practice&medium=en&q=Fictional+local+import')
+  expect(await bank.json()).toMatchObject({questions:[{id:imported.questions[0].id}]})
+  const conflict={...imported,questions:[{...imported.questions[0],marks:3}]}
+  await write(request,'import',{data:conflict,apply:true},409)
+  await write(request,'private-question/'+imported.questions[0].id+'/archive',{},200)
+  expect(await (await request.get(path+'questions?catalogue=mathematics-ssc2-practice&medium=en&q=Fictional+local+import')).json())
+    .toMatchObject({questions:[]})
+  const first=generated.snapshot.generated.sets[0].items[0]
+  const lock=Object.fromEntries(generated.snapshot.generated.sets[0].items.slice(1).map(item=>[item.number,item.question.id]))
+  const replaced=await write<SavedPaper>(request,'generate',{meta:generated.snapshot.meta,previous:{id:generated.id,revision:1},
+    request:{...generated.snapshot.generated.request,locked:lock,exclude:[first.question.equivalent]}})
+  expect(replaced.snapshot.generated.sets[0].items[0].question.equivalent).not.toBe(first.question.equivalent)
+  expect(replaced.snapshot.generated.sets[0].items.slice(1)).toEqual(generated.snapshot.generated.sets[0].items.slice(1))
+  await write(request,'finalize',{id:replaced.id,revision:1},409)
+  const finalized=await write<SavedPaper>(request,'finalize',{id:replaced.id,revision:2},200)
+  expect(finalized.state).toBe('final')
+  await write(request,'finalize',{id:replaced.id,revision:3},409)
+  const scheduled=await write<{id:string}>(request,'schedule',{id:finalized.id,day:pkDate(),students:['demo-s1']})
+  await write(request,'schedule',{id:finalized.id,day:pkDate(),students:['demo-s1']},409)
+  const existing=await (await request.get('/api/owner/tests/'+scheduled.id)).json() as {test:{total:number};results:unknown[]}
+  expect(existing.test.total).toBe(25)
+  expect(existing.results).toHaveLength(1)
+
+  await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+  await page.getByRole('button',{name:'Open paper',exact:true}).first().click()
+  await page.getByLabel('MCQ answer key',{exact:true}).check()
+  await save('math-en-answer-key','DOCX')
+  await page.getByLabel('MCQ answer key',{exact:true}).uncheck()
+  for(const [subject,catalogue,variant,name,title] of [
+    ['demo-math','mathematics-ssc2-practice','ur','math-ur','ریاضی کا مشقی پرچہ'],
+    ['demo-eng','english-ssc2-practice','en','english-en','English practice assessment'],
+    ['assessment-urdu','urdu-ssc2-practice','ur','urdu-ur','اردو کا مشقی پرچہ'],
+  ] as const) {
+    const catalogueBody=await (await request.get(path+'catalogue')).json() as {catalogues:{id:string;chapters:{id:string}[]}[]}
+    const chapters=catalogueBody.catalogues.find(item=>item.id===catalogue)!.chapters.map(item=>({chapter:item.id}))
+    const sample=await write<SavedPaper>(request,'generate',{meta:{...generated.snapshot.meta,subjectId:subject,title},
+      request:{...generated.snapshot.generated.request,coverage:chapters,locked:name==='math-ur'?{1:'mathematics-1-0-0-ur'}:{},scope:{...generated.snapshot.generated.request.scope,catalogue,medium:variant}}})
+    expect(sample.snapshot.generated.sets[0].items).toHaveLength(12)
+    await page.reload()
+    await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+    await expect(page.getByText(title,{exact:true}).first()).toBeVisible()
+    await page.getByRole('button',{name:'Open paper',exact:true}).first().click()
+    await expect(page.getByRole('heading',{name:title,exact:true}).first()).toBeVisible()
+    await page.getByRole('combobox',{name:'Print layout',exact:true}).selectOption('compact')
+    await save(name,'PDF')
+    await save(name,'DOCX')
+  }
+  const shortPattern={kind:'custom',title:'Two copies',duration:15,sections:[{title:'Short quiz',instructions:'',
+    groups:[{count:2,attempt:2,marks:1,types:['mcq'],chapters:[]}]}]}
+  await write<SavedPaper>(request,'generate',{meta:{...generated.snapshot.meta,title:'Two copies'},request:{...generated.snapshot.generated.request,pattern:shortPattern}})
+  await page.reload()
+  await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+  await expect(page.getByText('Two copies',{exact:true}).first()).toBeVisible()
+  await page.getByRole('button',{name:'Open paper',exact:true}).first().click()
+  await page.getByRole('combobox',{name:'Print layout',exact:true}).selectOption('two')
+  await save('math-two-copy','PDF')
+  await page.evaluate(()=>{window.print=()=>{document.documentElement.dataset.printed='yes'}})
+  await page.getByRole('button',{name:'Print',exact:true}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-printed','yes')
+  const leaks=await page.evaluate(async()=>{
+    const keys=await caches.keys()
+    const entries=await Promise.all(keys.map(async key=>(await (await caches.open(key)).keys()).map(request=>request.url)))
+    return entries.flat().filter(url=>new URL(url).pathname.startsWith('/api/owner/assessment'))
+  })
+  expect(leaks).toEqual([])
+  await anonymous.close();await family.close();await student.close()
+})

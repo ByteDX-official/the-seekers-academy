@@ -1,3 +1,4 @@
+import { assessmentRoman, assessmentUrdu } from './locales/assessment'
 import { releaseRoman, releaseUrdu } from './locales/releases'
 import { installRoman, installUrdu } from './locales/installation'
 import { postRoman, postUrdu } from './locales/post-deployment'
@@ -124,7 +125,7 @@ const ur: Record<string,string> = {
 }
 const stored=readDevicePreference('academy-language')
 void i18n.use(initReactI18next).init({
-  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements,...newUrdu,...postUrdu,...installUrdu,...releaseUrdu}},'ur-Latn':{translation:{...romanUrdu,...newRomanUrdu,...postRoman,...installRoman,...releaseRoman}}},
+  resources:{en:{translation:{}},ur:{translation:{...ur,...urduRefinements,...newUrdu,...postUrdu,...installUrdu,...releaseUrdu,...assessmentUrdu}},'ur-Latn':{translation:{...romanUrdu,...newRomanUrdu,...postRoman,...installRoman,...releaseRoman,...assessmentRoman}}},
   supportedLngs:['en','ur','ur-Latn'],load:'currentOnly',
   lng:stored==='ur'||stored==='ur-Latn'?stored:'en',fallbackLng:'en',interpolation:{escapeValue:false},keySeparator:false,nsSeparator:false,
 })

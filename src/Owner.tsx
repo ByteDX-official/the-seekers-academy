@@ -11,6 +11,7 @@ const Students=lazy(()=>import('./owner/Students'))
 const Attendance=lazy(()=>import('./owner/Attendance'))
 const LeaveReview=lazy(()=>import('./owner/Attendance').then(module=>({default:module.LeaveReview})))
 const Academics=lazy(()=>import('./owner/Academics'))
+const Assessment=lazy(()=>import('./owner/Assessment'))
 const Administration=lazy(()=>import('./owner/Administration'))
 const SchoolDiary=lazy(()=>import('./owner/SchoolDiary'))
 const Messages=lazy(()=>import('./owner/Messages'))
@@ -31,6 +32,7 @@ function OverviewPage() {
     ]
     const shortcuts=[
       {label:'Take attendance',detail:'Check in and manage exceptions',icon:ClipboardCheck,color:'green',to:'/portal/attendance'},
+      {label:'Test Generator',detail:'Create, review and print Academy examination papers.',icon:ListChecks,color:'purple',to:'/portal/assessment'},
       {label:'Log learning',detail:'Activities, homework and reports',icon:BookOpen,color:'blue',to:'/portal/academics'},
       {label:'Collect a fee',detail:'Payments and family receipts',icon:ReceiptText,color:'gold',to:'/portal/fees?collect=1'},
       ...(stats.proof_count?[{label:'Review payment proofs',detail:t('Pending payment proofs: {{count}}',{count:stats.proof_count}),icon:Wallet,color:'gold',to:'/portal/fees?review=pending'}]:[]),
@@ -110,6 +112,7 @@ export default function Owner() {
     <Route path="school-diary" element={<SchoolDiary/>}/>
     <Route path="messages" element={<Messages/>}/>
     <Route path="academics/*" element={<Academics/>}/>
+    <Route path="assessment" element={<Assessment/>}/>
     <Route path="fees" element={<Billing/>}/>
     <Route path="updates" element={<Updates/>}/>
     <Route path="more" element={<More/>}/>

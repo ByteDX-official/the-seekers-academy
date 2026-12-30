@@ -173,3 +173,7 @@ Draft PR #1 was audited clause by clause against the original Master Development
 | Remaining local limits | Some owner form details and validation/native browser strings still use English fallback. Several secondary administration lists remain bounded. Automated axe scans do not establish full manual WCAG 2.2 conformance. |
 
 The [scope matrix](COMPLIANCE_MATRIX.md), [screen captures](SCREENSHOTS.md) and [Windows instructions](../README.md) are the review handoff. Start the local owner setup at http://localhost:5173/setup.
+
+## Assessment Engine
+
+See the [assessment acceptance report](assessment/ACCEPTANCE_REPORT.md) for the local feature and document checks, official-source blocker and deployment status.

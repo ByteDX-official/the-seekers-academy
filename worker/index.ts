@@ -8,6 +8,7 @@ import { owner } from './owner'
 import { staffAttendance, parentLeave } from './attendance'
 import { schoolDiary } from './school-diary'
 import { academics } from './academics'
+import { assessment } from './assessment/routes'
 import { fees, parentFees, receipts, runScheduled } from './fees'
 import { alerts, push } from './alerts'
 import { files } from './files'
@@ -60,6 +61,7 @@ app.route('/api/owner',owner)
 app.route('/api/owner',subjects)
 app.route('/api/owner',staffAttendance)
 app.route('/api/owner',academics)
+app.route('/api/owner',assessment)
 app.route('/api/owner',schoolDiary)
 app.route('/api/owner',fees)
 app.route('/api/owner',ownerContent)
@@ -77,7 +79,7 @@ app.route('/api/public',publicApi)
 const backupTables=['academy_settings','holidays','classes','batches','users','families','guardians','students','guardian_student_links',
   'master_subjects','class_subject_assignments','student_lifecycle_intervals','diary_templates','student_enrollments','subjects','curriculum_versions','curriculum_units','student_subjects','syllabus_progress','progress_units',
   'progress_events','revision_events','revision_reminders','exams','teaching_plans','attendance_sessions','attendance_records','leave_requests','learning_activities',
-  'activity_recipients','homework_assignments','homework_recipients','homework_checks','daily_reports','report_files','physical_tests','test_results',
+  'activity_recipients','homework_assignments','homework_recipients','homework_checks','daily_reports','report_files','physical_tests','test_results','assessment_resources','assessment_questions','assessment_papers','assessment_test_links',
   'fee_plans','fee_invoices','payments','payment_allocations','ledger_adjustments','payment_proofs','announcements','announcement_targets',
   'announcement_reads','notifications','notification_recipients','fee_reminders','attachments','school_diary','custom_messages','achievements','public_promotions','course_offerings','inquiries','audit_logs']
 app.get('/api/owner/backup',async c=>{

@@ -57,3 +57,7 @@
 - Browser Helper 2.8.0 restarted the private v1.0.0 activity with NEW_TASK. A data-less second instance then exited through the duplicate guard while the first was still counted.
 - Use one exported gateway for both Android channels and pass NEW_TASK on the first, explicit handoff to Browser Helper. Keep the gateway separate from the browser task. Package-visible external browsers are required for web dispatch or fallback.
 - The next direct release is 1.0.1, version code 2, with the existing Owner-held signing identity. See the startup hotfix runbook for on-device verification.
+
+## ByteDX Assessment Engine Phase 1
+
+The Academy Owner can generate, edit, finalize, export and schedule papers using the existing results ledger. The core lives in `shared/assessment`; the Academy D1/auth adapter lives in `worker/assessment`. Migration 0011 is additive. The original practice bank is Worker-side only. Cloud egress blocked official source acquisition, so 2027 official modes require inspected and rights-cleared imports. The current signed APK and descriptor are reused on a future approved web-only deployment. See `docs/assessment/` for status and the production handoff.

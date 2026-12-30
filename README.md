@@ -166,3 +166,7 @@ Store backup data offline with encryption and restricted access. See [Deployment
 ### Roman Urdu quick start
 
 PowerShell mein upar walay commands chalayen. Browser mein `http://localhost:5173/setup` kholen, `.dev.vars` se setup token dalen aur apni passkey banayen. Recovery code offline hifazat se rakhain. **Students** mein fictional talib-e-ilm aur guardian add karein. **Invite** se har shakhs ka alag link banayen aur alag browser profile mein kholen. Mobile par pehle app install karein aur phir invitation activate karein.
+
+## Assessment Engine
+
+The Owner portal includes **Academics → Test Generator**. The initial catalogue provides original Grade 10 practice papers in Mathematics, English and Urdu. Official 2027 generation requires reviewed source imports. See the [Owner guide](docs/assessment/OWNER_GUIDE.md), [coverage counts](docs/assessment/QUESTION_BANK_COVERAGE.md), and [local verification and release instructions](docs/assessment/DEPLOYMENT_GUIDE.md).

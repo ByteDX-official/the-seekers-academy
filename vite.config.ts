@@ -27,7 +27,7 @@ export default defineConfig({
       injectRegister: false, manifest: false,
       injectManifest: {
         globPatterns: ['index.html', 'assets/*.js', 'assets/*.css', 'icons/*.png', 'pwa-init.js', 'assets/branding/academy-mark.webp', 'assets/*latin-wght*.woff2', 'assets/noto-sans-arabic-*.woff2'],
-        globIgnores: ['**/Cap-*.js', '**/MarksChart-*.js', 'icons/*.apk'],
+        globIgnores: ['**/Cap-*.js', '**/MarksChart-*.js', '**/pdf-print-*.js', '**/word-*.js', '**/es-*.js', 'icons/*.apk'],
         maximumFileSizeToCacheInBytes: 1800000,
       },
     }),

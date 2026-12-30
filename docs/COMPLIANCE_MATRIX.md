@@ -225,3 +225,7 @@ These rows apply the latest Owner instructions where they supersede the original
 | OA.06 | Five-step registration, unknown coverage distinct from zero, guardian next actions | PASS | [Registration](../src/owner/Students.tsx). Browser creates a new family and joins an existing family, enters verified zero coverage, and adds or links guardians. |
 | OA.07 | Fewer clicks for daily learning, homework, syllabus, tests and requests | PASS | [Academics](../src/owner/Academics.tsx) and [review UI](../src/owner/Billing.tsx). Existing publication and financial safeguards remain in the Worker. |
 | OA.08 | Local in-place upgrade, fresh install, unchanged credentials and no deployment | PASS | [PowerShell upgrade](../README.md), [migration](../migrations/0007_owner_acceptance.sql), Business preservation test, local D1 copy rehearsal and fresh Browser database. |
+
+## Assessment Engine
+
+See the [assessment acceptance report](assessment/ACCEPTANCE_REPORT.md) for the evidence and requirement-level statuses for the Grade 10 generator.

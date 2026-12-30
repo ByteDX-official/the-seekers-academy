@@ -49,3 +49,7 @@ Migration 0009 also adds additive database guards that ignore a legacy attempt t
 ## Migration 0010
 
 `device_notification_readiness` links one report to an existing `device_sessions` row. It stores the permission category, last reported time and explicit opt-out. Browser sharing keeps one underlying subscription in `installation_subscriptions` with separate consent through `installation_profiles`. The Owner reads only the derived readiness state. `expired_push_endpoints` stores a short-lived SHA-256 digest after the provider rejects a subscription as expired. Scheduled maintenance purges these digest rows after seven days. Both tables are additive and require no credential or account conversion.
+
+## Assessment (0011)
+
+`assessment_resources` stores curriculum, syllabus and pattern bodies. `assessment_questions` stores scoped revisions with a partial unique active revision index. `assessment_papers` stores versioned drafts and immutable final snapshots. `assessment_test_links` maps each final paper to one physical test and retains duration. Keys include the host institution. This migration creates empty tables and does not backfill or rewrite existing records.
