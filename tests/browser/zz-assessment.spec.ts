@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { strFromU8, unzipSync } from 'fflate'
-import { eligibilityFor } from '../../shared/assessment/engine'
+import { answerKey, eligibilityFor } from '../../shared/assessment/engine'
 import type { SavedPaper } from '../../shared/assessment/paper'
 import type { Pattern, Question } from '../../shared/assessment/schema'
 import { pkDate } from '../../shared/calendar'
@@ -63,9 +63,14 @@ test('private Mathematics source review generates and exports real-source papers
   const {questions}=JSON.parse(readFileSync(pathToBank!,'utf8')) as {questions:Question[]}
   const structured=questions.some(item=>item.textbookTask?.localReview?.sourcePages)
   if(structured) {
-    const review=questions.filter(item=>item.textbookTask?.kind==='review-mcq')
+    const archivedBank=process.env.ACADEMY_PRIVATE_MATH_ARCHIVE
+    const archive=archivedBank?JSON.parse(readFileSync(archivedBank,'utf8')) as {questions:Question[]}:{questions}
+    const review=archive.questions.filter(item=>item.textbookTask?.kind==='review-mcq')
     expect(review).toHaveLength(120)
     expect(review.every(item=>item.options?.length===4&&item.answer!==undefined)).toBe(true)
+    const printedKeys=new Map(review.map(item=>[item.id,item.answer]))
+    expect(questions.filter(item=>item.textbookTask?.kind==='review-mcq')
+      .every(item=>printedKeys.get(item.id)===item.answer)).toBe(true)
     expect(questions.every(item=>item.body.every(block=>block.format!=='source-crop'||block.role==='diagram'))).toBe(true)
   }
   const output=process.env.ACADEMY_ASSESSMENT_ARTIFACTS!
@@ -96,7 +101,8 @@ test('private Mathematics source review generates and exports real-source papers
     const response=await request.post(path+'generate',{headers:{Origin:origin},data:{
       meta:{title:'Private Mathematics review · '+marks+' marks',classId:'grade-10',subjectId:'demo-math',showStudentFields:true},
       ...(marks===75?{patternId:'pectaa-1266-maths-board-em'}:{}),
-      request:{scope:grade,coverage:(marks===75?mathematicsCatalogue.chapters.map(row=>row.id):['unit-1','unit-2','unit-3','unit-4']).map(chapter=>({chapter})),pattern,seed:'private-review-'+marks},
+      request:{scope:grade,coverage:(marks===75?mathematicsCatalogue.chapters.map(row=>row.id):['unit-1','unit-2','unit-3','unit-4']).map(chapter=>({chapter})),
+        pattern,seed:structured&&marks===75?'private-review-75-compact-28':'private-review-'+marks},
     }})
     expect(response.status(),response.ok()?'':(await response.json()).error?.message).toBe(201)
     const result=await response.json() as SavedPaper
@@ -112,6 +118,7 @@ test('private Mathematics source review generates and exports real-source papers
   }
   const items=saved[2].snapshot.generated.sets[0].items
   expect(items).toHaveLength(52)
+  expect(answerKey(saved[2].snapshot.generated.sets[0]).map(item=>item.number)).toEqual(Array.from({length:15},(_,index)=>index+1))
   const reviewCount=items.filter(item=>item.question.textbookTask?.kind==='review-mcq').length
   if(structured) expect(reviewCount).toBe(13)
   else expect([12,13]).toContain(reviewCount)
@@ -156,6 +163,14 @@ test('private Mathematics source review generates and exports real-source papers
       expect(Object.keys(word).filter(name=>name.startsWith('word/media/'))).toHaveLength(diagramCount+1)
     }
   }
+  await page.getByLabel('MCQ answer key',{exact:true}).check()
+  const keyDownload=page.waitForEvent('download')
+  await page.getByRole('button',{name:'Download DOCX',exact:true}).click()
+  const keyFile=output+'/private-math-75-mcq-key.docx'
+  await (await keyDownload).saveAs(keyFile)
+  const keyDocument=strFromU8(unzipSync(new Uint8Array(readFileSync(keyFile)))['word/document.xml'])
+  expect(keyDocument).toContain('MCQ answer key')
+  expect(keyDocument).not.toContain('<m:oMath>')
 })
 
 test('assessment owner workflow uses isolated APIs, real documents and the existing results ledger',async({page,context,browser})=>{

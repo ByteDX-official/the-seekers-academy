@@ -59,6 +59,8 @@ export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:
     const originalTopic=original&&ref.topic&&!ref.item&&includes.some(rule=>rule.ref.topic===ref.topic)
     function uncertainRule(rule:Syllabus['rules'][number]) {
       if(rule.effect!=='exclude'||!overlaps(rule.ref,ref)||rule.referenceOnly&&originalTopic) return false
+      // A numbered example and an exercise question have distinct textbook locators.
+      if(localAnchor&&(rule.ref.exercise&&ref.section==='worked-examples'||rule.ref.section==='worked-examples'&&ref.exercise)) return false
       const pages=rule.sourcePages
       // A private item without a topic label is held on any page touched by a topic exclusion.
       return !(localAnchor&&rule.ref.topic&&!ref.topic&&pages&&localPages.every(page=>page<pages[0]||page>pages[1]))

@@ -22,7 +22,8 @@ try {
       const location=relative(process.cwd(),realpathSync(path))
       return location==='..'||location.startsWith('..'+sep)||isAbsolute(location)
     }
-    if(!outsideRepo(privateBank)||!env.ACADEMY_ASSESSMENT_ARTIFACTS||!outsideRepo(env.ACADEMY_ASSESSMENT_ARTIFACTS)) {
+    if(!outsideRepo(privateBank)||!env.ACADEMY_ASSESSMENT_ARTIFACTS||!outsideRepo(env.ACADEMY_ASSESSMENT_ARTIFACTS)||
+      env.ACADEMY_PRIVATE_MATH_ARCHIVE&&!outsideRepo(env.ACADEMY_PRIVATE_MATH_ARCHIVE)) {
       throw new Error('The private Mathematics input and output must exist outside the repository.')
     }
   }

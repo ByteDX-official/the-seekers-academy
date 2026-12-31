@@ -53,6 +53,13 @@ describe('Mathematics English-medium textbook intake and selection',()=>{
     expect(eligibility(moved,board,rules,catalogue)).toBe('unverified')
     expect(question.safeParse({...moved,textbookTask:{...moved.textbookTask,localReview:{sourcePages:[]}}}).success).toBe(false)
     expect(eligibility({...source,refs:[{chapter:'unit-1',exercise:'ex-1-3',item:'q-2'}]},board,rules,catalogue)).toBe('excluded')
+    const example={...source,refs:[{chapter:'unit-9',section:'worked-examples',item:'q-4'}],
+      textbookTask:{...source.textbookTask!,kind:'example' as const,localReview:{sourcePages:[161]}}}
+    expect(eligibility(example,board,rules,catalogue)).toBe('eligible')
+    const review={...source,refs:[{chapter:'unit-1',exercise:'review-1',item:'q-21'}],
+      textbookTask:{...source.textbookTask!,kind:'review-subjective' as const,localReview:{sourcePages:[22]}}}
+    expect(eligibility(review,board,rules,catalogue)).toBe('eligible')
+    expect(eligibility({...review,refs:[{chapter:'unit-1',section:'worked-examples',item:'q-21'}]},board,rules,catalogue)).toBe('excluded')
   })
 
   it('accepts exact edition-scoped rights evidence and rejects unapproved, wrong-file, theory and synthetic records',()=>{

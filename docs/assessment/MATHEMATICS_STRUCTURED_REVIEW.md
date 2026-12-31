@@ -1,5 +1,35 @@
 # Grade 10 English-medium Mathematics private review
 
+## Reconciliation continuation
+
+All 287 reopened candidates now have a disposition. The review transcribed 273, verified five against Notice 1266 exclusions, and identified nine lesson fragments that the original inventory had counted as questions. The review mapped all 136 previously held selection records to retained content. A numbered worked example and an exercise question use separate locations, so their shared number no longer creates a false syllabus conflict.
+
+| Chapter | Worked examples | Exercise items | Review subjective | Review MCQs | Eligible textbook items | Previously excluded locations awaiting transcription |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 12 | 78 | 19 | 10 | 91 | 18 |
+| 2 | 10 | 90 | 9 | 10 | 92 | 27 |
+| 3 | 11 | 88 | 24 | 10 | 102 | 7 |
+| 4 | 11 | 63 | 29 | 10 | 86 | 8 |
+| 5 | 10 | 57 | 15 | 10 | 60 | 8 |
+| 6 | 9 | 65 | 9 | 10 | 68 | 9 |
+| 7 | 11 | 53 | 7 | 10 | 64 | 31 |
+| 8 | 10 | 17 | 7 | 10 | 29 | 1 |
+| 9 | 10 | 27 | 7 | 10 | 43 | 3 |
+| 10 | 1 | 18 | 5 | 10 | 25 | 0 |
+| 11 | 8 | 22 | 6 | 10 | 36 | 16 |
+| 12 | 9 | 55 | 5 | 10 | 56 | 9 |
+| **Total** | **112** | **633** | **142** | **120** | **752** | **137** |
+
+The separate private full-book archive has 1,007 transcribed records, including whole prompts whose subparts enter selection individually. Five whole prompts contain both retained and omitted material and remain archive-only. The 137 previously excluded inventory locations in the last column remain coordinate entries in the ledger. Their text is still outstanding for a full-book transcription.
+
+The Notice 1266 file has 754 selectable questions, including two original conceptual MCQs. All 120 printed MCQs and their keys were reviewed. The archive retains three disputed MCQs and one subjective prompt with an undefined coefficient. The answer audit records their exact reasons and 152 independent subjective checks. Subjective answers are verified only where the audit lists a check.
+
+The 25-, 30-, and compact 75-mark specimens rendered in one, one, and two pages in both PDF and LibreOffice. The 75-mark specimen included a textbook diagram and the 13-plus-two objective mix. A diagram-heavy 75-mark draw used three pages. The existing renderer and print settings were preserved. The separate Word answer-key specimen contains MCQ answers only.
+
+The private bundle at `/workspace/scratch/math-private/structured/private-math-review-v2.zip` contains the selection bank, transcribed archive, item ledger, answer audit and specimens. For local browser testing, set `ACADEMY_PRIVATE_MATH_ARCHIVE` to the private `reconciled-structured.json` alongside the private bank path in the command below.
+
+## Previous structured review
+
 This pass used the supplied 248-page Experimental Edition, SHA-256 `8ca72023ba062f4a5abcc7d465d8f21f86cae2551790a167e003a9670a3d7e2f`. The existing OCR index, chapter packets and source PDF supplied the review evidence. Targeted reads covered 1,218 unique candidate regions. The source PDF, transcriptions, answer data and specimens remain in private Cloud storage.
 
 ## Candidate reconciliation

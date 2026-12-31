@@ -38,11 +38,20 @@ const fullBookOnly=ref(2,['section-2-7','43–45','ex-2-7'])
 const rootRelations:Anchor=['quadratic-root-relations','41–42','ex-2-6']
 const anchored=[...addedMathCoordinates,...anchors.flatMap((types,index)=>types.map(anchor=>ref(index+1,anchor))),ref(2,rootRelations)]
 const topicRefs=[...new Map(anchored.map(value=>[JSON.stringify(value),value])).values()]
+// Retained textbook topics used to resolve specific items on pages shared with omitted topics.
+const reviewedTextbookTopics=[
+  {...unitRef(2),topic:'quadratic-standard-form'},
+  {...unitRef(2),topic:'quadratic-formula'},
+  {...unitRef(2),topic:'changing-the-subject-of-formula'},
+  {...unitRef(4),topic:'section-4-2'},
+  {...unitRef(4),topic:'section-4-3'},
+  {...unitRef(4),topic:'section-4-4'},
+]
 // Source coordinates appear once. The exercise parent references support exercise-wide selection.
 export const mathematicsCatalogue=mathCatalogue([
   ...new Map([...topicRefs,...topicRefs.filter(value=>value.exercise).map(({chapter,topic,subtopic})=>({chapter,topic,...(subtopic?{subtopic}:{})}))]
     .map(value=>[JSON.stringify(value),value])).values(),
-  fullBookOnly,...exercises.flatMap(([unit,ids])=>[
+  fullBookOnly,...reviewedTextbookTopics,...exercises.flatMap(([unit,ids])=>[
     {...unitRef(unit),section:'worked-examples'},
     ...[...ids.map(id=>'ex-'+id),'review-'+unit].map(exercise=>({...unitRef(unit),exercise})),
   ]),
