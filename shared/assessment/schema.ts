@@ -71,7 +71,20 @@ export const question=z.object({
   evidence:z.object({source:slug,page:plain(80),document:source.optional()}).optional(),
   alignment:z.object({curriculumVersion:slug,edition:slug,textbook:slug,pages:plain(120),reviewed:day}).optional(),
   verification:z.enum(['reviewed','unverified']),reuse:z.enum(['original','authorized','private','unknown']),
+  textbookTask:z.object({
+    kind:z.enum(['example','exercise','review-subjective','review-mcq','conceptual-mcq']),
+    assessment:z.enum(['problem','theory']).optional(),
+    placements:z.array(z.object({type:z.enum(['short','long']),marks:z.number().int().min(1).max(20)})).min(1).max(8).optional(),
+  }).optional(),
 }).superRefine((item,ctx)=>{
+  if(item.textbookTask) {
+    const objective=['review-mcq','conceptual-mcq'].includes(item.textbookTask.kind)
+    const placements=item.textbookTask.placements??[]
+    if(objective?(item.type!=='mcq'||item.marks!==1||item.options?.length!==4||placements.length>0):
+      (item.type!=='subjective'||!placements.length||new Set(placements.map(p=>p.type+':'+p.marks)).size!==placements.length)) {
+      ctx.addIssue({code:'custom',message:'Textbook tasks need four MCQ options or reviewed short/long mark placements'})
+    }
+  }
   if(item.type==='mcq' ? (!item.options || item.answer===undefined || item.answer>=item.options.length ||
     new Set(item.options.map(option=>JSON.stringify(option))).size!==item.options.length) : (item.options || item.answer!==undefined)) {
     ctx.addIssue({code:'custom',message:'Check the MCQ options and correct answer'})

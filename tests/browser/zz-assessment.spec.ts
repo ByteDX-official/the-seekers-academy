@@ -12,6 +12,7 @@ import { mathPattern } from '../../academic/pectaa-2027/patterns'
 import { mathematicsCatalogue } from '../../academic/pectaa-2027/mathematics'
 import { englishCatalogue, scope2027, urduCatalogue } from '../../academic/pectaa-2027/textbooks'
 import { pectaaPatterns } from '../../worker/assessment/pectaa'
+import { mathFormattingFixtures } from '../math-textbook-fixtures'
 
 const origin='http://localhost:5173'
 const path='/api/owner/assessment/'
@@ -306,9 +307,9 @@ test('edition-backed Owner papers use notice 1266 and export three original spec
   expect((await student.request.get(path+query+'en')).status()).toBe(403)
   expect((await owner.get(path+query+'ur')).status()).toBe(422)
   expect((await owner.get(path+query+'bilingual')).status()).toBe(422)
+  expect(await (await owner.get(path+query+'en')).json()).toMatchObject({questions:[]})
   const {subjects}=await (await owner.get(path+'catalogue')).json() as {subjects:{id:string;name:string;class_id:string}[]}
   const editions=[
-    {book:mathematicsCatalogue,slug:'pectaa-math-en',title:'2027 Mathematics · Notice 1266',marks:75,patternId:'pectaa-1266-maths-board-em'},
     {book:englishCatalogue,slug:'pectaa-english-en',title:'2027 English · Original practice',marks:75,patternId:'pectaa-english-original-practice'},
     {book:urduCatalogue,slug:'pectaa-urdu-ur',title:'۲۰۲۷ اردو · درسی اسباق کی مشق',marks:75,patternId:'pectaa-urdu-original-practice'},
   ]
@@ -364,7 +365,7 @@ test('edition-backed Owner papers use notice 1266 and export three original spec
   await student.close()
 })
 
-test('Owner completes the four-step assessment UAT and exports the review archive',async({page,context,browser})=>{
+test('Owner verifies the Mathematics textbook hold, replacements and board layout',async({page,context,browser})=>{
   test.setTimeout(260_000)
   setupFixtures()
   await context.addCookies([session("role='owner'",'owner-release')])
@@ -420,14 +421,36 @@ test('Owner completes the four-step assessment UAT and exports the review archiv
 
   await subject.selectOption('demo-math')
   await expect(mode).toHaveValue('smart')
-  await title('Mathematics · Chapters 2–3')
+  const mathScope=scope2027(mathematicsCatalogue)
+  const mathTemplate=pectaaPatterns.find(row=>row.id==='pectaa-mathematics-daily')!.value
+  const request=page.request
+  const result=await write<{counts:{eligible:number};issue:string}>(request,'eligibility',{
+    scope:mathScope,coverage:[{chapter:'unit-2'},{chapter:'unit-3'}],pattern:mathTemplate,seed:'empty-math',
+  },200)
+  expect(result.counts.eligible).toBe(0)
+  expect(result.issue).toContain('No approved textbook questions')
+  await write(request,'generate',{meta:{title:'Rights hold',classId:'grade-10',subjectId:'demo-math'},
+    request:{scope:mathScope,coverage:[{chapter:'unit-2'}],pattern:mathTemplate,seed:'empty-math'}},422)
+  const fixtures=mathFormattingFixtures()
+  // Local formatting/replacement fixtures deliberately stand apart from the empty publisher-authorized bank.
+  const missingGrant=structuredClone(fixtures.find(item=>item.provenance==='textbook')!)
+  missingGrant.evidence!.document=undefined
+  await write(request,'import',{data:{schemaVersion:1,questions:[missingGrant]},apply:true},422)
+  for(let start=0;start<fixtures.length;start+=30) {
+    await write(request,'import',{data:{schemaVersion:1,questions:fixtures.slice(start,start+30)},apply:true},200)
+  }
+  await title('FORMAT SPECIMEN · Mathematics 25 marks')
   await choose(/^2\. Quadratic Equations/u)
   await choose(/^3\. Matrices/u)
   await page.setViewportSize({width:390,height:850})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-  await page.screenshot({path:artifacts+'/wizard-setup-mobile.png',fullPage:true})
+  const nextButton=page.getByRole('navigation',{name:'Mathematics wizard navigation'}).getByRole('button',{name:'Next · Pattern'})
+  await expect(nextButton).toBeInViewport()
+  await page.screenshot({path:artifacts+'/math-wizard-mobile.png'})
+  await nextButton.click()
+  await expect(page.getByRole('heading',{name:'Pattern',exact:true})).toBeFocused()
+  expect(await page.evaluate(()=>window.scrollY)).toBe(0)
   await page.setViewportSize({width:1440,height:1000})
-  await next()
   await page.getByRole('spinbutton',{name:'Given questions',exact:true}).nth(1).fill('7')
   await page.getByRole('spinbutton',{name:'Attempted questions',exact:true}).nth(1).fill('6')
   await page.getByRole('button',{name:'Check eligible pool',exact:true}).click()
@@ -449,40 +472,67 @@ test('Owner completes the four-step assessment UAT and exports the review archiv
   await expect(chapters).toBeVisible()
   const manualOptions=await chapters.locator('option').evaluateAll(items=>items.map(item=>(item as HTMLOptionElement).value).filter(Boolean))
   await chapters.selectOption(manualOptions[0])
-  const exercise=picker.getByRole('combobox',{name:'Exercise',exact:true})
+  const exercise=picker.getByRole('combobox',{name:'Example, exercise or review',exact:true})
   await expect(exercise).toBeVisible()
   const exercises=await exercise.locator('option').evaluateAll(items=>items.map(item=>(item as HTMLOptionElement).value).filter(Boolean))
-  await exercise.selectOption(exercises[0])
+  await exercise.selectOption(exercises.find(value=>value.startsWith('review-'))!)
+  const question=picker.getByRole('combobox',{name:'Question number',exact:true})
+  await question.selectOption('q-1')
+  const part=picker.getByRole('combobox',{name:'Subpart',exact:true})
+  await expect(part).toBeVisible()
+  const parts=await part.locator('option').evaluateAll(items=>items.map(item=>(item as HTMLOptionElement).value).filter(Boolean))
+  await part.selectOption(parts[0])
+  await page.screenshot({path:artifacts+'/math-wizard-manual.png'})
   const manual=paperResponse()
   await picker.getByRole('button',{name:'Choose question',exact:true}).first().click()
   expect((await passed(await manual)).revision).toBeGreaterThan(replaced.revision)
   await page.screenshot({path:artifacts+'/wizard-questions.png',fullPage:true})
   await preview()
-  await exportPaper('uat-math-25')
+  await exportPaper('math-format-25')
   await page.screenshot({path:artifacts+'/wizard-preview.png',fullPage:true})
   await page.getByLabel('MCQ answer key',{exact:true}).check()
-  expect(await exportPaper('uat-math-key')).toContain('MCQ answer key')
+  expect(await exportPaper('math-format-key')).toContain('MCQ answer key')
   await page.getByRole('button',{name:'Save Test',exact:true}).click()
   await expect(page.getByRole('button',{name:'Schedule physical test',exact:true})).toBeVisible()
   await setup()
 
-  await title('Mathematics · 75-mark PECTAA pattern')
+  await title('FORMAT SPECIMEN · Mathematics 30 marks')
+  await next()
+  await page.getByRole('spinbutton',{name:'Given questions',exact:true}).nth(0).fill('8')
+  await page.getByRole('spinbutton',{name:'Marks per question',exact:true}).nth(2).fill('5')
+  const custom=await generatePaper()
+  expect(custom.snapshot.generated.total).toBe(30)
+  expect(custom.snapshot.generated.request.pattern.sections[1].groups[0]).toMatchObject({count:7,attempt:6})
+  const fullBookDraft=await write<SavedPaper>(page.request,'generate',{meta:custom.snapshot.meta,
+    request:{...custom.snapshot.generated.request,syllabus:undefined,fullBookPractice:true}},201)
+  const forEdit=fullBookDraft.snapshot.generated.sets[0].items.find(item=>item.question.type!=='mcq'&&
+    item.question.body.length===1&&item.question.body[0].format==='text')!
+  const blockedEdit=await write<{error:{message:string}}>(page.request,'edit',{id:fullBookDraft.id,revision:fullBookDraft.revision,
+    title:fullBookDraft.snapshot.meta.title,instructions:'',showStudentFields:true,edits:{['A-'+forEdit.number]:'Changed stem'}},422)
+  expect(blockedEdit.error.message).toContain('preserve their reviewed wording')
+  await preview()
+  await exportPaper('math-format-30')
+  await setup()
+
+  await title('FORMAT SPECIMEN · 75-mark Mathematics pairing')
   await selectAll()
   await next()
   await pattern.selectOption('pectaa-1266-maths-board-em')
   const board=await generatePaper()
   expect(board.snapshot.generated.total).toBe(75)
   expect(board.snapshot.generated.sets[0].items).toHaveLength(52)
+  expect(board.snapshot.generated.sets[0].items.filter(item=>item.question.textbookTask?.kind==='review-mcq')).toHaveLength(13)
+  expect(board.snapshot.generated.sets[0].items.filter(item=>item.question.textbookTask?.kind==='conceptual-mcq')).toHaveLength(2)
   await write(page.request,'generate',{meta:board.snapshot.meta,patternId:'pectaa-1266-maths-board-em',
     request:{...board.snapshot.generated.request,syllabus:undefined,fullBookPractice:true}},422)
   await preview()
-  await exportPaper('uat-math-75')
+  await exportPaper('math-format-75')
   await layout.selectOption('two')
   await expect(page.getByText('This paper exceeds half an A4 sheet at a readable size. Choose compact A4.',{exact:true})).toBeVisible()
   await layout.selectOption('compact')
   await setup()
 
-  await title('Mathematics · circle review for two copies')
+  await title('FORMAT SPECIMEN · circle review for two copies')
   await page.getByRole('button',{name:'Clear all',exact:true}).click()
   await choose(/^8\. Chords/u)
   await next()
@@ -490,7 +540,7 @@ test('Owner completes the four-step assessment UAT and exports the review archiv
   expect((await generatePaper()).snapshot.generated.total).toBe(3)
   await preview()
   await layout.selectOption('two')
-  const two=await exportPaper('uat-two-copy')
+  const two=await exportPaper('math-format-two-copy')
   expect(two).toContain('w:insideH w:val="dashed"')
   expect(two.match(/circle review for two copies/gu)).toHaveLength(2)
   await page.evaluate(()=>{window.print=()=>{document.documentElement.dataset.printed='yes'}})

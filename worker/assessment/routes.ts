@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { dateOnly, ids, key } from '../../shared/domain'
 import { activeStudents, audit, db, fail, json, now, requireRole, uid } from '../core'
 import type { AppContext, Ctx } from '../core'
+import { mathematicsTextbookId, textbookMathematics } from '../../shared/assessment/mathematics-locations'
+import { mathematicsBankHold, mathematicsContentKey, mathematicsMix, mathematicsSelectionItem, questionPlacements } from '../../shared/assessment/textbook-math'
 import { compilePattern } from '../../shared/assessment/pattern-layout'
 import { alignedQuestion, knownCoordinate, latestSyllabus, licensedQuestion, patternSourceKind, reviewedBook, reviewedCompanion, reviewedDocument } from '../../shared/assessment/provenance'
 import { contains, eligibilityFor, generate, GenerationError, matchesGroup, questionSignature, sameScope } from '../../shared/assessment/engine'
@@ -38,6 +40,7 @@ const practiceCache=new Map<string,Question[]>()
 // Built-in entries are stable within the isolate; freshly parsed imports are weakly held.
 const generationCache={signatures:new WeakMap<Question,string>(),alignments:new WeakMap<Catalogue,WeakMap<Question,boolean>>()}
 function original(catalogue:string,variant:Question['medium']) {
+  if(catalogue===mathematicsTextbookId) return []
   if(!practiceCatalogues.some(item=>item.id===catalogue)) return pectaaQuestions(catalogue,variant)
   const cacheKey=catalogue+':'+variant
   const values=practiceCache.get(cacheKey)??originalQuestions(catalogue,variant)
@@ -73,12 +76,15 @@ assessment.get('/assessment/questions',async c=>{
     const values=[institution,query.catalogue,query.medium]
     let sql='SELECT body FROM assessment_questions WHERE institution=? AND catalogue=? AND medium=? AND active=1'
     if(query.type){sql+=' AND type=?';values.push(query.type)}
+    if(textbookMathematics(catalogue)) sql+=" AND json_extract(body,'$.textbookTask.kind') IS NOT NULL"
     if(query.chapter){sql+=' AND chapter=?';values.push(query.chapter)}
     if(query.q){sql+=" AND EXISTS(SELECT 1 FROM json_each(body,'$.body') part WHERE json_extract(part.value,'$.text') LIKE ? ESCAPE '\\')";values.push(like(query.q))}
     const rows=await db(c).all<QuestionRow>(sql+' ORDER BY id LIMIT ? OFFSET ?',...values,31-selected.length,ownOffset)
     selected.push(...rows.map(row=>JSON.parse(row.body) as Question))
   }
-  return c.json({questions:selected.slice(0,30),next:selected.length>30?query.offset+30:null})
+  const questions=selected.slice(0,30)
+  return c.json({questions:textbookMathematics(catalogue)?questions.filter(item=>mathematicsSelectionItem(catalogue,item)):questions,
+    next:selected.length>30?query.offset+30:null})
 })
 function requiresCurrentSyllabus(catalogue:Catalogue,scope:Selection['scope']) {
   return catalogue.status==='reviewed'&&catalogue.grade===10&&scope.session==='2026-27'
@@ -119,7 +125,7 @@ assessment.post('/assessment/eligibility',async c=>{
   const input=await json(c,selection)
   const catalogue=await loadCatalogue(c,input.scope.catalogue)
   const {request,rules}=await applicableRequest(c,input,catalogue)
-  const bank=await candidates(c,request)
+  const bank=await candidates(c,request,catalogue)
   const counts={eligible:0,excluded:0,unverified:0,'not-applicable':0}
   const evaluate=eligibilityFor(request,rules,catalogue)
   const pool=bank.filter(item=>{
@@ -134,7 +140,11 @@ assessment.post('/assessment/eligibility',async c=>{
     return available<group.count||emptySlots?[{types:group.types,marks:group.marks,needed:group.count,available,emptySlots}]:[]
   }))
   let issue:string|undefined
-  try { generate(request,catalogue,rules,pool,[],generationCache) }
+  try {
+    if(textbookMathematics(catalogue)&&!pool.length) throw new GenerationError(mathematicsBankHold)
+    const planned=textbookMathematics(catalogue)?mathematicsMix(request,catalogue,rules,pool,[]):request
+    generate(planned,catalogue,rules,pool,[],generationCache)
+  }
   catch(error) {
     if(!(error instanceof GenerationError)) throw error
     issue=error.message
@@ -174,6 +184,9 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
     if(item.id.startsWith('private-') || item.id.startsWith('p27-') ||
       practiceCatalogues.some(value=>value.subject+'-'===item.id.slice(0,value.subject.length+1))) {
       fail(422,'Question namespace is reserved')
+    }
+    if(textbookMathematics(cat)&&!mathematicsSelectionItem(cat,item)) {
+      fail(422,'The current Mathematics edition requires a reviewed textbook coordinate and verified publisher reuse evidence, or a reviewed textbook-based conceptual MCQ.')
     }
     if(item.evidence&&!licensedQuestion(cat,item)) fail(422,'Question lacks authorized source evidence')
     if(cat.status==='reviewed'&&item.verification==='reviewed'&&!alignedQuestion(cat,item)) {
@@ -259,6 +272,7 @@ assessment.post('/assessment/private-question',async c=>{
   const database=db(c)
   const candidate=request.question
   const catalog=await loadCatalogue(c,candidate.catalogue)
+  if(textbookMathematics(catalog)) return fail(422,'Use the reviewed textbook import for this Mathematics edition.')
   if(candidate.refs.some(ref=>!catalog.chapters.some(ch=>ch.id===ref.chapter))) fail(422,'Reference uses an unknown chapter')
   const id=request.previous?candidate.id:'private-'+uid()
   const row=request.previous?await database.one<QuestionRow>("SELECT body FROM assessment_questions WHERE institution=? AND id=? AND revision=? AND active=1 AND json_extract(body,'$.provenance')='private'",institution,id,request.previous):null
@@ -304,23 +318,35 @@ assessment.post('/assessment/pattern/:id/archive',async c=>{
 
 function candidateQuery(c:Ctx,request:Selection) {
   const allowedTypes=[...new Set(compilePattern(request.pattern).sections.flatMap(section=>section.flatMap(({group})=>group.types)))]
+  const isMath=request.scope.catalogue===mathematicsTextbookId
+  if(isMath&&allowedTypes.some(type=>type==='short'||type==='long')) allowedTypes.push('subjective')
   const chapters=[...new Set(request.coverage.map(ref=>ref.chapter))]
   return db(c).stmt(`SELECT body FROM assessment_questions
     WHERE institution=? AND catalogue=? AND medium=? AND active=1
-    AND type IN (SELECT value FROM json_each(?)) AND chapter IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1001`,
+    AND type IN (SELECT value FROM json_each(?)) AND chapter IN (SELECT value FROM json_each(?))
+    ${isMath?"AND json_extract(body,'$.textbookTask.kind') IS NOT NULL":''} ORDER BY id LIMIT 1001`,
     institution,request.scope.catalogue,request.scope.medium,JSON.stringify(allowedTypes),JSON.stringify(chapters))
 }
-function candidatePool(request:Selection,rows:QuestionRow[]) {
+function candidatePool(request:Selection,catalogue:Catalogue,rows:QuestionRow[]) {
   if(rows.length>1000) fail(422,'The selected imported pool exceeds 1,000 candidates. Narrow chapter or question type coverage.')
+  const imported=rows.map(row=>JSON.parse(row.body) as Question)
+  if(textbookMathematics(catalogue)) return imported.filter(item=>mathematicsSelectionItem(catalogue,item)).flatMap(item=>{
+    const task=item.textbookTask!
+    const skill=task.kind==='review-mcq'?'math-review':task.kind==='conceptual-mcq'?'math-conceptual':undefined
+    return questionPlacements({...item,
+      equivalent:task.kind==='conceptual-mcq'?item.equivalent:mathematicsContentKey(item),
+      skills:skill?[...new Set([...(item.skills??[]),skill])]:item.skills,
+    })
+  })
   const bank=original(request.scope.catalogue,request.scope.medium)
-  return rows.length?[...bank,...rows.map(row=>JSON.parse(row.body) as Question)]:bank
+  return imported.length?[...bank,...imported]:bank
 }
-async function candidates(c:Ctx,request:Selection) {
-  return candidatePool(request,(await candidateQuery(c,request).all<QuestionRow>()).results)
+async function candidates(c:Ctx,request:Selection,catalogue:Catalogue) {
+  return candidatePool(request,catalogue,(await candidateQuery(c,request).all<QuestionRow>()).results)
 }
 const replacementInput=z.object({paper:key,slot:z.number().int().min(1).max(100),
-  ref:z.object({chapter:slug,exercise:slug.optional(),item:slug.optional(),part:slug.optional()}).optional(),
-  offset:z.number().int().min(0).max(2000).default(0),
+  ref:z.object({chapter:slug,exercise:slug.optional(),section:slug.optional(),item:slug.optional(),part:slug.optional()}).optional(),
+  location:slug.optional(),offset:z.number().int().min(0).max(2000).default(0),
 })
 assessment.post('/assessment/replacements',async c=>{
   const data=await json(c,replacementInput)
@@ -337,18 +363,28 @@ assessment.post('/assessment/replacements',async c=>{
   const used=new Set(items.map(item=>item.question.equivalent))
   const signatures=new Set(items.map(item=>questionSignature(item.question)))
   const eligible=eligibilityFor(request,rules,catalogue)
-  const choices=(await candidates(c,request)).filter(item=>!used.has(item.equivalent)&&
+  const reviewCount=items.filter(item=>item.number!==target.number&&item.question.textbookTask?.kind==='review-mcq').length
+  const restrictMix=textbookMathematics(catalogue)&&request.pattern.kind==='board'&&target.question.type==='mcq'
+  const fitsMix=(item:Question)=>{
+    const count=reviewCount+Number(item.textbookTask?.kind==='review-mcq')
+    return !restrictMix||count===12||count===13
+  }
+  const choices=(await candidates(c,request,catalogue)).filter(item=>!used.has(item.equivalent)&&
     (request.difficulty==='mixed'||item.difficulty===request.difficulty)&&
-    matchesGroup(item,group,position)&&eligible(item)==='eligible'&&!signatures.has(questionSignature(item)))
+    matchesGroup(item,group,position)&&eligible(item)==='eligible'&&fitsMix(item)&&!signatures.has(questionSignature(item)))
   const steps=['chapter','exercise','item','part'] as const
+  const locationOf=(ref:Question['refs'][number])=>ref.exercise??ref.section??'conceptual'
   function filters(field:typeof steps[number]) {
     const parents=steps.slice(0,steps.indexOf(field))
-    const values=choices.flatMap(item=>item.refs).filter(ref=>parents.every(parent=>!data.ref?.[parent]||data.ref[parent]===ref[parent]))
+    const values=choices.flatMap(item=>item.refs).filter(ref=>
+      (!data.location||locationOf(ref)===data.location)&&parents.every(parent=>!data.ref?.[parent]||data.ref[parent]===ref[parent]))
     return [...new Set(values.flatMap(ref=>ref[field]?[ref[field]]:[]))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
   }
-  const selected=choices.filter(item=>!data.ref||item.refs.some(ref=>contains(data.ref!,ref)))
+  const selected=choices.filter(item=>item.refs.some(ref=>(!data.location||locationOf(ref)===data.location)&&(!data.ref||contains(data.ref,ref))))
   return c.json({questions:selected.slice(data.offset,data.offset+12),next:selected.length>data.offset+12?data.offset+12:null,
-    chapters:filters('chapter'),exercises:filters('exercise'),items:filters('item'),parts:filters('part')})
+    chapters:filters('chapter'),exercises:filters('exercise'),items:filters('item'),parts:filters('part'),
+    locations:[...new Set(choices.flatMap(q=>q.refs.filter(ref=>!data.ref?.chapter||ref.chapter===data.ref.chapter).map(ref=>
+      locationOf(ref))))]})
 })
 const paperRow=(row:{id:string;revision:number;state:'draft'|'final';snapshot:string}):SavedPaper=>({...row,snapshot:JSON.parse(row.snapshot) as PaperSnapshot})
 async function loadPaper(c:Ctx,id:string) {
@@ -421,7 +457,7 @@ assessment.post('/assessment/generate',async c=>{
     /^(?:english|انگریزی)$/u.test(subject)?'english':/^(?:urdu|اردو)$/u.test(subject)?'urdu':null
   if(knownSubject&&knownSubject!==cat.subject) fail(422,'The curriculum subject does not match this Academy subject')
   const {request,rules:syllabus}=await applicableRequest(c,input,cat,rows[2]?.results as QuestionRow[]|undefined)
-  let bank=candidatePool(request,rows[1].results as QuestionRow[])
+  let bank=candidatePool(request,cat,rows[1].results as QuestionRow[])
   if(data.replacementSlot!==undefined) {
     const before=previous?.snapshot.generated.sets
     const target=before?.[0]?.items.find(item=>item.number===data.replacementSlot)
@@ -430,7 +466,10 @@ assessment.post('/assessment/generate',async c=>{
     bank=bank.filter(item=>item.equivalent!==target.question.equivalent&&questionSignature(item)!==signature)
   }
   try {
-    const generated=generate(request,cat,syllabus,bank,recent.flatMap(row=>JSON.parse(row.items) as string[]),generationCache)
+    if(textbookMathematics(cat)&&!bank.length) throw new GenerationError(mathematicsBankHold)
+    const recentIds=recent.flatMap(row=>JSON.parse(row.items) as string[])
+    const planned=textbookMathematics(cat)?mathematicsMix(request,cat,syllabus,bank,recentIds):request
+    const generated={...generate(planned,cat,syllabus,bank,recentIds,generationCache),request}
     const edits:Record<string,string>={}
     if(previous) {
       const before=previous.snapshot.generated.sets[0]
@@ -454,6 +493,9 @@ assessment.post('/assessment/edit',async c=>{
   const data=await json(c,version.extend({title:z.string().trim().min(1).max(120),instructions:z.string().max(1000),
     date:dateOnly.optional(),showStudentFields:z.boolean(),edits:z.record(z.string().regex(/^[ABC]-(?:[1-9]|[1-9][0-9]|100)$/u),z.string().trim().min(1).max(2200))}))
   const paper=await loadPaper(c,data.id)
+  if(textbookMathematics(paper.snapshot.generated.catalogue)&&Object.keys(data.edits).length) {
+    return fail(422,'Replace textbook questions to preserve their reviewed wording and values.')
+  }
   for(const slot of Object.keys(data.edits)) {
     const [label,number]=slot.split('-')
     const item=paper.snapshot.generated.sets.find(set=>set.label===label)?.items[Number(number)-1]

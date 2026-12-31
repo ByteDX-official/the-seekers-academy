@@ -2,13 +2,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { registerHooks } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 
 const config=JSON.parse(readFileSync('wrangler.jsonc','utf8'))
 const worker=resolve(process.argv[2]??'dist/the_seekers_academy/index.js')
 const rounds=Number(process.argv[3]??60)
-if(!Number.isSafeInteger(rounds)||rounds<1||rounds>95) throw new Error('Use 1–95 warm samples per route.')
+if(!Number.isSafeInteger(rounds)||rounds<1||rounds>94) throw new Error('Use 1–94 warm samples per route.')
 const origin='http://localhost:5173'
 const schema=new DatabaseSync(':memory:')
 for(const file of readdirSync('migrations').filter(file=>file.endsWith('.sql')).sort()) {
@@ -53,9 +54,9 @@ async function request(endpoint,data,expected,authenticated=true) {
     body:data?JSON.stringify(data):undefined})
   const body=await response.text()
   const elapsed=performance.now()-start
-  if(response.status!==expected) throw new Error(endpoint+' '+response.status+' '+body.slice(0,250))
+  if(!(Array.isArray(expected)?expected:[expected]).includes(response.status)) throw new Error(endpoint+' '+response.status+' '+body.slice(0,250))
   if(!response.headers.get('cache-control')?.includes('no-store')) throw new Error('Missing assessment privacy header')
-  return {elapsed,bytes:Buffer.byteLength(body),body:JSON.parse(body)}
+  return {elapsed,status:response.status,bytes:Buffer.byteLength(body),body:JSON.parse(body)}
 }
 const round=value=>Math.round(value*100)/100
 function describe(samples,before,after) {
@@ -83,7 +84,21 @@ try {
   const scope=board.value.official.scope
   const data={meta:{title:'Fictional benchmark',classId:'grade-10',subjectId:'benchmark-math',showStudentFields:true,instructions:''},
     patternId:board.id,request:{scope,coverage:book.chapters.map(chapter=>({chapter:chapter.id})),pattern:board.value,seed:'local-free-plan'}}
-  const first=await request(path+'generate',data,201)
+  let first=await request(path+'generate',data,[201,422])
+  let corpus='legacy local benchmark bank'
+  if(first.status===422) {
+    if(!first.body.error?.message?.includes('No approved textbook questions')) throw Error('Unexpected Mathematics generation failure')
+    registerHooks({resolve(specifier,context,next){
+      return next(specifier.startsWith('.')&&!/\.[a-z]+$/u.test(specifier)?specifier+'.ts':specifier,context)
+    }})
+    const {mathFormattingFixtures}=await import('../tests/math-textbook-fixtures.ts')
+    const fixtures=mathFormattingFixtures()
+    for(let start=0;start<fixtures.length;start+=30) {
+      await request(path+'import',{apply:true,data:{schemaVersion:1,questions:fixtures.slice(start,start+30)}},200)
+    }
+    corpus='fictional formatting fixtures in isolated local D1'
+    first=await request(path+'generate',data,201)
+  }
   if(first.body.snapshot.generated.total!==75) throw new Error('Incorrect board total')
   await request(path+'generate',data,401,false)
   for(let i=0;i<4;i++) await request(path+'generate',data,201)
@@ -96,7 +111,7 @@ try {
   const authStart=workerdTicks(),auth=[]
   for(let i=0;i<rounds;i++) auth.push(await request('/api/auth/session',undefined,200))
   const authStop=workerdTicks()
-  console.log(JSON.stringify({runtime:'Local Miniflare workerd, private in-memory D1',rounds,
+  console.log(JSON.stringify({runtime:'Local Miniflare workerd, private in-memory D1',rounds,corpus,
     firstAuthenticatedRequestMs:round(catalogue.elapsed),firstGenerationMs:round(first.elapsed),
     warmBoard:describe(results,start,stop),warmSession:describe(auth,authStart,authStop)},null,2))
 } finally {await mf.dispose()}

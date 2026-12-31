@@ -1,3 +1,4 @@
+import { textbookMathematics } from '../../../shared/assessment/mathematics-locations'
 import { expressionTree } from '../../../shared/assessment/notation'
 import type { MathNode } from '../../../shared/assessment/notation'
 import { compilePattern } from '../../../shared/assessment/pattern-layout'
@@ -85,8 +86,11 @@ export function pairQuestions(paper:PaperSnapshot,first:PaperItem,next?:PaperIte
   if(!next||first.section!==next.section||first.group!==next.group||first.question.type!==next.question.type) return false
   const type=first.question.type
   const suitable=type==='short'||type==='grammar'||type==='long'&&paper.generated.request.pattern.kind==='board'
-  return suitable&&[first,next].every(item=>item.question.body.length===1&&
-    item.question.body[0].format==='text'&&item.question.body[0].text.length<(type==='long'?180:155))
+  return suitable&&[first,next].every(item=>{
+    const [stem,...rest]=item.question.body
+    return stem.format==='text'&&stem.text.length<(textbookMathLayout(paper)?245:type==='long'?180:155)&&
+      (!rest.length||(textbookMathLayout(paper)&&rest.length===1&&inlineMath(rest[0])))
+  })
 }
 export function objectiveSection(groups:{group:QuestionGroup}[]) {
   return groups.length>0&&groups.every(({group})=>group.attempt===group.count&&group.marks===1&&group.types.every(type=>type==='mcq'))
@@ -95,6 +99,34 @@ export function sessionHeading(title:string,groups:{group:QuestionGroup}[],urdu:
   if(!objectiveSection(groups)) return title
   const count=groups.reduce((sum,{group})=>sum+group.count,0)
   return title+' · '+(urdu?count+' سوال، فی سوال ۱ نمبر':count+' questions, 1 mark each')
+}
+export const textbookMathLayout=(paper:PaperSnapshot)=>textbookMathematics(paper.generated.catalogue)&&
+  paper.generated.request.scope.medium==='en'
+export function mathAttempt(group:QuestionGroup) {
+  if(group.types.every(type=>type==='mcq')&&group.attempt===group.count) return 'Choose the correct answer.'
+  return group.attempt===group.count?'Attempt all '+group.count+' questions.':'Attempt any '+group.attempt+' of the following.'
+}
+export const mathMarks=(group:QuestionGroup)=>'('+group.attempt+' × '+group.marks+' = '+group.attempt*group.marks+')'
+export function mathSectionTitle(title:string,number:number,group?:QuestionGroup) {
+  if(!group) return title
+  const name=/^Q([1-9][0-9]*)\b/u.exec(title)
+  return 'Q'+(name?.[1]??number)+'. '+mathAttempt(group)
+}
+export function inlineMath(block:Block) {
+  if(block.format!=='math') return false
+  function weight(node:MathNode):number {
+    switch(node.kind) {
+      case 'token': return node.value.length
+      case 'row': return node.items.reduce((size,item)=>size+weight(item),0)
+      case 'fraction': return 2+Math.max(weight(node.numerator),weight(node.denominator))
+      case 'root': return 2+weight(node.value)+(node.degree?weight(node.degree):0)
+      case 'power':
+      case 'subscript': return weight(node.base)+weight(node.index)
+      case 'matrix':
+      case 'determinant': return 3+Math.max(...node.rows.map(row=>row.reduce((size,item)=>size+weight(item)+3,0)))
+    }
+  }
+  return weight(expressionTree(block.expression))<=26
 }
 export const separateObjective=(paper:PaperSnapshot)=>paper.generated.total===75&&paper.generated.request.pattern.duration===150
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,value?:string,css?:string) {
@@ -139,10 +171,10 @@ function mathExpression(node:MathNode):MathMLElement {
   }
   return element
 }
-function expression(block:Extract<Block,{format:'math'}>) {
+export function expression(block:Extract<Block,{format:'math'}>,inline=false) {
   const root=mathNode('math')
   root.setAttribute('dir','ltr')
-  root.setAttribute('display','block')
+  root.setAttribute('display',inline?'inline':'block')
   root.style.fontSize='1.12em'
   append(root,mathExpression(expressionTree(block.expression)))
   return root
@@ -239,14 +271,37 @@ function header(paper:PaperSnapshot,keys:boolean) {
   }
   return header
 }
+function mathHeading(text:string,marks='',top=false) {
+  const row=el(top?'h3':'p',undefined,'display:flex;justify-content:space-between;align-items:baseline;gap:9px;'+
+    'font-weight:700;font-size:1em;margin:2px 0;'+(top?'border-bottom:1px solid #aaa;':''))
+  append(row,el('span',text))
+  if(marks) append(row,el('span',marks,'white-space:nowrap;text-align:right;'))
+  return row
+}
+function mathBlocks(target:HTMLElement,blocks:Block[]) {
+  let paragraph:HTMLElement|undefined
+  for(const block of blocks) {
+    if(block.format==='text') {
+      paragraph=renderBlock(block)
+      append(target,paragraph)
+    } else if(block.format==='math'&&paragraph&&inlineMath(block)) {
+      append(paragraph,document.createTextNode(' '),expression(block,true))
+    } else {
+      append(target,renderBlock(block))
+      paragraph=undefined
+    }
+  }
+}
 function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
   if(keys) return answerKey(set).map(item=>el('div',itemSubpart(item.number-1)+' '+item.answer,'padding:3px 0'))
+  const math=textbookMathLayout(paper)
   const labels=documentLabels(useUrdu(paper))
   const groups=compilePattern(paper.generated.request.pattern).sections
   let groupIndex=0
   const nodes=set.items.map((item,index)=>{
-    const node=el('div',undefined,'margin:0 0 3px;break-inside:avoid')
+    const node=el('div',undefined,'margin:0 0 '+(math?'1px':'3px')+';break-inside:avoid')
     node.dataset.section=String(item.section)
+    node.dataset.firstQuestion=String(item.number)
     node.dataset.questionType=item.question.type
     const previous=set.items[index-1]
     const section=paper.generated.request.pattern.sections[item.section]
@@ -254,16 +309,22 @@ function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
     const first=previous?.section!==item.section
     const objective=objectiveSection(groups[item.section])
     const compactTitle=first&&!objective&&headings.length===0&&section.groups.length===1
+    const mathFirst=math&&first&&section.groups.length===1&&headings.length===0
     if(first) {
       const title=sessionHeading(section.title,groups[item.section],useUrdu(paper))
-      append(node,el('h3',title+(compactTitle?' · '+labels.choice(group.attempt,group.count,group.marks):''),
+      if(math) append(node,mathHeading(mathSectionTitle(section.title,item.section+1,mathFirst?group:undefined),mathFirst?mathMarks(group):'',true))
+      else append(node,el('h3',title+(compactTitle?' · '+labels.choice(group.attempt,group.count,group.marks):''),
         'font-size:1.06em;margin:2px 0;border-bottom:1px solid #aaa;'))
-      if(section.instructions) append(node,paragraph(section.instructions))
+      if(section.instructions) append(node,math?mathHeading(section.instructions):paragraph(section.instructions))
     }
     if(first || previous.group!==item.group) {
       groupIndex=0
-      for(const heading of headings) append(node,el('p',groupHeading(heading,useUrdu(paper),group),'font-weight:700;margin:3px 0;color:inherit;'))
-      if(!objective&&!compactTitle&&!(headings.length&&group.attempt===group.count)) {
+      for(const heading of headings) {
+        if(math) append(node,heading.kind==='option'?mathHeading(heading.title,mathMarks(group)):mathHeading(groupHeading(heading,false)))
+        else append(node,el('p',groupHeading(heading,useUrdu(paper),group),'font-weight:700;margin:3px 0;color:inherit;'))
+      }
+      if(math&&!mathFirst&&!headings.length&&!objective) append(node,mathHeading(mathAttempt(group),mathMarks(group)))
+      if(!math&&!objective&&!compactTitle&&!(headings.length&&group.attempt===group.count)) {
         append(node,paragraph(labels.choice(group.attempt,group.count,group.marks)))
       }
     }
@@ -272,14 +333,17 @@ function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
     const edit=editingText(paper,set.label,item.number)
     const original=item.question.body[0]
     const blocks=edit&&original.format==='text'?[{...original,text:edit}]:item.question.body
-    append(body,...blocks.map(renderBlock))
+    if(math) mathBlocks(body,blocks)
+    else append(body,...blocks.map(renderBlock))
     if(item.question.options){
-      const fitsRow=item.question.options.every(option=>option.every(block=>block.format==='text'&&block.text.length<36))
+      const fitsRow=item.question.options.every(option=>option.length===1&&option.every(block=>
+        block.format==='text'?block.text.length<36:math&&inlineMath(block)))
       const options=el('div',undefined,'display:grid;grid-template-columns:repeat('+(fitsRow?4:2)+',minmax(0,1fr));gap:0 8px;')
       item.question.options.forEach((blocks,choice)=>{
         const row=el('div',undefined,'display:flex;gap:5px;align-items:flex-start')
         const value=el('div',undefined,'min-width:0;flex:1;text-align:'+(useUrdu(paper)?'right':'left'))
-        append(value,...blocks.map(renderBlock))
+        if(math) mathBlocks(value,blocks)
+        else append(value,...blocks.map(renderBlock))
         append(row,el('b',String.fromCharCode(65+choice)+'.'),value)
         append(options,row)
       })
@@ -308,11 +372,12 @@ function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
 }
 export async function layoutPages(host:HTMLElement,paper:PaperSnapshot,set:PaperSet,layout:Layout,keys:boolean) {
   const pages:HTMLElement[]=[]
+  const math=textbookMathLayout(paper)
   const make=()=>{
     const page=el('article',undefined,'position:relative;box-sizing:border-box;flex:none;width:794px;height:1123px;background:#fff;color:#171717;'+
       'font-family:'+ (useUrdu(paper)?'"Noto Nastaliq Urdu","Noto Sans Arabic",Arial':'Arial') +',sans-serif;overflow-wrap:anywhere;padding:'+
       (layout==='standard'?'34px':'27px')+';font-size:'+(layout==='standard'?'14px':'13px')+
-      ';line-height:'+(useUrdu(paper)?'1.9':'1.34')+';')
+      ';line-height:'+(useUrdu(paper)?'1.9':math&&layout!=='standard'?'1.19':'1.34')+';')
     page.className='assessment-sheet'
     page.dir=useUrdu(paper)?'rtl':'ltr'
     const body=el('div',undefined,'text-align:'+(useUrdu(paper)?'right':'left'))
@@ -330,7 +395,7 @@ export async function layoutPages(host:HTMLElement,paper:PaperSnapshot,set:Paper
   }
   await document.fonts.ready
   const blocks=entries(paper,set,keys)
-  const budget=layout==='standard'?1025:1044
+  const budget=layout==='standard'?1025:math?1056:1044
   if(layout==='two'){
     append(body,...blocks)
     if(body.getBoundingClientRect().height>500) throw new Error('This paper exceeds half an A4 sheet at a readable size. Choose compact A4.')
@@ -340,13 +405,15 @@ export async function layoutPages(host:HTMLElement,paper:PaperSnapshot,set:Paper
     append(copy,header(paper,keys),...entries(paper,set,keys))
     append(pages[0],copy)
   } else {
+    const separate=(!math||layout==='standard')&&separateObjective(paper)
     let split=false
     for(const node of blocks) {
-      if(!keys&&!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&node.dataset.questionType!=='mcq') {
+      if(!keys&&!split&&separate&&set.items[0]?.question.type==='mcq'&&node.dataset.questionType!=='mcq') {
         if(body.children.length>1) body=make()
         split=true
       }
       append(body,node)
+      if(math&&node.scrollWidth>node.clientWidth+1) throw new Error('A Mathematics question is too wide for A4 at a readable size.')
       if(body.getBoundingClientRect().height<=budget) continue
       node.remove()
       body=make()

@@ -1,3 +1,4 @@
+import { numberedLocator, textbookMathematics } from './mathematics-locations'
 import type { Catalogue, Coordinate, Question, Selection, Source, Syllabus } from './schema'
 
 type Scope=Selection['scope']
@@ -7,7 +8,12 @@ export function knownCoordinate(catalogue:Catalogue,ref:Coordinate) {
   const chapter=catalogue.chapters.find(item=>item.id===ref.chapter)
   if(!chapter) return false
   const fields=Object.entries(ref).filter(([,value])=>value!==undefined) as [keyof Coordinate,string][]
-  return fields.length===1 || chapter.detail.some(detail=>fields.every(([key,value])=>detail[key]===value))
+  const hasDetails=(wanted:typeof fields)=>chapter.detail.some(detail=>wanted.every(([key,value])=>detail[key]===value))
+  if(fields.length===1||hasDetails(fields)) return true
+  if(!textbookMathematics(catalogue)||!numberedLocator(ref)||(!ref.exercise&&ref.section!=='worked-examples')) return false
+  const location=fields.filter(([key])=>key==='chapter'||key==='exercise'||key==='section')
+  const topic=fields.filter(([key])=>key==='chapter'||key==='topic'||key==='subtopic')
+  return hasDetails(location)&&(topic.length===1||hasDetails(topic))
 }
 
 function matchesDocument(catalogue:Catalogue,source:Source,kind:Kind,edition:string,medium:Scope['medium']) {

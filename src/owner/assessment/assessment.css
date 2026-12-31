@@ -29,3 +29,13 @@
 }
 .assessment-question { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.45rem; }
 .assessment-question math { max-width:100%; }
+.math-wizard-nav {
+  position:sticky; inset-block-end:0; z-index:8; justify-content:space-between;
+  padding:.55rem .7rem; margin-block-start:auto; background:var(--surface,#fff);
+  border:1px solid var(--line,#dce2ec); border-radius:.75rem;
+}
+@media (max-width:760px) {
+  .math-wizard-nav { inset-block-end:calc(68px + env(safe-area-inset-bottom)); }
+}
+
+.math-wizard-error { flex-basis:100%; color:var(--danger,#9c1a1c); margin:0; max-block-size:6rem; overflow:auto; }

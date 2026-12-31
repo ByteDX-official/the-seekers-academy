@@ -6,7 +6,7 @@ import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, itemSubpart, layoutPages, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, useUrdu } from './render'
+import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, textbookMathLayout, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
 
@@ -50,12 +50,20 @@ function equation(block:Extract<Block,{format:'math'}>) {
 }
 export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,keys=false) {
   const two=layout==='two'
-  if(two) {
+  const math=textbookMathLayout(paper)
+  const pageStarts=new Set<number>()
+  if(two||math) {
     const host=document.createElement('div')
     host.setAttribute('aria-hidden','true')
     host.style.cssText='position:fixed;top:0;left:-10000px;width:794px;pointer-events:none'
     document.body.appendChild(host)
-    try {await layoutPages(host,paper,set,layout,keys)} finally {host.remove()}
+    try {
+      const pages=await layoutPages(host,paper,set,layout,keys)
+      if(math&&!two) for(const page of pages.slice(1)) {
+        const start=page.querySelector<HTMLElement>('[data-first-question]')?.dataset.firstQuestion
+        if(start) pageStarts.add(Number(start))
+      }
+    } finally {host.remove()}
   }
   const rtl=useUrdu(paper),labels=documentLabels(rtl)
   const files:Record<string,Uint8Array>={}
@@ -77,6 +85,33 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
   }
   const render=(block:Block,keep:boolean)=>block.format==='text'?block.text.split('\n').map(value=>para(value,block.lang==='ur',false,false,keep)).join(''):
     block.format==='math'?equation(block):picture(diagramCanvas(block),block.alt,900000,900000)
+  const boldLine=(title:string,marks='')=>'<w:p><w:pPr><w:keepNext/>'+
+    (marks?'<w:tabs><w:tab w:val="right" w:pos="10280"/></w:tabs>':'')+
+    '</w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">'+xml(title)+'</w:t>'+
+    (marks?'<w:tab/><w:t>'+xml(marks)+'</w:t>':'')+'</w:r></w:p>'
+  function mathContent(blocks:Block[],prefix:string,keep:boolean) {
+    let content='',runs=''
+    const text=(value:string)=>'<w:r><w:t xml:space="preserve">'+xml(value)+'</w:t></w:r>'
+    function flush() {
+      if(!runs) return
+      content+='<w:p>'+(keep?'<w:pPr><w:keepNext/></w:pPr>':'')+runs+'</w:p>'
+      runs=''
+    }
+    if(prefix) runs=text(prefix+' ')
+    for(const block of blocks) {
+      if(block.format==='math'&&inlineMath(block)) runs+=text(' ')+'<m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath>'
+      else if(block.format==='text') {
+        const [first,...lines]=block.text.split('\n')
+        runs+=text(first)
+        for(const line of lines) {flush();runs=text(line)}
+      } else {
+        flush()
+        content+=render(block,keep)
+      }
+    }
+    flush()
+    return content
+  }
   let brand=''
   if(paper.branding.logoUrl){
     const image=new Image()
@@ -93,7 +128,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     '<w:tblGrid><w:gridCol w:w="1850"/><w:gridCol w:w="6600"/><w:gridCol w:w="1850"/></w:tblGrid><w:tr>'+
     cell(1850,brand+para(paper.branding.name,false,true))+
     cell(6600,para(paper.meta.title+(keys?' · '+labels.key:''),rtl,true,true)+(!keys?para(coverage(paper),rtl,false,true):''))+
-    cell(1850,para(keys?'':headerDetails(paper,labels).join(' · '),rtl))+'</w:tr></w:tbl>'
+    cell(1850,math?'<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>'+xml(keys?'':headerDetails(paper,labels).join(' · '))+'</w:t></w:r></w:p>':
+      para(keys?'':headerDetails(paper,labels).join(' · '),rtl))+'</w:tr></w:tbl>'
   if(keys) body+=answerKey(set).map(item=>para(itemSubpart(item.number-1)+' '+item.answer)).join('')
   else {
     body+=para(paperFormat(paper)+(paper.meta.showStudentFields?'    ·    '+labels.student+' __________________________':''),rtl)
@@ -104,22 +140,28 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       const before=set.items[index-1]
       const section=paper.generated.request.pattern.sections[item.section]
       const {group,headings}=groups[item.section][item.group]
-      if(!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq') {
+      if(pageStarts.has(item.number)||(!math&&!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq')) {
         body+='<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>'
         split=true
       }
       const first=before?.section!==item.section
       const objective=objectiveSection(groups[item.section])
       const compactTitle=first&&!objective&&headings.length===0&&section.groups.length===1
+      const mathFirst=math&&first&&section.groups.length===1&&headings.length===0
       if(first){
         const title=sessionHeading(section.title,groups[item.section],rtl)
-        body+=para(title+(compactTitle?' · '+labels.choice(group.attempt,group.count,group.marks):''),rtl,true,false,true)
-        if(section.instructions) body+=para(section.instructions,rtl,false,false,true)
+        body+=math?boldLine(mathSectionTitle(section.title,item.section+1,mathFirst?group:undefined),mathFirst?mathMarks(group):''):
+          para(title+(compactTitle?' · '+labels.choice(group.attempt,group.count,group.marks):''),rtl,true,false,true)
+        if(section.instructions) body+=math?boldLine(section.instructions):para(section.instructions,rtl,false,false,true)
       }
       if(first||before.group!==item.group) {
         groupIndex=0
-        for(const heading of headings) body+=para(groupHeading(heading,rtl,group),rtl,true,false,true)
-        if(!objective&&!compactTitle&&!(headings.length&&group.attempt===group.count)) {
+        for(const heading of headings) {
+          body+=math?(heading.kind==='option'?boldLine(heading.title,mathMarks(group)):boldLine(groupHeading(heading,false))):
+            para(groupHeading(heading,rtl,group),rtl,true,false,true)
+        }
+        if(math&&!mathFirst&&!headings.length&&!objective) body+=boldLine(mathAttempt(group),mathMarks(group))
+        if(!math&&!objective&&!compactTitle&&!(headings.length&&group.attempt===group.count)) {
           body+=para(labels.choice(group.attempt,group.count,group.marks),rtl,false,false,true)
         }
       }
@@ -130,18 +172,22 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       const original=question.body[0]
       const blocks=edit&&original.format==='text'?[{...original,text:edit}]:question.body
       let content=''
-      if(blocks[0].format==='text'){
+      if(math) content+=mathContent(blocks,numbering,Boolean(options.length))
+      else if(blocks[0].format==='text'){
         const [first,...remaining]=blocks
         content+=render({...first,text:numbering+' '+first.text},Boolean(remaining.length||options.length))
         content+=remaining.map((block,index)=>render(block,index<remaining.length-1||options.length>0)).join('')
       } else {
         content+=para(numbering,rtl,true,false,true)+blocks.map(block=>render(block,true)).join('')
       }
-      if(options.length&&options.every(blocks=>blocks.length===1&&blocks[0].format==='text')){
-        const columns=options.every(option=>option[0].format==='text'&&option[0].text.length<36)?4:2
+      if(options.length&&(math||options.every(blocks=>blocks.length===1&&blocks[0].format==='text'))){
+        const columns=options.every(option=>option.length===1&&option.every(block=>
+          block.format==='text'?block.text.length<36:math&&inlineMath(block)))?4:2
         const width=Math.floor(9600/columns)
         const optionCell=(choice:number)=>{
-          const block=options[choice]?.[0]
+          const values=options[choice]
+          const block=values?.[0]
+          if(math) return cell(width,values?mathContent(values,'('+String.fromCharCode(65+choice)+')',false):'<w:p/>')
           return cell(width,para(block?.format==='text'?'\u2066'+String.fromCharCode(65+choice)+'.\u2069 '+block.text:'',
               block?.format==='text'&&block.lang==='ur',false,false,choice<options.length-columns))
         }
@@ -177,8 +223,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     '<w:sectPr><w:footerReference w:type="default" r:id="footer"/><w:pgSz w:w="11906" w:h="16838"/>'+
     '<w:pgMar w:top="'+margin+'" w:right="'+margin+'" w:bottom="'+margin+'" w:left="'+margin+'" w:header="300" w:footer="300" w:gutter="0"/></w:sectPr></w:body></w:document>')
   add('word/styles.xml','<w:styles xmlns:w="'+w+'"><w:docDefaults><w:rPrDefault><w:rPr>'+
-    '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Noto Nastaliq Urdu"/><w:sz w:val="22"/><w:szCs w:val="22"/>'+
-    '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="25" w:line="235" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>')
+    '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Noto Nastaliq Urdu"/><w:sz w:val="'+(math&&layout!=='standard'?20:22)+'"/><w:szCs w:val="22"/>'+
+    '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="'+(math?12:25)+'" w:line="'+(math?225:235)+'" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>')
   add('word/footer1.xml','<w:ftr xmlns:w="'+w+'"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr="PAGE"/></w:p></w:ftr>')
   add('word/_rels/document.xml.rels','<Relationships xmlns="'+relationships+'">'+rels.join('')+'</Relationships>')
   add('_rels/.rels','<Relationships xmlns="'+relationships+'"><Relationship Id="main" Type="'+office+'officeDocument" Target="word/document.xml"/></Relationships>')

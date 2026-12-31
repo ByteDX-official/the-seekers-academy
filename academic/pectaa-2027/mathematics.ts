@@ -42,11 +42,12 @@ const topicRefs=[...new Map(anchored.map(value=>[JSON.stringify(value),value])).
 export const mathematicsCatalogue=mathCatalogue([
   ...new Map([...topicRefs,...topicRefs.filter(value=>value.exercise).map(({chapter,topic,subtopic})=>({chapter,topic,...(subtopic?{subtopic}:{})}))]
     .map(value=>[JSON.stringify(value),value])).values(),
-  fullBookOnly,...exercises.flatMap(([unit,ids])=>[...ids.map(id=>'ex-'+id),'review-'+unit]
-    .filter(exercise=>!mathExclusions.some(row=>row.ref.chapter===unitRef(unit).chapter&&row.ref.exercise===exercise&&!row.ref.item))
-    .map(exercise=>({...unitRef(unit),exercise}))),
+  fullBookOnly,...exercises.flatMap(([unit,ids])=>[
+    {...unitRef(unit),section:'worked-examples'},
+    ...[...ids.map(id=>'ex-'+id),'review-'+unit].map(exercise=>({...unitRef(unit),exercise})),
+  ]),
 ])
-export const mathematicsSyllabus=syllabus1266(mathematicsCatalogue,topicRefs,
+export const mathematicsSyllabus=syllabus1266(mathematicsCatalogue,[...topicRefs,...topicRefs.map(({chapter,topic,subtopic})=>({chapter,topic,subtopic}))],
   mathExclusions.map(({ref})=>({ref,effect:'exclude',...(ref.exercise||ref.section==='worked-examples'?{referenceOnly:true as const}:{})})))
 export const mathematicsBoardPattern:Pattern={...mathPattern,kind:'board',title:'Mathematics · PECTAA pairing 1266 · 75 marks',
   official:{source:'pectaa-1266-mathematics-pairing',scope:scope2027(mathematicsCatalogue),revision:'1266'}}

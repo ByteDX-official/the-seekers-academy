@@ -112,7 +112,7 @@ function random(seed:string) {
 }
 
 function shuffleOptions(question:Question, next:()=>number):Question {
-  if(!question.options) return question
+  if(!question.options||question.textbookTask?.kind==='review-mcq') return question
   const options=question.options.map((body,index)=>({body,correct:index===question.answer}))
   for(let index=options.length-1;index>0;index--) {
     const other=Math.floor(next()*(index+1))
