@@ -87,7 +87,13 @@ assessment.get('/assessment/questions',async c=>{
       if(!privateMathReview(c)) sql+=publicBank
     }
     if(query.chapter){sql+=' AND chapter=?';values.push(query.chapter)}
-    if(query.q){sql+=" AND EXISTS(SELECT 1 FROM json_each(body,'$.body') part WHERE json_extract(part.value,'$.text') LIKE ? ESCAPE '\\')";values.push(like(query.q))}
+    if(query.q){
+      const structured=textbookMathematics(catalogue)&&privateMathReview(c)?
+        " OR EXISTS(SELECT 1 FROM json_each(part.value,'$.runs') run WHERE json_extract(run.value,'$.text') LIKE ? ESCAPE '\\')":''
+      sql+=" AND EXISTS(SELECT 1 FROM json_each(body,'$.body') part WHERE json_extract(part.value,'$.text') LIKE ? ESCAPE '\\'"+structured+')'
+      values.push(like(query.q))
+      if(structured) values.push(like(query.q))
+    }
     const rows=await db(c).all<QuestionRow>(sql+' ORDER BY id LIMIT ? OFFSET ?',...values,31-selected.length,ownOffset)
     selected.push(...rows.map(row=>JSON.parse(row.body) as Question))
   }

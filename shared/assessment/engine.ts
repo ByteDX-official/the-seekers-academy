@@ -60,7 +60,7 @@ export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:
     function uncertainRule(rule:Syllabus['rules'][number]) {
       if(rule.effect!=='exclude'||!overlaps(rule.ref,ref)||rule.referenceOnly&&originalTopic) return false
       const pages=rule.sourcePages
-      // A private facsimile without a topic label is held on any page touched by a topic exclusion.
+      // A private item without a topic label is held on any page touched by a topic exclusion.
       return !(localAnchor&&rule.ref.topic&&!ref.topic&&pages&&localPages.every(page=>page<pages[0]||page>pages[1]))
     }
     const uncertain=(!includes.length&&!localAnchor)||relevant.some(uncertainRule)
@@ -83,8 +83,9 @@ export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:
       (!catalogue||!hasAlignment(question)||!licensedQuestion(catalogue,question,request.scope))) return 'unverified'
     if(!request.syllabus) return 'eligible'
     if(!requested) return 'unverified'
-    const pages=question.textbookTask?.localReview&&requested.id==='pectaa-mathematics-10-em-ncp23-1266'?
-      question.body.flatMap(block=>block.format==='source-crop'?[block.page-2]:[]):[]
+    const local=question.textbookTask?.localReview
+    const pages=local&&requested.id==='pectaa-mathematics-10-em-ncp23-1266'?
+      (local.sourcePages??question.body.flatMap(block=>block.format==='source-crop'?[block.page]:[])).map(page=>page-2):[]
     const status=question.refs.map(ref=>ruleStatus(ref,question.type,question.provenance==='original',pages))
     return status.includes('excluded')?'excluded':status.includes('unverified')?'unverified':'eligible'
   }

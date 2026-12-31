@@ -39,6 +39,21 @@ describe('Mathematics English-medium textbook intake and selection',()=>{
     expect(mathExclusions).toHaveLength(207)
     expect(rules.rules.filter(rule=>rule.effect==='exclude').map(rule=>rule.ref)).toEqual(mathExclusions.map(row=>row.ref))
   })
+  it('requires real source pages for a private structured item and still applies topical and numbered exclusions',()=>{
+    const row=fixtures.find(item=>item.refs[0].chapter==='unit-1'&&item.textbookTask?.kind==='exercise')!
+    const source=question.parse({...row,reuse:'private',evidence:{source:row.evidence!.source,page:'Fictional page'},
+      refs:[{chapter:'unit-1',exercise:'ex-1-2',item:'q-1'}],body:[{format:'inline',runs:[
+        {format:'text',text:'Editable example '},
+        {format:'math',expression:{kind:'formula',tree:{kind:'accent',style:'vector',value:{kind:'token',value:'AB'}}}},
+      ]}],textbookTask:{...row.textbookTask!,localReview:{sourcePages:[11]}}})
+    expect(mathematicsSelectionItem(catalogue,source)).toBe(false)
+    expect(mathematicsSelectionItem(catalogue,source,true)).toBe(true)
+    expect(eligibility(source,board,rules,catalogue)).toBe('eligible')
+    const moved={...source,textbookTask:{...source.textbookTask!,localReview:{sourcePages:[13]}}}
+    expect(eligibility(moved,board,rules,catalogue)).toBe('unverified')
+    expect(question.safeParse({...moved,textbookTask:{...moved.textbookTask,localReview:{sourcePages:[]}}}).success).toBe(false)
+    expect(eligibility({...source,refs:[{chapter:'unit-1',exercise:'ex-1-3',item:'q-2'}]},board,rules,catalogue)).toBe('excluded')
+  })
 
   it('accepts exact edition-scoped rights evidence and rejects unapproved, wrong-file, theory and synthetic records',()=>{
     const q=fixtures.find(item=>item.textbookTask?.kind==='exercise')!

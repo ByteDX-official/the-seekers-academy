@@ -89,6 +89,9 @@ export function pairQuestions(paper:PaperSnapshot,first:PaperItem,next?:PaperIte
   const suitable=type==='short'||type==='grammar'||type==='long'&&paper.generated.request.pattern.kind==='board'
   return suitable&&[first,next].every(item=>{
     const [stem,...rest]=item.question.body
+    if(stem.format==='inline'&&textbookMathLayout(paper)) {
+      return !rest.length&&stem.runs.reduce((width,run)=>width+(run.format==='text'?run.text.length:inlineMath(run)?24:170),0)<115
+    }
     return stem.format==='text'&&stem.text.length<(textbookMathLayout(paper)?245:type==='long'?180:155)&&
       (!rest.length||(textbookMathLayout(paper)&&rest.length===1&&inlineMath(rest[0])))
   })
@@ -121,6 +124,7 @@ export function inlineMath(block:Block) {
       case 'row': return node.items.reduce((size,item)=>size+weight(item),0)
       case 'fraction': return 2+Math.max(weight(node.numerator),weight(node.denominator))
       case 'root': return 2+weight(node.value)+(node.degree?weight(node.degree):0)
+      case 'accent': return weight(node.value)
       case 'power':
       case 'subscript': return weight(node.base)+weight(node.index)
       case 'matrix':
@@ -169,6 +173,11 @@ function mathExpression(node:MathNode):MathMLElement {
       break
     case 'power':
     case 'subscript':element=mathNode(node.kind==='power'?'msup':'msub');append(element,mathExpression(node.base),mathExpression(node.index));break
+    case 'accent':
+      element=mathNode(node.style==='underline'?'munder':'mover')
+      element.setAttribute(node.style==='underline'?'accentunder':'accent','true')
+      append(element,mathExpression(node.value),mathNode('mo',({vector:'→',line:'↔',arc:'⏜',underline:'_',overline:'¯'})[node.style]))
+      break
   }
   return element
 }
@@ -235,6 +244,19 @@ export function renderBlock(block:Block) {
     node.lang=block.lang
     node.style.whiteSpace='pre-line'
     node.textContent=block.text
+  } else if(block.format==='inline') {
+    node.style.whiteSpace='pre-wrap'
+    for(const run of block.runs) append(node,run.format==='text'?document.createTextNode(run.text):expression(run,true))
+  } else if(block.format==='table') {
+    const table=el('table',undefined,'border-collapse:collapse;margin:2px 0')
+    const body=el('tbody')
+    for(const row of block.rows) {
+      const line=el('tr')
+      for(const value of row) append(line,el('td',value,'border:1px solid #444;text-align:center;padding:1px 5px'))
+      append(body,line)
+    }
+    append(table,body)
+    append(node,table)
   } else if(block.format==='math') {
     node.dir='ltr'
     append(node,expression(block))
@@ -304,6 +326,13 @@ function mathBlocks(target:HTMLElement,blocks:Block[]) {
     }
   }
 }
+export function compactMathChoice(block:Block) {
+  if(block.format==='text') return block.text.length<36
+  if(block.format==='inline') {
+    return block.runs.reduce((width,run)=>width+(run.format==='text'?run.text.length:inlineMath(run)?20:36),0)<36
+  }
+  return inlineMath(block)
+}
 function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
   if(keys) return answerKey(set).map(item=>el('div',itemSubpart(item.number-1)+' '+item.answer,'padding:3px 0'))
   const math=textbookMathLayout(paper)
@@ -349,7 +378,7 @@ function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
     else append(body,...blocks.map(renderBlock))
     if(item.question.options){
       const fitsRow=item.question.options.every(option=>option.length===1&&option.every(block=>
-        block.format==='text'?block.text.length<36:math&&inlineMath(block)))
+        math?compactMathChoice(block):block.format==='text'&&block.text.length<36))
       const options=el('div',undefined,'display:grid;grid-template-columns:repeat('+(fitsRow?4:2)+',minmax(0,1fr));gap:0 8px;')
       item.question.options.forEach((blocks,choice)=>{
         const row=el('div',undefined,'display:flex;gap:5px;align-items:flex-start')

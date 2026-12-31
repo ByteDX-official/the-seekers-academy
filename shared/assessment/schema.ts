@@ -10,13 +10,21 @@ export const difficulty=z.enum(['easy','medium','hard'])
 const plain=(size:number)=>z.string().trim().min(1).max(size)
 const day=z.iso.date()
 const position=z.number().min(0).max(100)
+const textbookPage=z.number().int().min(3).max(213)
 export const block=z.discriminatedUnion('format',[
   z.object({format:z.literal('text'),text:plain(2200),lang:z.enum(['en','ur']).default('en')}),
   z.object({format:z.literal('math'),expression:math}),
-  z.object({format:z.literal('source-crop'),alt:plain(160),page:z.number().int().min(3).max(213),
+  z.object({format:z.literal('inline'),runs:z.array(z.discriminatedUnion('format',[
+    z.object({format:z.literal('text'),text:z.string().min(1).max(650).regex(/^[^\r\n]+$/u)}),
+    z.object({format:z.literal('math'),expression:math}),
+  ])).min(1).max(48)}),
+  z.object({format:z.literal('table'),rows:z.array(z.array(plain(72)).min(2).max(12)).min(2).max(14)})
+    .refine(({rows})=>rows.every(row=>row.length===rows[0].length),'Source table rows require equal columns'),
+  z.object({format:z.literal('source-crop'),alt:plain(160),page:textbookPage,role:z.literal('diagram').optional(),
     width:z.number().int().min(2).max(1800),height:z.number().int().min(2).max(1800),
     png:z.string().max(65000).regex(/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/u)}).superRefine((value,ctx)=>{
-    const start=value.png.length>=32&&value.png.length%4===0?atob(value.png.slice(0,32)):''
+    const head=value.png.slice(0,32)
+    const start=value.png.length%4===0&&/^[A-Za-z0-9+/]{32}$/u.test(head)?atob(head):''
     const size=(offset:number)=>[0,1,2,3].reduce((result,index)=>result*256+start.charCodeAt(offset+index),0)
     if(start.slice(12,16)!=='IHDR'||size(16)!==value.width||size(20)!==value.height) {
       ctx.addIssue({code:'custom',message:'Source crop PNG dimensions do not match the reviewed fragment'})
@@ -84,15 +92,18 @@ export const question=z.object({
     kind:z.enum(['example','exercise','review-subjective','review-mcq','conceptual-mcq']),
     assessment:z.enum(['problem','theory']).optional(),
     placements:z.array(z.object({type:z.enum(['short','long']),marks:z.number().int().min(1).max(20)})).min(1).max(8).optional(),
-    localReview:z.object({printedOptions:z.literal(true).optional()}).optional(),
+    localReview:z.object({printedOptions:z.literal(true).optional(),sourcePages:z.array(textbookPage).min(1).max(8).optional()}).optional(),
   }).optional(),
 }).superRefine((item,ctx)=>{
   const local=item.textbookTask?.localReview
   const printedOptions=local?.printedOptions===true
-  const hasCrop=item.body.some(block=>block.format==='source-crop')
-  if(hasCrop!==Boolean(local)||item.options?.some(option=>option.some(block=>block.format==='source-crop'))||
+  const crops=item.body.filter(block=>block.format==='source-crop')
+  const hasStructured=[...item.body,...(item.options?.flat()??[])].some(block=>block.format==='inline'||block.format==='table')
+  const pages=local?.sourcePages
+  if((pages?printedOptions||crops.some(crop=>crop.role!=='diagram'||!pages.includes(crop.page)):
+    Boolean(crops.length)!==Boolean(local)||hasStructured)||item.options?.some(option=>option.some(block=>block.format==='source-crop'))||
     (local&&(item.catalogue!=='pectaa-mathematics-10-em-ncp23'||item.medium!=='en'||item.provenance!=='textbook'||item.reuse!=='private'))) {
-    ctx.addIssue({code:'custom',message:'Source crops belong to the private local Mathematics review bank'})
+    ctx.addIssue({code:'custom',message:'Structured textbook questions require private review pages and may rasterize diagrams only'})
   }
   if(item.textbookTask) {
     const objective=['review-mcq','conceptual-mcq'].includes(item.textbookTask.kind)

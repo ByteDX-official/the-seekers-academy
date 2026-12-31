@@ -6,6 +6,7 @@ export type MathNode=z.infer<typeof token>
   | {kind:'fraction';numerator:MathNode;denominator:MathNode}
   | {kind:'root';value:MathNode;degree?:MathNode}
   | {kind:'power'|'subscript';base:MathNode;index:MathNode}
+  | {kind:'accent';style:'overline'|'underline'|'vector'|'line'|'arc';value:MathNode}
   | {kind:'matrix'|'determinant';rows:MathNode[][]}
 
 function node(depth:number):z.ZodType<MathNode> {
@@ -16,6 +17,7 @@ function node(depth:number):z.ZodType<MathNode> {
     z.object({kind:z.literal('fraction'),numerator:child,denominator:child}),
     z.object({kind:z.literal('root'),value:child,degree:child.optional()}),
     z.object({kind:z.enum(['power','subscript']),base:child,index:child}),
+    z.object({kind:z.literal('accent'),style:z.enum(['overline','underline','vector','line','arc']),value:child}),
     z.object({kind:z.enum(['matrix','determinant']),rows:z.array(z.array(child).min(1).max(5)).min(1).max(5)})
       .refine(({rows,kind})=>rows.every(row=>row.length===(kind==='determinant'?rows.length:rows[0].length)),
         'Matrices require uniform rows and determinants must be square'),

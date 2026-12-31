@@ -3,14 +3,15 @@ import type { APIRequestContext } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { strFromU8, unzipSync } from 'fflate'
+import { eligibilityFor } from '../../shared/assessment/engine'
 import type { SavedPaper } from '../../shared/assessment/paper'
 import type { Pattern, Question } from '../../shared/assessment/schema'
 import { pkDate } from '../../shared/calendar'
 import { draftCatalogue, mathematicsDrafts } from '../../academic/pectaa-2027/math-drafts'
 import { mathPattern } from '../../academic/pectaa-2027/patterns'
-import { mathematicsCatalogue } from '../../academic/pectaa-2027/mathematics'
+import { mathematicsCatalogue, mathematicsSyllabus } from '../../academic/pectaa-2027/mathematics'
 import { englishCatalogue, scope2027, urduCatalogue } from '../../academic/pectaa-2027/textbooks'
 import { pectaaPatterns } from '../../worker/assessment/pectaa'
 import { mathFormattingFixtures } from '../math-textbook-fixtures'
@@ -55,9 +56,18 @@ test('private Mathematics source review generates and exports real-source papers
   const pathToBank=process.env.ACADEMY_PRIVATE_MATH_BANK
   test.skip(!pathToBank,'Private textbook source review requires a separate local dataset.')
   test.setTimeout(260_000)
-  setupFixtures()
+  execute(`INSERT OR IGNORE INTO users(id,role,name,language,created_at) VALUES('assessment-fixture-owner','owner','Fictional Owner','en',0);
+    INSERT OR IGNORE INTO subjects(id,class_id,name,weight) VALUES('demo-math','grade-10','Mathematics',2);
+    UPDATE classes SET listed=1 WHERE id='grade-10'; UPDATE academy_settings SET configured=1 WHERE id=1`)
   await context.addCookies([session("role='owner'",'private-math-review')])
   const {questions}=JSON.parse(readFileSync(pathToBank!,'utf8')) as {questions:Question[]}
+  const structured=questions.some(item=>item.textbookTask?.localReview?.sourcePages)
+  if(structured) {
+    const review=questions.filter(item=>item.textbookTask?.kind==='review-mcq')
+    expect(review).toHaveLength(120)
+    expect(review.every(item=>item.options?.length===4&&item.answer!==undefined)).toBe(true)
+    expect(questions.every(item=>item.body.every(block=>block.format!=='source-crop'||block.role==='diagram'))).toBe(true)
+  }
   const output=process.env.ACADEMY_ASSESSMENT_ARTIFACTS!
   const request=page.request
   let batch:Question[]=[],size=0
@@ -96,14 +106,22 @@ test('private Mathematics source review generates and exports real-source papers
   }
   const saved=[] as SavedPaper[]
   for(const marks of [25,30,75] as const) saved.push(await paper(marks))
+  for(const {snapshot:{generated}} of saved) {
+    const check=eligibilityFor(generated.request,mathematicsSyllabus,mathematicsCatalogue)
+    expect(generated.sets[0].items.every(item=>check(item.question)==='eligible')).toBe(true)
+  }
   const items=saved[2].snapshot.generated.sets[0].items
   expect(items).toHaveLength(52)
-  expect([12,13]).toContain(items.filter(item=>item.question.textbookTask?.kind==='review-mcq').length)
+  const reviewCount=items.filter(item=>item.question.textbookTask?.kind==='review-mcq').length
+  if(structured) expect(reviewCount).toBe(13)
+  else expect([12,13]).toContain(reviewCount)
   const first=saved[0]
   const original=first.snapshot.generated.sets[0].items[0]
   const {questions:alternatives}=await write<{questions:Question[]}>(request,'replacements',{paper:first.id,slot:1},200)
   expect(alternatives.length).toBeGreaterThan(0)
   expect(alternatives.every(item=>item.equivalent!==original.question.equivalent)).toBe(true)
+  const checkAlternative=eligibilityFor(first.snapshot.generated.request,mathematicsSyllabus,mathematicsCatalogue)
+  expect(alternatives.every(item=>checkAlternative(item)==='eligible')).toBe(true)
   const locked=Object.fromEntries(first.snapshot.generated.sets[0].items.slice(1).map(item=>[item.number,item.question.id]))
   const {meta,generated}=first.snapshot
   const replaced=await write<SavedPaper>(request,'generate',{meta,previous:{id:first.id,revision:first.revision},
@@ -119,12 +137,23 @@ test('private Mathematics source review generates and exports real-source papers
   await page.goto('/portal/assessment')
   await page.getByRole('button',{name:'Saved papers',exact:true}).click()
   for(const [index,marks] of [25,30,75].entries()) {
+    const paper=index===0?automatic:saved[index]
+    if(structured) writeFileSync(output+'/private-math-'+marks+'.json',JSON.stringify(paper.snapshot),{mode:0o600})
     await page.locator('.assessment-history').filter({hasText:saved[index].snapshot.meta.title}).getByRole('button',{name:'Open paper'}).click()
     await expect(page.getByText(/^A4 pages/u)).toBeVisible()
     for(const [button,extension] of [['Download PDF','pdf'],['Download DOCX','docx']]) {
       const download=page.waitForEvent('download',{timeout:45_000})
       await page.getByRole('button',{name:button,exact:true}).click()
       await (await download).saveAs(output+'/private-math-'+marks+'.'+extension)
+    }
+    if(structured) {
+      const word=unzipSync(new Uint8Array(readFileSync(output+'/private-math-'+marks+'.docx')))
+      const document=strFromU8(word['word/document.xml'])
+      expect(/<m:oMath>/u.test(document)).toBe(true)
+      expect(document).not.toContain('<w:br w:type="page"/>')
+      const diagramCount=paper.snapshot.generated.sets[0].items.flatMap(item=>item.question.body)
+        .filter(block=>block.format==='source-crop'||block.format==='diagram').length
+      expect(Object.keys(word).filter(name=>name.startsWith('word/media/'))).toHaveLength(diagramCount+1)
     }
   }
 })

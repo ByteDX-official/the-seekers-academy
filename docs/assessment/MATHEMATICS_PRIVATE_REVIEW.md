@@ -1,5 +1,7 @@
 # Private Grade 10 Mathematics review
 
+See the [structured review report](MATHEMATICS_STRUCTURED_REVIEW.md) for current coverage, the candidate ledger, and the editable export results. The figures below describe the earlier facsimile pass.
+
 The isolated bank contains 241 records, including 27 solved-example prompts, 41 exercise items, 51 review subjective items, 120 review MCQs and two original internal conceptual MCQs. Notice 1266 admits 211 of these records, excludes five by coordinate and holds 25 pending tighter mapping. The public importer still requires publisher reuse evidence for textbook content.
 
 The 248-page English-medium Experimental Edition and its existing OCR index supplied the source. Outline geometry identified all 43 exercises and all 12 reviews. Targeted badge and direction reads supplied missing locations. The private chapter packets preserve the vector source around every exercise and review. Ambiguous item boundaries remain in the private index for individual review.

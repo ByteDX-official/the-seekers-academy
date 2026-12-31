@@ -6,7 +6,7 @@ import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, sourceCropSize, textbookMathLayout, useUrdu } from './render'
+import { compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, sourceCropSize, textbookMathLayout, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
 
@@ -25,6 +25,7 @@ const para=(value:string,rtl=false,bold=false,center=false,keep=false)=>'<w:p><w
   '</w:pPr><w:r><w:rPr>'+(rtl?'<w:rtl/><w:lang w:bidi="ur-PK"/>':'')+(bold?'<w:b/><w:bCs/>':'')+
   '</w:rPr><w:t xml:space="preserve">'+xml(value)+'</w:t></w:r></w:p>'
 const mathRun=(value:string)=>'<m:r><m:t>'+xml(value)+'</m:t></m:r>'
+const wordText=(value:string)=>'<w:r><w:t xml:space="preserve">'+xml(value)+'</w:t></w:r>'
 function omml(node:MathNode):string {
   switch(node.kind) {
     case 'token': return mathRun(node.value)
@@ -37,6 +38,12 @@ function omml(node:MathNode):string {
       const [tag,part]=node.kind==='power'?['sSup','sup']:['sSub','sub']
       return '<m:'+tag+'><m:e>'+omml(node.base)+'</m:e><m:'+part+'>'+omml(node.index)+'</m:'+part+'></m:'+tag+'>'
     }
+    case 'accent': {
+      if(node.style==='overline'||node.style==='underline') return '<m:bar><m:barPr><m:pos m:val="'+
+        (node.style==='underline'?'bot':'top')+'"/></m:barPr><m:e>'+omml(node.value)+'</m:e></m:bar>'
+      const mark={vector:'⃗',line:'⃡',arc:'⏜'}[node.style]
+      return '<m:acc><m:accPr><m:chr m:val="'+mark+'"/></m:accPr><m:e>'+omml(node.value)+'</m:e></m:acc>'
+    }
     case 'matrix':
     case 'determinant': {
       const [open,close]=node.kind==='determinant'?['|','|']:['[',']']
@@ -48,11 +55,16 @@ function omml(node:MathNode):string {
 function equation(block:Extract<Block,{format:'math'}>) {
   return '<w:p><w:pPr><w:keepNext/></w:pPr><m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath></w:p>'
 }
+function inlineContent(block:Extract<Block,{format:'inline'}>) {
+  return block.runs.map(run=>run.format==='text'?wordText(run.text):'<m:oMath>'+omml(expressionTree(run.expression))+'</m:oMath>').join('')
+}
 export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,keys=false) {
   const two=layout==='two'
   const math=textbookMathLayout(paper)
+  // Editable equations have different line metrics in Word and the browser.
+  const naturalPagination=math&&layout==='compact'&&set.items.some(item=>item.question.textbookTask?.localReview?.sourcePages)
   const pageStarts=new Set<number>()
-  if(two||math) {
+  if(two||math&&!naturalPagination) {
     const host=document.createElement('div')
     host.setAttribute('aria-hidden','true')
     host.style.cssText='position:fixed;top:0;left:-10000px;width:794px;pointer-events:none'
@@ -90,6 +102,13 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       return picture(block.png,block.alt,Math.round(size.width*9525),Math.round(size.height*9525),false,prefix)
     }
     if(block.format==='text') return block.text.split('\n').map(value=>para(value,block.lang==='ur',false,false,keep)).join('')
+    if(block.format==='inline') return '<w:p>'+inlineContent(block)+'</w:p>'
+    if(block.format==='table') {
+      const borders=['top','left','bottom','right','insideH','insideV'].map(edge=>'<w:'+edge+' w:val="single" w:sz="5"/>').join('')
+      return '<w:tbl><w:tblPr><w:tblW w:w="9600" w:type="dxa"/><w:tblBorders>'+borders+'</w:tblBorders></w:tblPr>'+
+        block.rows.map(row=>'<w:tr><w:trPr><w:cantSplit/></w:trPr>'+row.map(value=>
+          '<w:tc>'+para(value,false,false,true)+'</w:tc>').join('')+'</w:tr>').join('')+'</w:tbl>'
+    }
     return block.format==='math'?equation(block):picture(diagramCanvas(block),block.alt,900000,900000)
   }
   const boldLine=(title:string,marks='')=>'<w:p><w:pPr><w:keepNext/>'+
@@ -98,19 +117,22 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     (marks?'<w:tab/><w:t>'+xml(marks)+'</w:t>':'')+'</w:r></w:p>'
   function mathContent(blocks:Block[],prefix:string,keep:boolean) {
     let content='',runs=''
-    const text=(value:string)=>'<w:r><w:t xml:space="preserve">'+xml(value)+'</w:t></w:r>'
     function flush() {
       if(!runs) return
       content+='<w:p>'+(keep?'<w:pPr><w:keepNext/></w:pPr>':'')+runs+'</w:p>'
       runs=''
     }
-    if(prefix&&blocks[0]?.format!=='source-crop') runs=text(prefix+' ')
+    if(prefix&&blocks[0]?.format!=='source-crop') runs=wordText(prefix+' ')
     for(const block of blocks) {
-      if(block.format==='math'&&inlineMath(block)) runs+=text(' ')+'<m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath>'
+      if(block.format==='inline') {
+        runs+=inlineContent(block)
+        flush()
+      }
+      else if(block.format==='math'&&inlineMath(block)) runs+=wordText(' ')+'<m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath>'
       else if(block.format==='text') {
         const [first,...lines]=block.text.split('\n')
-        runs+=text(first)
-        for(const line of lines) {flush();runs=text(line)}
+        runs+=wordText(first)
+        for(const line of lines) {flush();runs=wordText(line)}
       } else {
         flush()
         content+=render(block,keep,block===blocks[0]&&block.format==='source-crop'?prefix:'')
@@ -189,7 +211,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       }
       if(options.length&&(math||options.every(blocks=>blocks.length===1&&blocks[0].format==='text'))){
         const columns=options.every(option=>option.length===1&&option.every(block=>
-          block.format==='text'?block.text.length<36:math&&inlineMath(block)))?4:2
+          math?compactMathChoice(block):block.format==='text'&&block.text.length<36))?4:2
         const width=Math.floor(9600/columns)
         const optionCell=(choice:number)=>{
           const values=options[choice]
