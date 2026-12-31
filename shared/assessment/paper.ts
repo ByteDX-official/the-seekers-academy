@@ -9,5 +9,6 @@ export interface PaperSnapshot {
   subjectName:string
   generated:GeneratedPaper
   edits?:Record<string,string>
+  privateMathReview?:true
 }
 export interface SavedPaper { id:string; revision:number; state:'draft'|'final'; snapshot:PaperSnapshot }

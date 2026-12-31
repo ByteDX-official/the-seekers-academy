@@ -3,7 +3,9 @@ import { mathematicsCatalogue, mathematicsSyllabus, mathematicsBoardPattern } fr
 import { eligibility, generate } from '../shared/assessment/engine'
 import { licensedQuestion } from '../shared/assessment/provenance'
 import { mathematicsMix, mathematicsSelectionItem, questionPlacements } from '../shared/assessment/textbook-math'
+import { question } from '../shared/assessment/schema'
 import type { Question, Selection } from '../shared/assessment/schema'
+import { mathExclusions } from '../academic/pectaa-2027/exclusions'
 import { mathFormattingFixtures } from './math-textbook-fixtures'
 
 const catalogue=mathematicsCatalogue
@@ -19,6 +21,25 @@ function pool(questions:Question[]) {
 }
 
 describe('Mathematics English-medium textbook intake and selection',()=>{
+  it('keeps facsimiles private and holds unlabelled fragments on omitted topic pages',()=>{
+    const row=fixtures.find(item=>item.refs[0].chapter==='unit-1'&&item.textbookTask?.kind==='exercise')!
+    const crop={format:'source-crop' as const,alt:'Fictional test fragment',page:11,width:2,height:2,
+      png:'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGP8z8DEwAAABQ0BA7hKXG8AAAAASUVORK5CYII='}
+    const source=question.parse({...row,body:[crop],reuse:'private',evidence:{source:row.evidence!.source,page:'Fictional crop'},
+      refs:[{chapter:'unit-1',exercise:'ex-1-2',item:'q-1'}],textbookTask:{...row.textbookTask!,localReview:{}}})
+    expect(mathematicsSelectionItem(catalogue,source)).toBe(false)
+    expect(mathematicsSelectionItem(catalogue,source,true)).toBe(true)
+    expect(eligibility(source,board,rules,catalogue)).toBe('eligible')
+    expect(eligibility({...source,body:[{...crop,page:13}]},board,rules,catalogue)).toBe('unverified')
+    expect(eligibility({...source,refs:[{chapter:'unit-1',exercise:'ex-1-3',item:'q-2'}]},board,rules,catalogue)).toBe('excluded')
+    expect(question.safeParse({...source,body:[{...crop,width:3}]}).success).toBe(false)
+  })
+
+  it('retains every recorded Notice 1266 exclusion',()=>{
+    expect(mathExclusions).toHaveLength(207)
+    expect(rules.rules.filter(rule=>rule.effect==='exclude').map(rule=>rule.ref)).toEqual(mathExclusions.map(row=>row.ref))
+  })
+
   it('accepts exact edition-scoped rights evidence and rejects unapproved, wrong-file, theory and synthetic records',()=>{
     const q=fixtures.find(item=>item.textbookTask?.kind==='exercise')!
     expect(mathematicsSelectionItem(catalogue,q)).toBe(true)

@@ -16,6 +16,12 @@ import { englishPattern, urduPattern } from '../../academic/pectaa-2027/patterns
 import { pectaaCatalogues, pectaaPatterns, pectaaQuestions, pectaaSyllabuses } from './pectaa'
 
 const institution='academy'
+function privateMathReview(c:Ctx) {
+  const {APP_ENV,APP_ORIGIN,PRIVATE_MATH_REVIEW}=c.env
+  return APP_ENV==='development'&&PRIVATE_MATH_REVIEW==='true'&&
+    /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/u.test(APP_ORIGIN)&&new URL(c.req.url).origin===APP_ORIGIN
+}
+const publicBank=" AND json_extract(body,'$.textbookTask.localReview') IS NULL"
 export const assessment=new Hono<AppContext>()
 assessment.use('/assessment/*',async(c,next)=>{requireRole(c,'owner');await next()})
 type Resource='catalogue'|'syllabus'|'pattern'
@@ -76,14 +82,17 @@ assessment.get('/assessment/questions',async c=>{
     const values=[institution,query.catalogue,query.medium]
     let sql='SELECT body FROM assessment_questions WHERE institution=? AND catalogue=? AND medium=? AND active=1'
     if(query.type){sql+=' AND type=?';values.push(query.type)}
-    if(textbookMathematics(catalogue)) sql+=" AND json_extract(body,'$.textbookTask.kind') IS NOT NULL"
+    if(textbookMathematics(catalogue)) {
+      sql+=" AND json_extract(body,'$.textbookTask.kind') IS NOT NULL"
+      if(!privateMathReview(c)) sql+=publicBank
+    }
     if(query.chapter){sql+=' AND chapter=?';values.push(query.chapter)}
     if(query.q){sql+=" AND EXISTS(SELECT 1 FROM json_each(body,'$.body') part WHERE json_extract(part.value,'$.text') LIKE ? ESCAPE '\\')";values.push(like(query.q))}
     const rows=await db(c).all<QuestionRow>(sql+' ORDER BY id LIMIT ? OFFSET ?',...values,31-selected.length,ownOffset)
     selected.push(...rows.map(row=>JSON.parse(row.body) as Question))
   }
   const questions=selected.slice(0,30)
-  return c.json({questions:textbookMathematics(catalogue)?questions.filter(item=>mathematicsSelectionItem(catalogue,item)):questions,
+  return c.json({questions:textbookMathematics(catalogue)?questions.filter(item=>mathematicsSelectionItem(catalogue,item,privateMathReview(c))):questions,
     next:selected.length>30?query.offset+30:null})
 })
 function requiresCurrentSyllabus(catalogue:Catalogue,scope:Selection['scope']) {
@@ -185,7 +194,7 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
       practiceCatalogues.some(value=>value.subject+'-'===item.id.slice(0,value.subject.length+1))) {
       fail(422,'Question namespace is reserved')
     }
-    if(textbookMathematics(cat)&&!mathematicsSelectionItem(cat,item)) {
+    if(textbookMathematics(cat)&&!mathematicsSelectionItem(cat,item,privateMathReview(c))) {
       fail(422,'The current Mathematics edition requires a reviewed textbook coordinate and verified publisher reuse evidence, or a reviewed textbook-based conceptual MCQ.')
     }
     if(item.evidence&&!licensedQuestion(cat,item)) fail(422,'Question lacks authorized source evidence')
@@ -324,13 +333,19 @@ function candidateQuery(c:Ctx,request:Selection) {
   return db(c).stmt(`SELECT body FROM assessment_questions
     WHERE institution=? AND catalogue=? AND medium=? AND active=1
     AND type IN (SELECT value FROM json_each(?)) AND chapter IN (SELECT value FROM json_each(?))
-    ${isMath?"AND json_extract(body,'$.textbookTask.kind') IS NOT NULL":''} ORDER BY id LIMIT 1001`,
+    ${isMath?"AND json_extract(body,'$.textbookTask.kind') IS NOT NULL":''}
+    ${isMath&&!privateMathReview(c)?publicBank:''} ORDER BY id LIMIT 1001`,
     institution,request.scope.catalogue,request.scope.medium,JSON.stringify(allowedTypes),JSON.stringify(chapters))
 }
-function candidatePool(request:Selection,catalogue:Catalogue,rows:QuestionRow[]) {
+function candidatePool(c:Ctx,request:Selection,catalogue:Catalogue,rows:QuestionRow[]) {
   if(rows.length>1000) fail(422,'The selected imported pool exceeds 1,000 candidates. Narrow chapter or question type coverage.')
   const imported=rows.map(row=>JSON.parse(row.body) as Question)
-  if(textbookMathematics(catalogue)) return imported.filter(item=>mathematicsSelectionItem(catalogue,item)).flatMap(item=>{
+  if(!textbookMathematics(catalogue)) {
+    const bank=original(request.scope.catalogue,request.scope.medium)
+    return imported.length?[...bank,...imported]:bank
+  }
+  const allowPrivate=privateMathReview(c)
+  return imported.filter(item=>mathematicsSelectionItem(catalogue,item,allowPrivate)).flatMap(item=>{
     const task=item.textbookTask!
     const skill=task.kind==='review-mcq'?'math-review':task.kind==='conceptual-mcq'?'math-conceptual':undefined
     return questionPlacements({...item,
@@ -338,11 +353,9 @@ function candidatePool(request:Selection,catalogue:Catalogue,rows:QuestionRow[])
       skills:skill?[...new Set([...(item.skills??[]),skill])]:item.skills,
     })
   })
-  const bank=original(request.scope.catalogue,request.scope.medium)
-  return imported.length?[...bank,...imported]:bank
 }
 async function candidates(c:Ctx,request:Selection,catalogue:Catalogue) {
-  return candidatePool(request,catalogue,(await candidateQuery(c,request).all<QuestionRow>()).results)
+  return candidatePool(c,request,catalogue,(await candidateQuery(c,request).all<QuestionRow>()).results)
 }
 const replacementInput=z.object({paper:key,slot:z.number().int().min(1).max(100),
   ref:z.object({chapter:slug,exercise:slug.optional(),section:slug.optional(),item:slug.optional(),part:slug.optional()}).optional(),
@@ -390,12 +403,15 @@ const paperRow=(row:{id:string;revision:number;state:'draft'|'final';snapshot:st
 async function loadPaper(c:Ctx,id:string) {
   const row=await db(c).one<Parameters<typeof paperRow>[0]>('SELECT id,revision,state,snapshot FROM assessment_papers WHERE institution=? AND id=?',institution,id)
   if(!row) return fail(404,'Assessment paper unavailable')
-  return paperRow(row)
+  const paper=paperRow(row)
+  if(paper.snapshot.privateMathReview&&!privateMathReview(c)) return fail(404,'Assessment paper unavailable')
+  return paper
 }
 assessment.get('/assessment/papers',async c=>{
   const offset=z.coerce.number().int().min(0).max(10000).parse(c.req.query('offset')??0)
   const rows=await db(c).all(`SELECT id,title,state,revision,updated_at FROM assessment_papers
-    WHERE institution=? ORDER BY updated_at DESC,id LIMIT 31 OFFSET ?`,institution,offset)
+    WHERE institution=? ${privateMathReview(c)?'':"AND json_extract(snapshot,'$.privateMathReview') IS NULL"}
+    ORDER BY updated_at DESC,id LIMIT 31 OFFSET ?`,institution,offset)
   return c.json({papers:rows.slice(0,30),next:rows.length>30?offset+30:null})
 })
 assessment.get('/assessment/papers/:id',async c=>c.json(await loadPaper(c,key.parse(c.req.param('id')))))
@@ -403,7 +419,8 @@ const version=z.object({id:key,revision:z.number().int().positive()})
 async function savePaper(c:Ctx,snapshot:PaperSnapshot,previous?:z.infer<typeof version>,final=false) {
   const id=previous?.id??uid(),at=now()
   const data=JSON.stringify(snapshot)
-  if(new TextEncoder().encode(data).byteLength>425000) fail(413,'Paper is too large to save. Reduce the number of questions or sets.')
+  const local=snapshot.privateMathReview&&privateMathReview(c)
+  if(new TextEncoder().encode(data).byteLength>(local?1750000:425000)) fail(413,'Paper is too large to save. Reduce the number of questions or sets.')
   const database=db(c),state=final?'final':'draft'
   if(previous) {
     const result=await database.run(`UPDATE assessment_papers SET revision=revision+1,state=?,title=?,catalogue=?,medium=?,snapshot=?,updated_at=?
@@ -457,7 +474,7 @@ assessment.post('/assessment/generate',async c=>{
     /^(?:english|انگریزی)$/u.test(subject)?'english':/^(?:urdu|اردو)$/u.test(subject)?'urdu':null
   if(knownSubject&&knownSubject!==cat.subject) fail(422,'The curriculum subject does not match this Academy subject')
   const {request,rules:syllabus}=await applicableRequest(c,input,cat,rows[2]?.results as QuestionRow[]|undefined)
-  let bank=candidatePool(request,cat,rows[1].results as QuestionRow[])
+  let bank=candidatePool(c,request,cat,rows[1].results as QuestionRow[])
   if(data.replacementSlot!==undefined) {
     const before=previous?.snapshot.generated.sets
     const target=before?.[0]?.items.find(item=>item.number===data.replacementSlot)
@@ -482,7 +499,9 @@ assessment.post('/assessment/generate',async c=>{
         }
       }
     }
+    const privateReview=generated.sets.some(set=>set.items.some(item=>item.question.textbookTask?.localReview))
     return savedResponse(c,await savePaper(c,{schemaVersion:1,meta:data.meta,...association,
+      ...(privateReview?{privateMathReview:true}:{}),
       branding:{name:'The Seeker’s Academy',logoUrl:'/assets/branding/academy-mark.webp'},generated,edits},data.previous),201)
   } catch(error) {
     if(error instanceof GenerationError) return fail(422,error.message)

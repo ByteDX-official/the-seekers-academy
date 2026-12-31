@@ -15,6 +15,7 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string
   VAPID_PRIVATE_KEY?: string
   PUSH_ENABLED?: string
+  PRIVATE_MATH_REVIEW?: 'true'
 }
 export type Session = Account & { sessionId: string; reauthAt: number | null; idleUntil: number; expiresAt: number }
 export type AppContext = { Bindings: Env; Variables: { session: Session; installation: string | undefined } }

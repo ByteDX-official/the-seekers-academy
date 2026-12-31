@@ -6,7 +6,7 @@ import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, textbookMathLayout, useUrdu } from './render'
+import { coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, sourceCropSize, textbookMathLayout, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
 
@@ -71,20 +71,27 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
   const rels=['<Relationship Id="styles" Type="'+office+'styles" Target="styles.xml"/>',
     '<Relationship Id="footer" Type="'+office+'footer" Target="footer1.xml"/>']
   let pictures=0
-  const picture=(canvas:HTMLCanvasElement,alt:string,width:number,height:number,center=false)=>{
+  const picture=(image:HTMLCanvasElement|string,alt:string,width:number,height:number,center=false,prefix='')=>{
     const index=++pictures
-    const base64=canvas.toDataURL('image/png').split(',')[1]
+    const base64=typeof image==='string'?image:image.toDataURL('image/png').split(',')[1]
     files['word/media/picture'+index+'.png']=Uint8Array.from(atob(base64),character=>character.charCodeAt(0))
     rels.push('<Relationship Id="pic'+index+'" Type="'+office+'image" Target="media/picture'+index+'.png"/>')
-    return '<w:p><w:pPr><w:keepNext/>'+(center?'<w:jc w:val="center"/>':'')+'</w:pPr><w:r><w:drawing><wp:inline><wp:extent cx="'+width+'" cy="'+height+'"/>'+
+    return '<w:p><w:pPr><w:keepNext/>'+(center?'<w:jc w:val="center"/>':'')+'</w:pPr>'+
+      (prefix?'<w:r><w:t xml:space="preserve">'+xml(prefix+' ')+'</w:t></w:r>':'')+'<w:r><w:drawing><wp:inline><wp:extent cx="'+width+'" cy="'+height+'"/>'+
       '<wp:docPr id="'+index+'" name="Image '+index+'" descr="'+xml(alt)+'"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'+
       '<pic:pic><pic:nvPicPr><pic:cNvPr id="'+index+'" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr>'+
       '<pic:blipFill><a:blip r:embed="pic'+index+'"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'+
       '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+width+'" cy="'+height+'"/></a:xfrm>'+
       '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'
   }
-  const render=(block:Block,keep:boolean)=>block.format==='text'?block.text.split('\n').map(value=>para(value,block.lang==='ur',false,false,keep)).join(''):
-    block.format==='math'?equation(block):picture(diagramCanvas(block),block.alt,900000,900000)
+  const render=(block:Block,keep:boolean,prefix='')=>{
+    if(block.format==='source-crop') {
+      const size=sourceCropSize(block)
+      return picture(block.png,block.alt,Math.round(size.width*9525),Math.round(size.height*9525),false,prefix)
+    }
+    if(block.format==='text') return block.text.split('\n').map(value=>para(value,block.lang==='ur',false,false,keep)).join('')
+    return block.format==='math'?equation(block):picture(diagramCanvas(block),block.alt,900000,900000)
+  }
   const boldLine=(title:string,marks='')=>'<w:p><w:pPr><w:keepNext/>'+
     (marks?'<w:tabs><w:tab w:val="right" w:pos="10280"/></w:tabs>':'')+
     '</w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">'+xml(title)+'</w:t>'+
@@ -97,7 +104,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       content+='<w:p>'+(keep?'<w:pPr><w:keepNext/></w:pPr>':'')+runs+'</w:p>'
       runs=''
     }
-    if(prefix) runs=text(prefix+' ')
+    if(prefix&&blocks[0]?.format!=='source-crop') runs=text(prefix+' ')
     for(const block of blocks) {
       if(block.format==='math'&&inlineMath(block)) runs+=text(' ')+'<m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath>'
       else if(block.format==='text') {
@@ -106,7 +113,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
         for(const line of lines) {flush();runs=text(line)}
       } else {
         flush()
-        content+=render(block,keep)
+        content+=render(block,keep,block===blocks[0]&&block.format==='source-crop'?prefix:'')
       }
     }
     flush()

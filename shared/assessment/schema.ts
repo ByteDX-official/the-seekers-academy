@@ -13,6 +13,15 @@ const position=z.number().min(0).max(100)
 export const block=z.discriminatedUnion('format',[
   z.object({format:z.literal('text'),text:plain(2200),lang:z.enum(['en','ur']).default('en')}),
   z.object({format:z.literal('math'),expression:math}),
+  z.object({format:z.literal('source-crop'),alt:plain(160),page:z.number().int().min(3).max(213),
+    width:z.number().int().min(2).max(1800),height:z.number().int().min(2).max(1800),
+    png:z.string().max(65000).regex(/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/u)}).superRefine((value,ctx)=>{
+    const start=value.png.length>=32&&value.png.length%4===0?atob(value.png.slice(0,32)):''
+    const size=(offset:number)=>[0,1,2,3].reduce((result,index)=>result*256+start.charCodeAt(offset+index),0)
+    if(start.slice(12,16)!=='IHDR'||size(16)!==value.width||size(20)!==value.height) {
+      ctx.addIssue({code:'custom',message:'Source crop PNG dimensions do not match the reviewed fragment'})
+    }
+  }),
   z.object({format:z.literal('diagram'),alt:plain(160),
     lines:z.array(z.tuple([position,position,position,position])).max(24).default([]),
     circles:z.array(z.object({x:position,y:position,r:position.positive()}).refine(
@@ -75,21 +84,30 @@ export const question=z.object({
     kind:z.enum(['example','exercise','review-subjective','review-mcq','conceptual-mcq']),
     assessment:z.enum(['problem','theory']).optional(),
     placements:z.array(z.object({type:z.enum(['short','long']),marks:z.number().int().min(1).max(20)})).min(1).max(8).optional(),
+    localReview:z.object({printedOptions:z.literal(true).optional()}).optional(),
   }).optional(),
 }).superRefine((item,ctx)=>{
+  const local=item.textbookTask?.localReview
+  const printedOptions=local?.printedOptions===true
+  const hasCrop=item.body.some(block=>block.format==='source-crop')
+  if(hasCrop!==Boolean(local)||item.options?.some(option=>option.some(block=>block.format==='source-crop'))||
+    (local&&(item.catalogue!=='pectaa-mathematics-10-em-ncp23'||item.medium!=='en'||item.provenance!=='textbook'||item.reuse!=='private'))) {
+    ctx.addIssue({code:'custom',message:'Source crops belong to the private local Mathematics review bank'})
+  }
   if(item.textbookTask) {
     const objective=['review-mcq','conceptual-mcq'].includes(item.textbookTask.kind)
     const placements=item.textbookTask.placements??[]
-    if(objective?(item.type!=='mcq'||item.marks!==1||item.options?.length!==4||placements.length>0):
+    if(objective?(item.type!=='mcq'||item.marks!==1||(!printedOptions&&item.options?.length!==4)||placements.length>0):
       (item.type!=='subjective'||!placements.length||new Set(placements.map(p=>p.type+':'+p.marks)).size!==placements.length)) {
       ctx.addIssue({code:'custom',message:'Textbook tasks need four MCQ options or reviewed short/long mark placements'})
     }
   }
-  if(item.type==='mcq' ? (!item.options || item.answer===undefined || item.answer>=item.options.length ||
-    new Set(item.options.map(option=>JSON.stringify(option))).size!==item.options.length) : (item.options || item.answer!==undefined)) {
+  if(item.type==='mcq' ? (item.answer===undefined||(printedOptions?Boolean(item.options)||item.answer>=4:
+    !item.options||item.answer>=item.options.length||new Set(item.options.map(option=>JSON.stringify(option))).size!==item.options.length)):
+    (item.options||item.answer!==undefined||printedOptions)) {
     ctx.addIssue({code:'custom',message:'Check the MCQ options and correct answer'})
   }
-  if(['textbook','model','mock','sample','official'].includes(item.provenance) && (!item.evidence || item.reuse!=='authorized')) {
+  if(['textbook','model','mock','sample','official'].includes(item.provenance) && (!item.evidence || (!local&&item.reuse!=='authorized'))) {
     ctx.addIssue({code:'custom',message:'Source questions require permission and a page reference'})
   }
   if(item.provenance==='original' && item.reuse!=='original' || item.provenance==='private' && item.reuse!=='private') {
@@ -101,6 +119,7 @@ export const syllabus=z.object({
   id:slug,scope:applicability,revision:plain(80),authoritySource:slug,document:source.optional(),previous:slug.optional(),
   rules:z.array(z.object({ref:coordinate,type:slug.optional(),effect:z.enum(['include','exclude']),
     referenceOnly:z.literal(true).optional(),
+    sourcePages:z.tuple([z.number().int().positive(),z.number().int().positive()]).refine(([start,end])=>start<=end).optional(),
   }).refine(rule=>!rule.referenceOnly||(rule.effect==='exclude'&&Boolean(rule.ref.exercise||rule.ref.section==='worked-examples')),
     'Reference-only exclusions must identify a source exercise or worked example')).min(1).max(800),
 })

@@ -1,5 +1,7 @@
 # Grade 10 Mathematics English-medium UAT
 
+For the subsequent isolated textbook intake and real-source tests, see [Private Mathematics review](MATHEMATICS_PRIVATE_REVIEW.md).
+
 ## Textbook inventory and release hold
 
 The existing private `math-en.pdf` is the 248-page PECTAA Experimental Edition for the revised National Curriculum of Pakistan 2023. Its SHA-256 matches the edition registered in the Assessment Engine. PDF page 2 reserves the rights to PECTAA and expressly restricts copying, reproduction and use for preparation of test papers. The source record remains metadata-only. Public download and earlier chapter review do not supply publisher permission for distributing a question bank based on the textbook.

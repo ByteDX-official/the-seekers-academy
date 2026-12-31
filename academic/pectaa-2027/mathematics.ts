@@ -48,7 +48,11 @@ export const mathematicsCatalogue=mathCatalogue([
   ]),
 ])
 export const mathematicsSyllabus=syllabus1266(mathematicsCatalogue,[...topicRefs,...topicRefs.map(({chapter,topic,subtopic})=>({chapter,topic,subtopic}))],
-  mathExclusions.map(({ref})=>({ref,effect:'exclude',...(ref.exercise||ref.section==='worked-examples'?{referenceOnly:true as const}:{})})))
+  mathExclusions.map(({ref,printedPages})=>{
+    const [first,last]=printedPages?.split('–').map(Number)??[]
+    return {ref,effect:'exclude',...(ref.exercise||ref.section==='worked-examples'?{referenceOnly:true as const}:{}),
+      ...(ref.topic&&first?{sourcePages:[first,last??first] as [number,number]}:{})}
+  }))
 export const mathematicsBoardPattern:Pattern={...mathPattern,kind:'board',title:'Mathematics · PECTAA pairing 1266 · 75 marks',
   official:{source:'pectaa-1266-mathematics-pairing',scope:scope2027(mathematicsCatalogue),revision:'1266'}}
 

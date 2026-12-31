@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { strFromU8, unzipSync } from 'fflate'
 import type { SavedPaper } from '../../shared/assessment/paper'
+import type { Pattern, Question } from '../../shared/assessment/schema'
 import { pkDate } from '../../shared/calendar'
 import { draftCatalogue, mathematicsDrafts } from '../../academic/pectaa-2027/math-drafts'
 import { mathPattern } from '../../academic/pectaa-2027/patterns'
@@ -49,6 +50,84 @@ function setupFixtures() {
   execute(`INSERT OR IGNORE INTO subjects(id,class_id,name,weight) VALUES('assessment-urdu','grade-10','Urdu',1);
     UPDATE users SET language='en',display_language='en' WHERE role='owner'`)
 }
+
+test('private Mathematics source review generates and exports real-source papers',async({page,context,browser})=>{
+  const pathToBank=process.env.ACADEMY_PRIVATE_MATH_BANK
+  test.skip(!pathToBank,'Private textbook source review requires a separate local dataset.')
+  test.setTimeout(260_000)
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'private-math-review')])
+  const {questions}=JSON.parse(readFileSync(pathToBank!,'utf8')) as {questions:Question[]}
+  const output=process.env.ACADEMY_ASSESSMENT_ARTIFACTS!
+  const request=page.request
+  let batch:Question[]=[],size=0
+  async function importBatch() {
+    const result=await request.post(path+'import',{headers:{Origin:origin},
+      data:{apply:true,data:{schemaVersion:1,questions:batch}}})
+    expect(result.status(),result.ok()?'':(await result.json()).error?.message).toBe(200)
+    batch=[];size=0
+  }
+  for(const question of questions) {
+    const bytes=Buffer.byteLength(JSON.stringify(question))
+    if(size+bytes>165_000||batch.length>=24) await importBatch()
+    batch.push(question);size+=bytes
+  }
+  if(batch.length) await importBatch()
+  const grade=scope2027(mathematicsCatalogue)
+  const template=pectaaPatterns.find(row=>row.id==='pectaa-mathematics-daily')!.value
+  function custom(marks:25|30):Pattern {
+    const options=marks===25?[[1,5,5],[2,7,6],[4,3,2]]:[[1,8,8],[2,7,6],[5,3,2]]
+    return {...template,sections:template.sections.map((section,index)=>({...section,groups:section.groups.map(group=>({
+      ...group,marks:options[index][0],count:options[index][1],attempt:options[index][2],
+    }))}))}
+  }
+  async function paper(marks:25|30|75) {
+    const pattern=marks===75?undefined:custom(marks)
+    const response=await request.post(path+'generate',{headers:{Origin:origin},data:{
+      meta:{title:'Private Mathematics review · '+marks+' marks',classId:'grade-10',subjectId:'demo-math',showStudentFields:true},
+      ...(marks===75?{patternId:'pectaa-1266-maths-board-em'}:{}),
+      request:{scope:grade,coverage:(marks===75?mathematicsCatalogue.chapters.map(row=>row.id):['unit-1','unit-2','unit-3','unit-4']).map(chapter=>({chapter})),pattern,seed:'private-review-'+marks},
+    }})
+    expect(response.status(),response.ok()?'':(await response.json()).error?.message).toBe(201)
+    const result=await response.json() as SavedPaper
+    expect(result.snapshot.generated.total).toBe(marks)
+    expect(result.snapshot.privateMathReview).toBe(true)
+    return result
+  }
+  const saved=[] as SavedPaper[]
+  for(const marks of [25,30,75] as const) saved.push(await paper(marks))
+  const items=saved[2].snapshot.generated.sets[0].items
+  expect(items).toHaveLength(52)
+  expect([12,13]).toContain(items.filter(item=>item.question.textbookTask?.kind==='review-mcq').length)
+  const first=saved[0]
+  const original=first.snapshot.generated.sets[0].items[0]
+  const {questions:alternatives}=await write<{questions:Question[]}>(request,'replacements',{paper:first.id,slot:1},200)
+  expect(alternatives.length).toBeGreaterThan(0)
+  expect(alternatives.every(item=>item.equivalent!==original.question.equivalent)).toBe(true)
+  const locked=Object.fromEntries(first.snapshot.generated.sets[0].items.slice(1).map(item=>[item.number,item.question.id]))
+  const {meta,generated}=first.snapshot
+  const replaced=await write<SavedPaper>(request,'generate',{meta,previous:{id:first.id,revision:first.revision},
+    replacementSlot:1,request:{...generated.request,locked:{...locked,1:alternatives[0].id}}})
+  expect(replaced.snapshot.generated.sets[0].items[0].question.id).toBe(alternatives[0].id)
+  const automatic=await write<SavedPaper>(request,'generate',{meta,previous:{id:first.id,revision:replaced.revision},
+    replacementSlot:1,request:{...generated.request,locked}})
+  expect(automatic.snapshot.generated.sets[0].items[0].question.id).not.toBe(alternatives[0].id)
+  expect(automatic.snapshot.generated.sets[0].items.slice(1).map(item=>item.question.id)).toEqual(Object.values(locked))
+  const anonymous=await browser.newContext({baseURL:origin})
+  expect((await anonymous.request.get(path+'papers/'+first.id)).status()).toBe(401)
+  await anonymous.close()
+  await page.goto('/portal/assessment')
+  await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+  for(const [index,marks] of [25,30,75].entries()) {
+    await page.locator('.assessment-history').filter({hasText:saved[index].snapshot.meta.title}).getByRole('button',{name:'Open paper'}).click()
+    await expect(page.getByText(/^A4 pages/u)).toBeVisible()
+    for(const [button,extension] of [['Download PDF','pdf'],['Download DOCX','docx']]) {
+      const download=page.waitForEvent('download',{timeout:45_000})
+      await page.getByRole('button',{name:button,exact:true}).click()
+      await (await download).saveAs(output+'/private-math-'+marks+'.'+extension)
+    }
+  }
+})
 
 test('assessment owner workflow uses isolated APIs, real documents and the existing results ledger',async({page,context,browser})=>{
   test.setTimeout(140_000)

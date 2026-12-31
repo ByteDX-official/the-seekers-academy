@@ -37,6 +37,7 @@ export const editingText=(paper:PaperSnapshot,set:string,number:number)=>paper.e
 export function paperFormat(paper:PaperSnapshot) {
   const {request,catalogue}=paper.generated
   const urdu=useUrdu(paper)
+  if(paper.privateMathReview) return request.pattern.kind==='board'?'Private textbook review · Notice 1266 pairing':'Private textbook review'
   if(request.fullBookPractice) return urdu?'مکمل کتاب · مشقی پرچہ':'Full Book practice'
   if(catalogue.status==='practice') return urdu?'اکیڈمی کا مشقی پرچہ':'Original Academy practice'
   const labels={
@@ -237,10 +238,21 @@ export function renderBlock(block:Block) {
   } else if(block.format==='math') {
     node.dir='ltr'
     append(node,expression(block))
+  } else if(block.format==='source-crop') {
+    const size=sourceCropSize(block)
+    const img=el('img',undefined,'display:block;max-width:100%;height:auto;aspect-ratio:'+block.width+'/'+block.height+';width:'+size.width+'px')
+    img.src='data:image/png;base64,'+block.png
+    img.alt=block.alt
+    img.width=Math.round(size.width)
+    img.height=Math.round(size.height)
+    append(node,img)
   } else {
     append(node,vectorDiagram(block))
   }
   return node
+}
+export function sourceCropSize(block:Extract<Block,{format:'source-crop'}>) {
+  return {width:block.width/1.65,height:block.height/1.65}
 }
 const paragraph=(value:string)=>el('p',value,'margin:3px 0;color:inherit;')
 function header(paper:PaperSnapshot,keys:boolean) {
@@ -395,6 +407,8 @@ export async function layoutPages(host:HTMLElement,paper:PaperSnapshot,set:Paper
   }
   await document.fonts.ready
   const blocks=entries(paper,set,keys)
+  const sourceImages=blocks.flatMap(node=>Array.from(node.querySelectorAll('img')))
+  await Promise.all(sourceImages.map(image=>image.decode()))
   const budget=layout==='standard'?1025:math?1056:1044
   if(layout==='two'){
     append(body,...blocks)
@@ -404,6 +418,7 @@ export async function layoutPages(host:HTMLElement,paper:PaperSnapshot,set:Paper
     const copy=el('div',undefined,'padding-top:10px')
     append(copy,header(paper,keys),...entries(paper,set,keys))
     append(pages[0],copy)
+    await Promise.all(Array.from(copy.querySelectorAll('img')).map(image=>image.decode()))
   } else {
     const separate=(!math||layout==='standard')&&separateObjective(paper)
     let split=false

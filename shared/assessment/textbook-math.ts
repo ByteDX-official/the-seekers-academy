@@ -14,12 +14,14 @@ export function mathematicsLocator(ref:Coordinate,kind:NonNullable<Question['tex
   return kind==='review-mcq'?ref.item==='q-1'&&Boolean(ref.part):ref.item!=='q-1'
 }
 
-export function mathematicsSelectionItem(catalogue:Catalogue,item:Question) {
+export function mathematicsSelectionItem(catalogue:Catalogue,item:Question,localReview=false) {
   const task=item.textbookTask
   const book=reviewedBook(catalogue,'en')
   if(!task||item.medium!=='en'||item.verification!=='reviewed'||item.refs.length!==1||!book) return false
   const [ref]=item.refs
   if(!mathematicsLocator(ref,task.kind)) return false
+  if(task.localReview) return localReview&&task.assessment==='problem'&&item.reuse==='private'&&
+    item.provenance==='textbook'&&item.evidence?.source===book.source&&!item.evidence.document
   if(task.kind==='conceptual-mcq') return item.type==='mcq'&&item.provenance==='original'&&item.reuse==='original'
   if(task.assessment!=='problem') return false
   const publisher=catalogue.sources.find(source=>source.id===book.source)

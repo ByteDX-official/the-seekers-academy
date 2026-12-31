@@ -1,5 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -16,9 +16,19 @@ try {
   config.assets.directory=resolve('dist/client')
   config.no_bundle=true
   config.rules=[{type:'ESModule',globs:['**/*.js']}]
+  const privateBank=env.ACADEMY_PRIVATE_MATH_BANK
+  if(privateBank){
+    function outsideRepo(path){
+      const location=relative(process.cwd(),realpathSync(path))
+      return location==='..'||location.startsWith('..'+sep)||isAbsolute(location)
+    }
+    if(!outsideRepo(privateBank)||!env.ACADEMY_ASSESSMENT_ARTIFACTS||!outsideRepo(env.ACADEMY_ASSESSMENT_ARTIFACTS)) {
+      throw new Error('The private Mathematics input and output must exist outside the repository.')
+    }
+  }
   writeFileSync(join(state,'wrangler.json'),JSON.stringify(config))
   writeFileSync(join(state,'.dev.vars'),'APP_ENV=development\nAPP_ORIGIN=http://localhost:5173\nPUSH_ENABLED=false\nOWNER_SETUP_TOKEN='+
-    randomBytes(32).toString('base64url')+'\n',{mode:0o600})
+    randomBytes(32).toString('base64url')+'\n'+(privateBank?'PRIVATE_MATH_REVIEW=true\n':''),{mode:0o600})
   for(const command of [
     ['node_modules/wrangler/bin/wrangler.js','d1','migrations','apply','DB','--local','--persist-to',state],
     ['node_modules/@playwright/test/cli.js','test',...process.argv.slice(2)],
