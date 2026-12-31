@@ -7,7 +7,7 @@ import type { Question } from '../../../shared/assessment/schema'
 import { api } from '../../api'
 import { Field, Load } from '../../ui'
 import { questionReference } from './question-reference'
-import QuestionBlocks from './QuestionBlocks'
+import { QuestionContent } from './QuestionBlocks'
 import { mathLocationTitle, mathQuestionLocation, mathSubpartTitle } from './math-locator'
 
 type Options={questions:Question[];chapters:string[];exercises:string[];locations?:string[];items:string[];parts:string[];next:number|null}
@@ -52,12 +52,11 @@ export default function ReplacementPicker({paper,slot,busy,onChoose,onClose}:{
       </div>
       {!data.questions.length&&<p>{t('No eligible replacement fits this slot. Change the source filters or keep the current question.')}</p>}
       <div className="assessment-question-list">
-        {data.questions.map(item=><article className="assessment-bank-item" key={item.id}>
-          <QuestionBlocks blocks={item.body}/>
-          {item.options&&<ol className="assessment-options" type="A">{item.options.map((blocks,index)=>
-            <li key={index}><QuestionBlocks blocks={blocks}/></li>)}</ol>}
+        {data.questions.map(item=><article className="assessment-bank-item stack" key={item.id}>
+          <QuestionContent question={item}/>
           <small>{math?mathQuestionLocation(catalogue,item):questionReference(catalogue,item)}</small>
-          <button type="button" className="button outline" disabled={busy} onClick={()=>onChoose(item.id)}>{t('Choose question')}</button>
+          <div className="actions"><button type="button" className="button outline" disabled={busy}
+            onClick={()=>onChoose(item.id)}>{t('Choose question')}</button></div>
         </article>)}
       </div>
       <div className="actions">

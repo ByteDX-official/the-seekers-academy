@@ -7,7 +7,8 @@ import { mathematicsTextbookId, textbookMathematics } from '../../shared/assessm
 import { compilePattern } from '../../shared/assessment/pattern-layout'
 import { attemptedMarks, contains, sameScope } from '../../shared/assessment/engine'
 import type { PaperSet } from '../../shared/assessment/engine'
-import type { SavedPaper } from '../../shared/assessment/paper'
+import { defaultPaperLineSpacing, paperLineSpacings } from '../../shared/assessment/paper'
+import type { PaperLineSpacing, SavedPaper } from '../../shared/assessment/paper'
 import type { Catalogue, Coordinate, PaperMeta, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
 import { api, queryClient, useApi } from '../api'
 import { Alert, Field, Load, PageTitle, Panel } from '../ui'
@@ -15,7 +16,7 @@ import Bank from './assessment/Bank'
 import PatternForm from './assessment/PatternForm'
 import DailyPattern from './assessment/DailyPattern'
 import ReplacementPicker from './assessment/ReplacementPicker'
-import QuestionBlocks from './assessment/QuestionBlocks'
+import { QuestionContent } from './assessment/QuestionBlocks'
 import { mathQuestionLocation } from './assessment/math-locator'
 import { questionReference } from './assessment/question-reference'
 import { defaultPattern } from '../../shared/assessment/practice-pattern'
@@ -31,6 +32,7 @@ type History={papers:{id:string;title:string;state:string;revision:number;update
 type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
 const defaults={classId:'grade-10',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
 const wizard=['Setup','Pattern','Questions','Preview and export'] as const
+const spacingNames=['Compact','Normal','Relaxed','Spacious'] as const
 type Diagnostics={counts:Record<string,number>;shortages:{types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
 function subjectKey(name:string) {
   const key=name.trim().toLowerCase()
@@ -94,6 +96,15 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const [confirmed,setConfirmed]=useState(false)
   const [questionPage,setQuestionPage]=useState(0)
   const wizardHeading=useRef<HTMLHeadingElement>(null)
+  const questionHeading=useRef<HTMLHeadingElement>(null)
+  function changeQuestionPage(next:number) {
+    setQuestionPage(next)
+    setManual(null)
+    requestAnimationFrame(()=>{
+      questionHeading.current?.focus({preventScroll:true})
+      questionHeading.current?.scrollIntoView({block:'start'})
+    })
+  }
   function go(next:number) {
     setStep(next)
     requestAnimationFrame(()=>{
@@ -192,7 +203,20 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     finally {guard.current=false;setPending(false)}
   }
   function open(value:SavedPaper) {
-    setPaper(value);setSetLabel('A');setLocked({});showKeys(false);setManual(null);setScheduling(false);setTestId('')
+    setPaper(value);setQuestionPage(0);setSetLabel('A');setLocked({});showKeys(false);setManual(null);setScheduling(false);setTestId('')
+  }
+  function changeLineSpacing(lineSpacing:PaperLineSpacing) {
+    if(!paper||guard.current) return
+    const previous=paper
+    setPaper({...paper,snapshot:{...paper.snapshot,lineSpacing}})
+    if(paper.state==='draft') void perform(async()=>{
+      try {
+        setPaper(await api<SavedPaper>(base+'format','POST',{id:paper.id,revision:paper.revision,lineSpacing}))
+      } catch(error) {
+        setPaper(previous)
+        throw error
+      }
+    })
   }
   function startScope(useFullBook:boolean) {
     setFullBook(useFullBook);setConfirmed(false);setSyllabus('');setChosenPattern('');editPattern(null);setCoverageReport(null)
@@ -209,7 +233,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       const meta:PaperMeta={classId,subjectId,title:title.trim(),showStudentFields:true,instructions:''}
       const patternId=patternOption?.value.official?patternOption.id:undefined
       const result=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,locked:{},...(patternId?{pattern:undefined}:{})},patternId})
-      open(result);setQuestionPage(0);go(2);setNotice(t('Draft saved.'))
+      open(result);go(2);setNotice(t('Draft saved.'))
     })
   }
   function regenerate(number?:number,choice?:string) {
@@ -256,7 +280,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         aria-current={step===index?'step':undefined} disabled={pending||index===1&&!setupReady||index>=2&&!paper}
         onClick={()=>go(index)}>{t(name)}</button></li>)}
     </ol><h2 className="assessment-step-title" ref={wizardHeading} tabIndex={-1}>{t(wizard[step])}</h2></>}
-    {tab==='Generate'&&step===0&&<form id="assessment-setup" className="stack" onSubmit={event=>{event.preventDefault();if(setupReady) go(1)}}>
+    {tab==='Generate'&&step===0&&<form id="assessment-setup" className="panel stack assessment-step-body" onSubmit={event=>{event.preventDefault();if(setupReady) go(1)}}>
       <div className="assessment-fields">
         <Field label="Class"><select required value={classId} onChange={event=>{preferences({...prefs,classId:event.target.value,subjectId:''});setCoverage([]);startScope(false)}}>
           <option value="">{t('Choose…')}</option>{data.classes.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
@@ -315,7 +339,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       </fieldset>
       {!mathWizard&&<div className="actions"><button className="button primary" disabled={!setupReady}>{t('Next')} · {t('Pattern')}</button></div>}
     </form>}
-    {tab==='Generate'&&step===1&&<Panel title="Paper pattern"><div className="stack">
+    {tab==='Generate'&&step===1&&<Panel title="Paper pattern"><div className="stack assessment-step-body">
       <Field label="Paper pattern"><select value={patternOption?.id??''} onChange={event=>{
         const id=event.target.value;setChosenPattern(id)
         changePattern(scopedPatterns.find(item=>item.id===id)?.value??null)
@@ -399,21 +423,16 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       {report&&<Alert error={report.conflicts.length>0}>{t(report.applied?'Import applied':'Dry run complete')} · {t('Entries')} {report.received} · {t('Identical')} {report.identical}
         {report.conflicts.length>0&&<p>{t('Conflicting IDs')} {report.conflicts.join(', ')}</p>}</Alert>}
     </div></Panel>}
-    {wizardQuestions&&paper&&set&&<Panel title="Review questions"><div className="stack">
+    {wizardQuestions&&paper&&set&&<section className="panel" aria-labelledby="assessment-question-heading">
+      <div className="panel-head"><h2 id="assessment-question-heading" ref={questionHeading} tabIndex={-1}>{t('Review questions')}</h2></div>
+      <div className="stack assessment-step-body">
       {mathReview&&<p><strong>Mathematics 10th — English Medium</strong></p>}
-      {set.items.length>8&&<div className="actions">
-        <button type="button" className="button outline" disabled={questionPage===0} onClick={()=>setQuestionPage(questionPage-1)}>{t('Previous')}</button>
-        <span>{questionPage+1} / {Math.ceil(set.items.length/8)}</span>
-        <button type="button" className="button outline" disabled={(questionPage+1)*8>=set.items.length} onClick={()=>setQuestionPage(questionPage+1)}>{t('Next')}</button>
-      </div>}
       {shownQuestions.map((item,index)=><article className="assessment-bank-item stack" key={item.number}>
         {!mathReview&&(index===0||shownQuestions[index-1].section!==item.section)&&
           <h3>{paper.snapshot.generated.request.pattern.sections[item.section].title}</h3>}
-        {mathReview?<p><strong>{item.number}.</strong> {mathQuestionLocation(paper.snapshot.generated.catalogue,item.question)}</p>:
-          <><div className="assessment-question"><strong>{item.number}.</strong><QuestionBlocks blocks={item.question.body}/></div>
-            <small>{questionReference(paper.snapshot.generated.catalogue,item.question)} · {item.marks} {t('marks')}</small></>}
-        {!mathReview&&item.question.options&&<ol className="assessment-options" type="A">{item.question.options.map((option,i)=>
-          <li key={i}><QuestionBlocks blocks={option}/></li>)}</ol>}
+        <QuestionContent question={item.question} number={item.number}/>
+        <small>{mathReview?mathQuestionLocation(paper.snapshot.generated.catalogue,item.question):
+          <>{questionReference(paper.snapshot.generated.catalogue,item.question)} · {item.marks} {t('marks')}</>}</small>
         {paper.state==='draft'&&set.label==='A'&&<div className="actions">
           <label className="check"><input type="checkbox" checked={locked[item.number]===item.question.id} onChange={event=>{
             const next={...locked}
@@ -431,13 +450,19 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         {manual===item.number&&<ReplacementPicker key={item.number} paper={paper} slot={item.number} busy={pending}
           onChoose={id=>regenerate(item.number,id)} onClose={()=>setManual(null)}/>}
       </article>)}
+      {set.items.length>8&&<nav className="actions" aria-label={t('Question pages')}>
+        <button type="button" className="button outline" disabled={questionPage===0||pending} onClick={()=>changeQuestionPage(questionPage-1)}>{t('Previous')}</button>
+        <span aria-live="polite">{t('Page')} {questionPage+1} / {Math.ceil(set.items.length/8)}</span>
+        <button type="button" className="button outline" disabled={(questionPage+1)*8>=set.items.length||pending}
+          onClick={()=>changeQuestionPage(questionPage+1)}>{t('Next')}</button>
+      </nav>}
       <div className="actions">
         {!mathWizard&&<button type="button" className="button outline" onClick={()=>go(1)}>{t('Back')} · {t('Pattern')}</button>}
         {paper.state==='draft'&&<button type="button" className="button outline" disabled={pending} onClick={()=>regenerate()}>{t('Regenerate unlocked questions')}</button>}
         {!mathWizard&&<button type="button" className="button primary" disabled={pending} onClick={()=>go(3)}>{t('Next')} · {t('Preview and export')}</button>}
       </div>
-    </div></Panel>}
-    {wizardPreview&&paper&&set&&<Panel title="Paper preview"><div className="stack">
+    </div></section>}
+    {wizardPreview&&paper&&set&&<Panel title="Paper preview"><div className="stack assessment-step-body">
       <div className="assessment-history"><div><h2>{paper.snapshot.meta.title}</h2><p>{t(paper.state)} · v{paper.revision}</p></div>
         <button className="button outline" onClick={()=>tab==='Generate'?go(0):setPaper(null)}>{t('Close preview')}</button></div>
       <div className="assessment-fields">
@@ -445,6 +470,10 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         <Field label="Print layout"><select value={layout} onChange={event=>setLayout(event.target.value as Layout)}>
           <option value="standard">{t('Standard A4')}</option><option value="compact">{t('Compact A4')}</option><option value="two">{t('Two copies per sheet')}</option>
         </select></Field>
+        {mathReview&&<Field label="Paper formatting"><select value={paper.snapshot.lineSpacing??defaultPaperLineSpacing} disabled={pending}
+          onChange={event=>changeLineSpacing(Number(event.target.value) as PaperLineSpacing)}>
+          {paperLineSpacings.map((value,index)=><option key={value} value={value}>{t(spacingNames[index])} ({value.toFixed(1)})</option>)}
+        </select></Field>}
         <label className="check"><input type="checkbox" checked={keys} onChange={event=>showKeys(event.target.checked)}/>{t('MCQ answer key')}</label>
       </div>
       <Preview paper={paper} set={set} keys={keys} layout={layout}/>

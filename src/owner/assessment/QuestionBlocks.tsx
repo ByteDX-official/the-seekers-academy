@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { Block } from '../../../shared/assessment/schema'
+import type { Block, Question } from '../../../shared/assessment/schema'
 import { renderBlock } from './render'
 
 export default function QuestionBlocks({blocks}:{blocks:Block[]}) {
@@ -9,5 +9,16 @@ export default function QuestionBlocks({blocks}:{blocks:Block[]}) {
     node?.replaceChildren(...blocks.map(renderBlock))
     return ()=>node?.replaceChildren()
   },[blocks])
-  return <div ref={ref}/>
+  return <div className="assessment-rendered-blocks" ref={ref}/>
+}
+
+export function QuestionContent({question,number}:{question:Question;number?:number}) {
+  return <div className="assessment-question-content">
+    <div className={number===undefined?undefined:'assessment-question'}>
+      {number!==undefined&&<strong>{number}.</strong>}
+      <QuestionBlocks blocks={question.body}/>
+    </div>
+    {question.options&&<ol className="assessment-options" role="list">{question.options.map((option,index)=>
+      <li key={index}><span>{String.fromCharCode(65+index)}.</span><QuestionBlocks blocks={option}/></li>)}</ol>}
+  </div>
 }

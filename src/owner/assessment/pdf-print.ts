@@ -3,6 +3,7 @@ import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import { layoutPages } from './render'
 import type { Layout } from './render'
 import { download } from './download'
+import { paperFileStem } from './formatting'
 
 export async function outputPdf(paper:PaperSnapshot,set:PaperSet,layout:Layout,kind:'pdf'|'print',keys=false) {
   const host=document.createElement('div')
@@ -17,11 +18,14 @@ export async function outputPdf(paper:PaperSnapshot,set:PaperSet,layout:Layout,k
       const printStyle=document.createElement('style')
       printStyle.textContent='@media print { @page { size:A4; margin:0 } body>*:not(#assessment-print-host) { display:none!important } html,body { margin:0!important; padding:0!important; background:white!important } #assessment-print-host { position:static!important;width:auto!important; } .assessment-sheet { page-break-after:always; width:210mm!important; height:296.9mm!important; } .assessment-sheet:last-child { page-break-after:auto; } }'
       document.head.appendChild(printStyle)
+      const previousTitle=document.title
+      document.title=paper.meta.title
       const clean=()=>{
         window.clearTimeout(timer)
         window.removeEventListener('afterprint',clean)
         printStyle.remove()
         host.remove()
+        if(document.title===paper.meta.title) document.title=previousTitle
       }
       const timer=window.setTimeout(clean,300_000)
       window.addEventListener('afterprint',clean,{once:true})
@@ -37,7 +41,7 @@ export async function outputPdf(paper:PaperSnapshot,set:PaperSet,layout:Layout,k
         pdf.addPage([595.28,841.89]).drawImage(image,{x:0,y:0,width:595.28,height:841.89})
       }
       const bytes=await pdf.save()
-      download(new Blob([new Uint8Array(bytes)],{type:'application/pdf'}),'academy-set-'+set.label+(keys?'-answers':'')+'.pdf')
+      download(new Blob([new Uint8Array(bytes)],{type:'application/pdf'}),paperFileStem(paper,set,keys,layout==='two')+'.pdf')
     }
   } finally {if(!printing) host.remove()}
 }

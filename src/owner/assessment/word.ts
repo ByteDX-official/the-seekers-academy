@@ -9,6 +9,7 @@ import type { Block } from '../../../shared/assessment/schema'
 import { compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, sourceCropSize, textbookMathLayout, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
+import { paperFileStem, paperTypography } from './formatting'
 
 const xml=(value:string)=>Array.from(value).filter(character=>{
   const code=character.codePointAt(0)??0
@@ -61,21 +62,14 @@ function inlineContent(block:Extract<Block,{format:'inline'}>) {
 export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,keys=false) {
   const two=layout==='two'
   const math=textbookMathLayout(paper)
-  // Editable equations have different line metrics in Word and the browser.
-  const naturalPagination=math&&layout==='compact'&&set.items.some(item=>item.question.textbookTask?.localReview?.sourcePages)
-  const pageStarts=new Set<number>()
-  if(two||math&&!naturalPagination) {
+  const typography=paperTypography(paper)
+  if(two) {
     const host=document.createElement('div')
     host.setAttribute('aria-hidden','true')
     host.style.cssText='position:fixed;top:0;left:-10000px;width:794px;pointer-events:none'
     document.body.appendChild(host)
-    try {
-      const pages=await layoutPages(host,paper,set,layout,keys)
-      if(math&&!two) for(const page of pages.slice(1)) {
-        const start=page.querySelector<HTMLElement>('[data-first-question]')?.dataset.firstQuestion
-        if(start) pageStarts.add(Number(start))
-      }
-    } finally {host.remove()}
+    try {await layoutPages(host,paper,set,layout,keys)}
+    finally {host.remove()}
   }
   const rtl=useUrdu(paper),labels=documentLabels(rtl)
   const files:Record<string,Uint8Array>={}
@@ -111,7 +105,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     }
     return block.format==='math'?equation(block):picture(diagramCanvas(block),block.alt,900000,900000)
   }
-  const boldLine=(title:string,marks='')=>'<w:p><w:pPr><w:keepNext/>'+
+  const boldLine=(title:string,marks='')=>'<w:p><w:pPr><w:keepNext/><w:keepLines/>'+
     (marks?'<w:tabs><w:tab w:val="right" w:pos="10280"/></w:tabs>':'')+
     '</w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">'+xml(title)+'</w:t>'+
     (marks?'<w:tab/><w:t>'+xml(marks)+'</w:t>':'')+'</w:r></w:p>'
@@ -161,7 +155,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       para(keys?'':headerDetails(paper,labels).join(' · '),rtl))+'</w:tr></w:tbl>'
   if(keys) body+=answerKey(set).map(item=>para(itemSubpart(item.number-1)+' '+item.answer)).join('')
   else {
-    body+=para(paperFormat(paper)+(paper.meta.showStudentFields?'    ·    '+labels.student+' __________________________':''),rtl)
+    const details=[paperFormat(paper),paper.meta.showStudentFields?labels.student+' __________________________':''].filter(Boolean)
+    if(details.length) body+=para(details.join('    ·    '),rtl)
     if(paper.meta.instructions) body+=para(paper.meta.instructions,rtl)
     const groups=compilePattern(paper.generated.request.pattern).sections
     let groupIndex=0,split=false,firstShort=''
@@ -169,7 +164,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       const before=set.items[index-1]
       const section=paper.generated.request.pattern.sections[item.section]
       const {group,headings}=groups[item.section][item.group]
-      if(pageStarts.has(item.number)||(!math&&!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq')) {
+      // Let Word paginate editable equations with its own metrics. Keep the optional objective divider.
+      if((!math||layout==='standard')&&!two&&!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq') {
         body+='<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>'
         split=true
       }
@@ -253,7 +249,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     '<w:pgMar w:top="'+margin+'" w:right="'+margin+'" w:bottom="'+margin+'" w:left="'+margin+'" w:header="300" w:footer="300" w:gutter="0"/></w:sectPr></w:body></w:document>')
   add('word/styles.xml','<w:styles xmlns:w="'+w+'"><w:docDefaults><w:rPrDefault><w:rPr>'+
     '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Noto Nastaliq Urdu"/><w:sz w:val="'+(math&&layout!=='standard'?20:22)+'"/><w:szCs w:val="22"/>'+
-    '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="'+(math?12:25)+'" w:line="'+(math?225:235)+'" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>')
+    '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="'+(math?typography.gap*15:25)+
+    '" w:line="'+(math?Math.round(typography.line*240):235)+'" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>')
   add('word/footer1.xml','<w:ftr xmlns:w="'+w+'"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr="PAGE"/></w:p></w:ftr>')
   add('word/_rels/document.xml.rels','<Relationships xmlns="'+relationships+'">'+rels.join('')+'</Relationships>')
   add('_rels/.rels','<Relationships xmlns="'+relationships+'"><Relationship Id="main" Type="'+office+'officeDocument" Target="word/document.xml"/></Relationships>')
@@ -264,5 +261,5 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'+
     '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>')
   download(new Blob([new Uint8Array(zipSync(files))],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),
-    'academy-set-'+set.label+(keys?'-answers':'')+(two?'-two-copies':'')+'.docx')
+    paperFileStem(paper,set,keys,two)+'.docx')
 }

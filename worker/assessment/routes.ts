@@ -11,6 +11,7 @@ import { contains, eligibilityFor, generate, GenerationError, matchesGroup, ques
 import { dataset, medium, paperMeta, pattern, question, selection, slug } from '../../shared/assessment/schema'
 import type { Catalogue, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
 import type { PaperSnapshot, SavedPaper } from '../../shared/assessment/paper'
+import { paperLineSpacings } from '../../shared/assessment/paper'
 import { originalQuestions, practiceCatalogues } from './practice'
 import { englishPattern, urduPattern } from '../../academic/pectaa-2027/patterns'
 import { pectaaCatalogues, pectaaPatterns, pectaaQuestions, pectaaSyllabuses } from './pectaa'
@@ -508,11 +509,18 @@ assessment.post('/assessment/generate',async c=>{
     const privateReview=generated.sets.some(set=>set.items.some(item=>item.question.textbookTask?.localReview))
     return savedResponse(c,await savePaper(c,{schemaVersion:1,meta:data.meta,...association,
       ...(privateReview?{privateMathReview:true}:{}),
+      lineSpacing:previous?.snapshot.lineSpacing,
       branding:{name:'The Seeker’s Academy',logoUrl:'/assets/branding/academy-mark.webp'},generated,edits},data.previous),201)
   } catch(error) {
     if(error instanceof GenerationError) return fail(422,error.message)
     throw error
   }
+})
+assessment.post('/assessment/format',async c=>{
+  const data=await json(c,version.extend({lineSpacing:z.literal(paperLineSpacings)}))
+  const paper=await loadPaper(c,data.id)
+  if(!textbookMathematics(paper.snapshot.generated.catalogue)) return fail(422,'Paper spacing is available for Mathematics.')
+  return savedResponse(c,await savePaper(c,{...paper.snapshot,lineSpacing:data.lineSpacing},data))
 })
 assessment.post('/assessment/edit',async c=>{
   const data=await json(c,version.extend({title:z.string().trim().min(1).max(120),instructions:z.string().max(1000),
