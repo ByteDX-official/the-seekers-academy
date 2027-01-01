@@ -1,6 +1,7 @@
 import { licensedQuestion, reviewedBook } from './provenance'
-import { eligibilityFor, GenerationError, matchesGroup, questionSignature } from './engine'
+import { eligibilityFor, GenerationError, matchesGroup } from './engine'
 import type { Catalogue, Coordinate, Question, Selection, Syllabus } from './schema'
+import { questionIdentities } from './question-identity'
 import { numberedLocator } from './mathematics-locations'
 
 export function mathematicsLocator(ref:Coordinate,kind:NonNullable<Question['textbookTask']>['kind']) {
@@ -51,9 +52,11 @@ export function mathematicsMix(request:Selection,catalogue:Catalogue,rules:Sylla
   if(first.groups.length!==1||group?.count!==15||group.types.join()!=='mcq'||!group.slots) return request
   const excluded=new Set([...request.exclude,...recent])
   const eligible=eligibilityFor(request,rules,catalogue)
+  const identity=questionIdentities(bank)
+  const excludedIdentities=new Set(bank.filter(item=>excluded.has(item.equivalent)).map(identity))
   const choices=bank.filter(q=>q.type==='mcq'&&eligible(q)==='eligible'&&
     (request.difficulty==='mixed'||q.difficulty===request.difficulty)&&
-    (!excluded.has(q.equivalent)||Object.values(request.locked).includes(q.id)))
+    (!excludedIdentities.has(identity(q))||Object.values(request.locked).includes(q.id)))
   const sections=new Map<string,number[]>()
   for(const [position,slot] of group.slots.entries()){
     const chapter=slot?.refs?.[0]?.chapter
@@ -74,7 +77,7 @@ export function mathematicsMix(request:Selection,catalogue:Catalogue,rules:Sylla
     const fixedConcepts=fixed.filter(row=>conceptual.has(row.position)).length
     const budget=(kind:'review-mcq'|'conceptual-mcq',held:number)=>{
       const pool=local.filter(item=>item.textbookTask?.kind===kind)
-      return Math.floor(new Set(pool.map(questionSignature)).size/request.sets)-held
+      return Math.floor(new Set(pool.map(identity)).size/request.sets)-held
     }
     const reviews=budget('review-mcq',fixed.length-fixedConcepts)
     const concepts=budget('conceptual-mcq',fixedConcepts)

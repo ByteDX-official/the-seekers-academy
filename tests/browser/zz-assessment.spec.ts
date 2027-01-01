@@ -1125,3 +1125,61 @@ test('fictional language banks support 50-mark custom papers and readable Urdu e
     expect(csp).toEqual([])
   }
 })
+
+test('replacement API deduplicates imported textbook records before counting and paging',async({context,page})=>{
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'dedup-fixture')])
+  const base=mathFormattingFixtures().find(item=>item.type==='subjective'&&item.refs[0].chapter==='unit-1')!
+  const prompt={format:'text' as const,lang:'en' as const,text:'Simplify this fictional fraction.'}
+  const chapter='unit-1',exercise='ex-1-2'
+  const fraction:Question={...base,id:'dedup-fraction',equivalent:'dedup-fraction',refs:[{chapter,exercise,item:'q-7'}],
+    body:[prompt,{format:'math',expression:{kind:'fraction',rows:[['x','2']]}}]}
+  const alias:Question={...fraction,id:'dedup-legacy-copy',equivalent:'dedup-legacy-copy',
+    body:[{...prompt,text:'Simplify this  fictional fraction.'},{format:'math',expression:{kind:'formula',tree:{
+      kind:'row',items:[{kind:'fraction',numerator:{kind:'token',value:'x'},denominator:{kind:'token',value:'2'}}],
+    }}}]}
+  const part=(n:number):Question=>({...fraction,id:'dedup-part-'+n,equivalent:'dedup-part-'+n,
+    refs:[{...fraction.refs[0],part:'part-'+n}]})
+  const others=Array.from({length:13},(_,i):Question=>{
+    const id='dedup-item-'+(i+8)
+    return {...fraction,id,equivalent:id,refs:[{chapter,exercise,item:'q-'+(i+8)}],
+      body:[{...prompt,text:'Fictional textbook exercise '+(i+8)}]}
+  })
+  const imported=[fraction,part(1),part(2),...others]
+  const request=page.request
+  await write(request,'import',{apply:true,data:{schemaVersion:1,questions:imported}},200)
+  const warning=await write<{duplicates:string[][]}>(request,'import',{apply:true,data:{schemaVersion:1,questions:[alias]}},200)
+  expect(warning.duplicates).toEqual([[fraction.id,alias.id]])
+  expect(execute("SELECT count(*) AS n FROM assessment_questions WHERE id IN ('dedup-fraction','dedup-legacy-copy')")[0].results[0].n).toBe(2)
+
+  const group={types:['short'],chapters:[],marks:2,count:1,attempt:1}
+  const pattern:Pattern={title:'Identity fixture',kind:'custom',duration:15,sections:[{title:'Short',instructions:'',groups:[group]}]}
+  const seed={scope:scope2027(mathematicsCatalogue),fullBookPractice:true,coverage:[{chapter,exercise}],seed:'dedup-fixture',pattern}
+  const meta={title:'Replacement identity fixture',classId:'grade-10',subjectId:'demo-math'}
+  const draft=await write<SavedPaper>(request,'generate',{meta,request:{...seed,locked:{1:others[0].id}}})
+  const input={paper:draft.id,slot:1}
+  type Result={questions:Question[];next:number|null;total:number}
+  const first=await write<Result>(request,'replacements',input,200)
+  const second=await write<Result>(request,'replacements',{...input,offset:first.next},200)
+  expect(first.total).toBe(15)
+  expect(first.questions).toHaveLength(12)
+  expect(second.questions).toHaveLength(3)
+  expect(second.next).toBeNull()
+  const search=await write<Result>(request,'replacements',{...input,search:'simplify',ref:{chapter,exercise,item:'q-7'}},200)
+  expect(search.questions.map(item=>item.id)).toEqual([fraction.id,part(1).id,part(2).id])
+  const pool=await write<{counts:{eligible:number};duplicates:string[][]}>(request,'eligibility',seed,200)
+  expect(pool.counts.eligible).toBe(16)
+  expect(pool.duplicates).toEqual([[fraction.id,alias.id]])
+  const chosen=await write<SavedPaper>(request,'generate',{meta,request:{...seed,locked:{1:alias.id}}})
+  const replaced=await write<SavedPaper>(request,'generate',{meta,previous:{id:chosen.id,revision:chosen.revision},
+    replacementSlot:1,request:{...seed,locked:{}}})
+  expect([fraction.id,alias.id]).not.toContain(replaced.snapshot.generated.sets[0].items[0].question.id)
+
+  const forbidden:Question={id:'held-central-idea',equivalent:'held-central-idea',catalogue:urduCatalogue.id,medium:'ur',
+    difficulty:'medium',revision:1,type:'central-idea',marks:5,refs:[{chapter:'unit-3'}],body:[{...prompt,lang:'ur'}],
+    provenance:'original',verification:'reviewed',reuse:'original'}
+  await write(request,'import',{apply:true,data:{schemaVersion:1,questions:[forbidden]}},422)
+  await write(request,'generate',{meta:{...meta,subjectId:'assessment-urdu'},
+    request:{...seed,scope:scope2027(urduCatalogue),coverage:forbidden.refs,pattern:{...pattern,
+      sections:[{title:'Held fixture',instructions:'',groups:[{...group,types:['central-idea']}]}]}}},422)
+})

@@ -11,7 +11,7 @@ import SourceRangeFields from './SourceRangeFields'
 import { QuestionContent } from './QuestionBlocks'
 import { mathLocationTitle, mathQuestionLocation, mathSubpartTitle } from './math-locator'
 
-type Options={questions:Question[];chapters:string[];exercises:string[];locations?:string[];items:string[];parts:string[];next:number|null}
+type Options={questions:Question[];total:number;chapters:string[];exercises:string[];locations?:string[];items:string[];parts:string[];next:number|null}
 const fields=[
   ['chapter','chapters','Chapter'],['exercise','exercises','Exercise'],['item','items','Question number'],['part','parts','Subpart'],
 ] as const
@@ -62,6 +62,7 @@ export default function ReplacementPicker({paper,slot,busy,onChoose,onClose}:{
           </select></Field>
         })}
       </div>
+      <p>{t('Eligible questions')} · {data.total}</p>
       {!data.questions.length&&<p>{t('No eligible replacement fits this slot. Change the source filters or keep the current question.')}</p>}
       <div className="assessment-question-list">
         {data.questions.map(item=><article className="assessment-bank-item stack" key={item.id}>

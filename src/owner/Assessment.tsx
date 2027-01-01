@@ -33,7 +33,7 @@ type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
 const defaults={classId:'grade-10',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
 const wizard=['Setup','Pattern','Questions','Preview and export'] as const
 const spacingNames=['Compact','Normal','Relaxed','Spacious'] as const
-type Diagnostics={counts:Record<string,number>;shortages:{category:string;skills?:string[];types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
+type Diagnostics={counts:Record<string,number>;duplicates?:string[][];shortages:{category:string;skills?:string[];types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
 function subjectKey(name:string) {
   const key=name.trim().toLowerCase()
   return /^(maths?|mathematics|ریاضی)$/u.test(key)?'mathematics':/^(english|انگریزی)$/u.test(key)?'english':
@@ -102,7 +102,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     setManual(null)
     requestAnimationFrame(()=>{
       questionHeading.current?.focus({preventScroll:true})
-      questionHeading.current?.scrollIntoView({block:'start'})
+      questionHeading.current?.scrollIntoView({block:'start',behavior:'instant'})
     })
   }
   function go(next:number) {
@@ -138,7 +138,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const [scheduling,setScheduling]=useState(false)
   const [testId,setTestId]=useState('')
   const [importFiles,setImportFiles]=useState<File[]>([])
-  const [report,setReport]=useState<{received:number;identical:number;conflicts:string[];applied:boolean}|null>(null)
+  const [report,setReport]=useState<{received:number;identical:number;conflicts:string[];duplicates:string[][];duplicateScanLimited:boolean;applied:boolean}|null>(null)
   const classId=data.classes.some(item=>item.id===prefs.classId)?prefs.classId:''
   const subjects=data.subjects.filter(item=>item.class_id===classId)
   const subjectId=subjects.some(item=>item.id===prefs.subjectId)?prefs.subjectId:''
@@ -244,9 +244,8 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       if(number!==undefined) {
         if(generated.sets.length!==1) throw new Error(t('Replace questions in single-set drafts.'))
         for(const item of set.items) if(item.number!==number) request.locked[item.number]=item.question.id
-        const current=set.items.find(item=>item.number===number)
         if(choice) request.locked[number]=choice
-        else if(current) {delete request.locked[number];request.exclude.push(current.question.equivalent)}
+        else delete request.locked[number]
       }
       const id=data.patterns.find(entry=>entry.value.kind!=='custom'&&JSON.stringify(entry.value)===JSON.stringify(generated.request.pattern))?.id
       const saved=await api<SavedPaper>(base+'generate','POST',{meta,request:{...request,...(id?{pattern:undefined}:{})},patternId:id,replacementSlot:number,previous:{id:paper.id,revision:paper.revision}})
@@ -265,6 +264,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     <p>{Object.entries(coverageReport.counts).map(([name,value])=>t(name)+': '+value).join(' · ')}</p>
     {coverageReport.shortages.map((row,index)=><p key={index}>{row.category} · {(row.skills??row.types).join(' / ')} · {row.marks} {t('marks')} ·
       {' '+row.available+'/'+row.needed+' '+t('eligible questions')}{row.emptySlots>0&&' · '+row.emptySlots+' '+t('slots with no eligible questions')}</p>)}
+    {Boolean(coverageReport.duplicates?.length)&&<p>{t('Duplicate question records')} · {coverageReport.duplicates?.map(ids=>ids.join(', ')).join(' · ')}</p>}
     {coverageReport.issue&&<Alert error>{t(coverageReport.issue)}</Alert>}
   </div>
   return <div className={'stack assessment'+(mathWizard?' math-assessment':'')}>
@@ -419,11 +419,13 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         className={'button '+(apply?'primary':'outline')} onClick={()=>void perform(async()=>{
           setReport(null)
           if(importFiles.length>24||importFiles.some(file=>file.size>178000)) throw new Error(t('Select up to 24 JSON batches below 178 KB each.'))
-          const total={received:0,identical:0,conflicts:[] as string[],applied:apply}
+          const total={received:0,identical:0,conflicts:[] as string[],duplicates:[] as string[][],duplicateScanLimited:false,applied:apply}
           for(const [index,file] of importFiles.entries()) {
             try {
               const batch=await api<typeof total>(base+'import','POST',{apply,data:JSON.parse(await file.text())})
               total.received+=batch.received;total.identical+=batch.identical;total.conflicts.push(...batch.conflicts)
+              total.duplicates.push(...batch.duplicates)
+              total.duplicateScanLimited ||= batch.duplicateScanLimited
             } catch(error) {
               const message=error instanceof Error?error.message:t('The request could not be completed')
               throw new Error((index+1)+' / '+importFiles.length+' · '+file.name+' · '+message,{cause:error})
@@ -432,7 +434,9 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           setReport(total);if(apply) await refresh()
         })}>{t(apply?'Apply reviewed import':'Validate import')}</button>)}</div>
       {report&&<Alert error={report.conflicts.length>0}>{t(report.applied?'Import applied':'Dry run complete')} · {t('Entries')} {report.received} · {t('Identical')} {report.identical}
-        {report.conflicts.length>0&&<p>{t('Conflicting IDs')} {report.conflicts.join(', ')}</p>}</Alert>}
+        {report.conflicts.length>0&&<p>{t('Conflicting IDs')} {report.conflicts.join(', ')}</p>}
+        {report.duplicates.length>0&&<p>{t('Duplicate question records')} · {[...new Set(report.duplicates.map(ids=>ids.join(', ')))].join(' · ')}</p>}
+        {report.duplicateScanLimited&&<p>{t('Duplicate scan limited to the first 1,500 active records in the affected catalogues.')}</p>}</Alert>}
     </div></Panel>}
     {wizardQuestions&&paper&&set&&<section className="panel" aria-labelledby="assessment-question-heading">
       <div className="panel-head"><h2 id="assessment-question-heading" ref={questionHeading} tabIndex={-1}>{t('Review questions')}</h2></div>

@@ -1,3 +1,4 @@
+import { duplicateQuestionIds, questionIdentities } from '../../shared/assessment/question-identity'
 import { duplicateCategory } from '../../shared/assessment/categories'
 import { compareSource, inSourceRange, sourceNumber } from '../../shared/assessment/source-location'
 import { refineVocabulary } from './vocabulary'
@@ -10,7 +11,7 @@ import { mathematicsTextbookId, textbookMathematics } from '../../shared/assessm
 import { mathematicsBankHold, mathematicsContentKey, mathematicsMix, mathematicsSelectionItem, questionPlacements } from '../../shared/assessment/textbook-math'
 import { compilePattern } from '../../shared/assessment/pattern-layout'
 import { alignedQuestion, knownCoordinate, latestSyllabus, licensedQuestion, patternSourceKind, reviewedBook, reviewedCompanion, reviewedDocument } from '../../shared/assessment/provenance'
-import { contains, distinctChapter, eligibilityFor, generate, GenerationError, matchesGroup, prohibitedUrduPrompt, questionSignature, sameScope, urduQuestionAllowed } from '../../shared/assessment/engine'
+import { contains, distinctChapter, eligibilityFor, generate, GenerationError, matchesGroup, prohibitedUrduPrompt, sameScope, urduQuestionAllowed } from '../../shared/assessment/engine'
 import { dataset, medium, paperMeta, pattern, question, selection, slug, sourceRange } from '../../shared/assessment/schema'
 import type { Catalogue, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
 import type { PaperSnapshot, SavedPaper } from '../../shared/assessment/paper'
@@ -156,16 +157,21 @@ assessment.post('/assessment/eligibility',async c=>{
   const {request,rules}=await applicableRequest(c,input,catalogue)
   const bank=await candidates(c,request,catalogue)
   const counts={eligible:0,excluded:0,unverified:0,'not-applicable':0}
+  const identity=questionIdentities(bank,generationCache.signatures)
   const evaluate=eligibilityFor(request,rules,catalogue)
+  const statuses=['eligible','excluded','unverified','not-applicable'] as const
+  const byIdentity=new Map<string,number>()
   const pool=bank.filter(item=>{
     const status=evaluate(item)
-    counts[status]++
+    const key=identity(item)
+    byIdentity.set(key,Math.min(byIdentity.get(key)??statuses.length,statuses.indexOf(status)))
     return status==='eligible'&&(request.difficulty==='mixed'||item.difficulty===request.difficulty)
   })
+  for(const status of byIdentity.values()) counts[statuses[status]]++
   const shortages=compilePattern(request.pattern).sections.flatMap((section,index)=>section.flatMap(({group})=>{
     const slots=Array.from({length:group.count},(_,position)=>pool.filter(item=>matchesGroup(item,group,position,request.pattern.kind==='custom')))
     const matching=slots.flat()
-    const available=Math.min(new Set(matching.map(item=>item.equivalent)).size,new Set(matching.map(questionSignature)).size)
+    const available=new Set(matching.map(identity)).size
     const emptySlots=slots.filter(items=>!items.length).length
     return available<group.count||emptySlots?[{category:group.label??request.pattern.sections[index].title,skills:group.skills,types:group.types,marks:group.marks,needed:group.count,available,emptySlots}]:[]
   }))
@@ -179,7 +185,7 @@ assessment.post('/assessment/eligibility',async c=>{
     if(!(error instanceof GenerationError)) throw error
     issue=error.message
   }
-  return c.json({counts,shortages,issue})
+  return c.json({counts,shortages,issue,duplicates:duplicateQuestionIds(bank)})
 })
 
 async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
@@ -290,6 +296,15 @@ assessment.post('/assessment/import',async c=>{
   ])
   const conflicts=[...existingResources,...existingQuestions].filter(row=>!row.identical).map(row=>row.id)
   if(apply&&conflicts.length) fail(409,'Import conflicts: '+conflicts.slice(0,10).join(', '))
+  const scopes=[...new Set(data.questions.map(item=>JSON.stringify([item.catalogue,item.medium])))].map(value=>JSON.parse(value))
+  const related=scopes.length?await database.all<QuestionRow>(
+    `SELECT a.body FROM assessment_questions a WHERE a.institution=? AND a.active=1
+      AND EXISTS (SELECT 1 FROM json_each(?) j WHERE a.catalogue=json_extract(j.value,'$[0]')
+        AND a.medium=json_extract(j.value,'$[1]'))
+      ${!privateReview(c)?publicBank:''} ORDER BY a.id LIMIT 1501`,institution,JSON.stringify(scopes)):[]
+  const incoming=new Set(data.questions.map(item=>item.id))
+  const duplicates=duplicateQuestionIds([...data.questions,...related.slice(0,1500).map(row=>JSON.parse(row.body) as Question)])
+    .filter(group=>group.some(id=>incoming.has(id)))
   if(apply) {
     // Only exact re-imports are ignored. A concurrent conflict aborts the complete batch.
     await database.batch([
@@ -303,7 +318,7 @@ assessment.post('/assessment/import',async c=>{
       audit(c,'import','assessment',data.catalogue?.id??'dataset'),
     ])
   }
-  return c.json({received:records.length+questions.length,identical:existingResources.length+existingQuestions.length-conflicts.length,conflicts,applied:apply})
+  return c.json({received:records.length+questions.length,identical:existingResources.length+existingQuestions.length-conflicts.length,conflicts,duplicates,duplicateScanLimited:related.length>1500,applied:apply})
 })
 
 const privateInput=question.transform(q=>({...q,provenance:'private' as const,reuse:'private' as const}))
@@ -416,8 +431,9 @@ assessment.post('/assessment/replacements',async c=>{
   const {request,rules}=await applicableRequest(c,original,catalogue)
   const {group}=compilePattern(request.pattern).sections[target.section][target.group]
   const position=items.filter(item=>item.number<target.number&&item.section===target.section&&item.group===target.group).length
-  const used=new Set(items.map(item=>item.question.equivalent))
-  const signatures=new Set(items.map(item=>questionSignature(item.question)))
+  const pool=await candidates(c,request,catalogue)
+  const identity=questionIdentities([...pool,...items.map(item=>item.question)])
+  const used=new Set(items.map(item=>identity(item.question)))
   const eligible=eligibilityFor(request,rules,catalogue)
   const reviewCount=items.filter(item=>item.number!==target.number&&item.question.textbookTask?.kind==='review-mcq').length
   const restrictMix=textbookMathematics(catalogue)&&request.pattern.kind==='board'&&target.question.type==='mcq'
@@ -427,10 +443,10 @@ assessment.post('/assessment/replacements',async c=>{
   }
   const peerChapters=new Set(items.filter(item=>item.number!==target.number&&item.section===target.section&&item.group===target.group)
     .flatMap(item=>distinctChapter(group,item.question)??[]))
-  const choices=(await candidates(c,request,catalogue)).filter(item=>!used.has(item.equivalent)&&
+  const choices=pool.filter(item=>!used.has(identity(item))&&
     (request.difficulty==='mixed'||item.difficulty===request.difficulty)&&
     !peerChapters.has(distinctChapter(group,item)??'')&&
-    matchesGroup(item,group,position,request.pattern.kind==='custom')&&eligible(item)==='eligible'&&fitsMix(item)&&!signatures.has(questionSignature(item)))
+    matchesGroup(item,group,position,request.pattern.kind==='custom')&&eligible(item)==='eligible'&&fitsMix(item))
   const steps=['chapter','exercise','item','part'] as const
   const locationOf=(ref:Question['refs'][number])=>ref.exercise??ref.section??'conceptual'
   function filters(field:typeof steps[number]) {
@@ -443,12 +459,19 @@ assessment.post('/assessment/replacements',async c=>{
   const searchText=(item:Question)=>item.body.flatMap(block=>block.format==='text'?[block.text]:
     block.format==='inline'?block.runs.flatMap(run=>run.format==='text'?[run.text]:[]):
     block.format==='passage'?[block.text,...block.questions.map(part=>part.text)]:[]).join(' ').normalize('NFKC').toLowerCase()
+  const seen=new Set<string>()
   const selected=choices.filter(item=>
     (!search||(sourceNumber(item)?.toString()===search)||searchText(item).includes(search))&&
     (!data.sourceRange||inSourceRange(item,data.sourceRange))&&
     item.refs.some(ref=>(!data.location||locationOf(ref)===data.location)&&(!data.ref||contains(data.ref,ref))))
-    .sort((a,b)=>compareSource(catalogue,a,b))
-  return c.json({questions:selected.slice(data.offset,data.offset+12),next:selected.length>data.offset+12?data.offset+12:null,
+    .sort((a,b)=>compareSource(catalogue,a,b)||a.id.localeCompare(b.id))
+    .filter(item=>{
+      const key=identity(item)
+      if(seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  return c.json({questions:selected.slice(data.offset,data.offset+12),total:selected.length,next:selected.length>data.offset+12?data.offset+12:null,
     chapters:filters('chapter'),exercises:filters('exercise'),items:filters('item'),parts:filters('part'),
     locations:[...new Set(choices.flatMap(q=>q.refs.filter(ref=>!data.ref?.chapter||ref.chapter===data.ref.chapter).map(ref=>
       locationOf(ref))))]})
@@ -540,8 +563,9 @@ assessment.post('/assessment/generate',async c=>{
     const before=previous?.snapshot.generated.sets
     const target=before?.[0]?.items.find(item=>item.number===data.replacementSlot)
     if(previous?.state!=='draft'||before?.length!==1||!target) return fail(422,'Choose a question in a single-set draft.')
-    const signature=questionSignature(target.question)
-    bank=bank.filter(item=>item.equivalent!==target.question.equivalent&&questionSignature(item)!==signature)
+    const identity=questionIdentities([...bank,target.question])
+    const current=identity(target.question)
+    bank=bank.filter(item=>identity(item)!==current)
   }
   try {
     if(textbookMathematics(cat)&&!bank.length) throw new GenerationError(mathematicsBankHold)

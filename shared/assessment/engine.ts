@@ -1,3 +1,5 @@
+import { questionIdentities } from './question-identity'
+export { questionSignature } from './question-identity'
 import { canonicalSkill } from './categories'
 import { inSourceRange } from './source-location'
 import { alignedQuestion, knownCoordinate, licensedQuestion, patternSourceKind, reviewedDocument } from './provenance'
@@ -130,10 +132,6 @@ export function distinctChapter(group:QuestionGroup,question:Question) {
     question.refs[0].chapter:undefined
 }
 
-export function questionSignature(question:Question) {
-  return JSON.stringify([question.body,question.options?.map(option=>JSON.stringify(option)).sort()]).replace(/\s+/gu,' ')
-}
-
 export const attemptedMarks=(pattern:Pattern)=>compilePattern(pattern).total
 
 export class GenerationError extends Error {}
@@ -176,6 +174,10 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
     }
   }
   const compiled=compilePattern(request.pattern)
+  if(catalogue.subject==='urdu'&&catalogue.grade===10&&compiled.sections.some(section=>section.some(({group})=>
+    [...group.types,...group.skills??[],...group.slots?.flatMap(slot=>[...slot?.types??[],...slot?.skills??[]])??[]].includes('central-idea')))) {
+    throw new GenerationError('Central-idea prompts are outside Grade 10 Urdu assessment.')
+  }
   if(compiled.invalidChoice || compiled.displayed>100 || compiled.total>2000) throw new GenerationError('The selected paper pattern is invalid.')
   const slots=compiled.sections.flatMap((section,s)=>section.flatMap(({group},g)=>
     Array.from({length:group.count},(_,position)=>({s,g,group,position}))))
@@ -187,23 +189,12 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
   const alignment=cache?.alignments.get(catalogue)??new WeakMap<Question,boolean>()
   cache?.alignments.set(catalogue,alignment)
   const evaluate=eligibilityFor(request,rules,catalogue,alignment)
+  const identity=questionIdentities(bank,cache?.signatures)
+  const excludedIdentities=new Set(bank.filter(q=>excluded.has(q.equivalent)).map(identity))
   const available=bank.filter(q=>needed.has(bucketKey(q.type,q.marks)) &&
     (request.difficulty==='mixed'||q.difficulty===request.difficulty) &&
-    (!excluded.has(q.equivalent)||locked.has(q.id)) && evaluate(q)==='eligible')
+    (!excludedIdentities.has(identity(q))||locked.has(q.id)) && evaluate(q)==='eligible')
     .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)
-  const signatures=new Map<string,string>()
-  const identities=new Map<string,string>()
-  for(const item of available) {
-    let signature=cache?.signatures.get(item)
-    if(signature===undefined) {
-      signature=questionSignature(item)
-      cache?.signatures.set(item,signature)
-    }
-    const identity=signatures.get(signature)??item.equivalent
-    signatures.set(signature,identity)
-    identities.set(item.id,identity)
-  }
-  const identity=(q:Question)=>identities.get(q.id)??q.equivalent
   let visits=0
   const byTypeAndMarks=Object.groupBy(available,q=>bucketKey(q.type,q.marks))
   const byBucketAndChapter=Object.groupBy(available,q=>bucketKey(q.type,q.marks)+':'+q.refs[0].chapter)
@@ -224,9 +215,16 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
       const fixed=setIndex===0?request.locked[index+1]:undefined
       const comparable=setIndex>0?sets[0].items[index].question:undefined
       const shape=comparable?.refs.map(ref=>ref.chapter).sort().join()
-      return items.filter(q=>!used.has(identity(q))&&(!fixed||q.id===fixed)&&
-        (!comparable||(q.type===comparable.type&&q.difficulty===comparable.difficulty&&
-          chapterShape.get(q)===shape)))
+      const seen=new Set<string>()
+      return items.filter(q=>{
+        const key=identity(q)
+        if(used.has(key)||fixed&&q.id!==fixed||comparable&&(q.type!==comparable.type||
+          q.difficulty!==comparable.difficulty||chapterShape.get(q)!==shape)) return false
+        const variant=JSON.stringify([key,q.type,q.difficulty,chapterShape.get(q),distinctChapter(slots[index].group,q)])
+        if(seen.has(variant)) return false
+        seen.add(variant)
+        return true
+      })
     })
     const order=slots.map((_,index)=>index).sort((a,b)=>candidates[a].length-candidates[b].length)
     const assigned=new Map<number,Question>()

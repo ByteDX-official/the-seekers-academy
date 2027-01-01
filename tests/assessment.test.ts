@@ -1,3 +1,6 @@
+import { scope2027, urduCatalogue } from '../academic/pectaa-2027/textbooks'
+import { pectaaPatterns, pectaaSyllabuses } from '../worker/assessment/pectaa'
+import { duplicateQuestionIds } from '../shared/assessment/question-identity'
 import { describe, expect, it } from 'vitest'
 import { answerKey, attemptedMarks, eligibility, generate } from '../shared/assessment/engine'
 import { compilePattern } from '../shared/assessment/pattern-layout'
@@ -168,4 +171,45 @@ describe('Source scope, pairing and document notation',()=>{
     for(let depth=0;depth<8;depth++) tree={kind:'root',value:tree}
     expect(math.safeParse({kind:'formula',tree}).success).toBe(false)
   })
+})
+
+describe('question identity',()=>{
+  it('preserves diagrams and numbered source parts while normalizing equation wrappers',()=>{
+    const fixture=bank.find(item=>item.type==='short')!
+    const key={chapter:fixture.refs[0].chapter,exercise:'ex-1-2',item:'q-7',part:'part-1'}
+    const first:Question={...fixture,provenance:'textbook',
+      alignment:{curriculumVersion:'fixture',edition:'fixture',textbook:'fixture',pages:'1',reviewed:'2026-01-01'},
+      refs:[key],body:[{format:'math',expression:{kind:'fraction',rows:[['x+1','2']]}}]}
+    const alias:Question={...first,id:'same-source',body:[{format:'math',expression:{kind:'formula',tree:{
+      kind:'fraction',numerator:{kind:'row',items:['x','+','1'].map(value=>({kind:'token',value}))},
+      denominator:{kind:'token',value:'2'},
+    }}}]}
+    const part={...alias,id:'another-part',refs:[{...key,part:'part-2'}]}
+    const diagram={...alias,id:'diagram-version',body:[...alias.body,{format:'diagram' as const,alt:'A segment',
+      lines:[[0,0,2,2]] as [number,number,number,number][]}]}
+    expect(duplicateQuestionIds([first,alias,part,diagram])).toEqual([[first.id,alias.id].sort()])
+  })
+
+  it('joins language aliases through normalized wording and reordered choices',()=>{
+    const original=bank.find(item=>item.type==='mcq')!
+    const stem={format:'text' as const,lang:'en' as const,text:'A fictional vocabulary question'}
+    const first={...original,body:[stem]}
+    const alias={...first,id:'alias',equivalent:'alias',body:[{...stem,text:'A fictional   vocabulary question'}],
+      options:first.options!.slice().reverse(),answer:first.options!.length-1-first.answer!}
+    const chain={...first,id:'alias-two',equivalent:'alias',body:[{...stem,text:'A second wording'}]}
+    expect(duplicateQuestionIds([first,alias,chain])).toEqual([[first.id,alias.id,chain.id].sort()])
+    const differentAnswer={...alias,id:'different-answer',equivalent:'different-answer',answer:alias.answer===0?1:0}
+    expect(duplicateQuestionIds([first,differentAnswer])).toEqual([])
+  })
+})
+
+it('excludes restored Grade 10 Urdu central-idea records in both selection modes',()=>{
+  const scope=scope2027(urduCatalogue)
+  const official=pectaaPatterns.find(row=>row.id==='pectaa-1266-urdu-board')!.value
+  const rules=pectaaSyllabuses.find(row=>row.value.scope.catalogue===urduCatalogue.id)!.value
+  const chapter={chapter:'unit-3'}
+  const candidate:Question={...bank[0],catalogue:urduCatalogue.id,medium:'ur',type:'prose',skills:['central-idea'],refs:[chapter]}
+  for(const pattern of [official,defaultPattern]) {
+    expect(eligibility(candidate,selection({scope,pattern,coverage:[chapter],syllabus:rules.id}),rules,urduCatalogue)).toBe('excluded')
+  }
 })
