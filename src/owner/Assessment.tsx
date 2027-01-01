@@ -33,7 +33,7 @@ type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
 const defaults={classId:'grade-10',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
 const wizard=['Setup','Pattern','Questions','Preview and export'] as const
 const spacingNames=['Compact','Normal','Relaxed','Spacious'] as const
-type Diagnostics={counts:Record<string,number>;shortages:{types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
+type Diagnostics={counts:Record<string,number>;shortages:{category:string;skills?:string[];types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
 function subjectKey(name:string) {
   const key=name.trim().toLowerCase()
   return /^(maths?|mathematics|ریاضی)$/u.test(key)?'mathematics':/^(english|انگریزی)$/u.test(key)?'english':
@@ -263,9 +263,9 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const shownQuestions=set?.items.slice(questionPage*8,questionPage*8+8)??[]
   const diagnostics=coverageReport&&<div className="stack" aria-live="polite">
     <p>{Object.entries(coverageReport.counts).map(([name,value])=>t(name)+': '+value).join(' · ')}</p>
-    {coverageReport.shortages.map((row,index)=><p key={index}>{row.types.join(' / ')} · {row.marks} {t('marks')} ·
-      {' '+row.available+'/'+row.needed+' '+t('eligible questions')}{row.emptySlots>0&&' · '+row.emptySlots+' '+t('unfilled pairing slots')}</p>)}
-    {coverageReport.issue&&<Alert error>{t(coverageReport.issue)} {t('Select more chapters, use Mixed difficulty or reduce the given count.')}</Alert>}
+    {coverageReport.shortages.map((row,index)=><p key={index}>{row.category} · {(row.skills??row.types).join(' / ')} · {row.marks} {t('marks')} ·
+      {' '+row.available+'/'+row.needed+' '+t('eligible questions')}{row.emptySlots>0&&' · '+row.emptySlots+' '+t('slots with no eligible questions')}</p>)}
+    {coverageReport.issue&&<Alert error>{t(coverageReport.issue)}</Alert>}
   </div>
   return <div className={'stack assessment'+(mathWizard?' math-assessment':'')}>
     <PageTitle title="Test Generator" subtitle="Create, review and print Academy examination papers.">
@@ -355,7 +355,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           </li>)}</ul></li>)}</ol>
       </details>}
       <div className="assessment-marks" role="status">{attemptedMarks(activePattern)} {t('marks')}</div>
-      <DailyPattern key={catalogue.id+chosenPattern} value={activePattern} subject={catalogue.subject} change={changePattern}/>
+      <DailyPattern key={catalogue.id+chosenPattern} value={activePattern} subject={catalogue.subject} chapters={chapters} coverage={selectedChapters} change={changePattern}/>
       <details className="assessment-fieldset"><summary>{t('Paper options and saved patterns')}</summary>
         <div className="stack">
           <PatternForm value={activePattern} change={changePattern}/>

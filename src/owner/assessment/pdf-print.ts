@@ -1,6 +1,6 @@
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
-import { layoutPages } from './render'
+import { layoutPages, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
 import { paperFileStem } from './formatting'
@@ -31,10 +31,19 @@ export async function outputPdf(paper:PaperSnapshot,set:PaperSet,layout:Layout,k
       window.addEventListener('afterprint',clean,{once:true})
       try {window.print();printing=true} catch(error) {clean();throw error}
     } else {
-      const [{PDFDocument},{getFontEmbedCSS,toPng}]=await Promise.all([import('pdf-lib'),import('html-to-image')])
+      const [{PDFDocument},{toPng}]=await Promise.all([import('pdf-lib'),import('html-to-image')])
       const pdf=await PDFDocument.create()
       pdf.setTitle(paper.meta.title)
-      const fontEmbedCSS=await getFontEmbedCSS(pages[0],{preferredFontFormat:'woff2'})
+      // Keep font data inside the rasterized page and avoid scanning application stylesheets.
+      let fontEmbedCSS=''
+      if(useUrdu(paper)||pages.some(page=>page.querySelector('[lang="ur"]'))) {
+        const response=await fetch('/assets/fonts/noto-nastaliq-urdu.ttf')
+        if(!response.ok) throw new Error('Unable to load the Urdu font for PDF export.')
+        const {strFromU8}=await import('fflate')
+        const base64=btoa(strFromU8(new Uint8Array(await response.arrayBuffer()),true))
+        fontEmbedCSS='@font-face{font-family:"Noto Nastaliq Urdu";src:url(data:font/ttf;base64,'+base64+
+          ') format("truetype");font-weight:400;}'
+      }
       for(const page of pages) {
         const png=await toPng(page,{pixelRatio:2,backgroundColor:'#ffffff',fontEmbedCSS})
         const image=await pdf.embedPng(png)

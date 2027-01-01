@@ -148,11 +148,12 @@ assessment.post('/assessment/eligibility',async c=>{
     counts[status]++
     return status==='eligible'&&(request.difficulty==='mixed'||item.difficulty===request.difficulty)
   })
-  const shortages=compilePattern(request.pattern).sections.flatMap(section=>section.flatMap(({group})=>{
-    const slots=Array.from({length:group.count},(_,position)=>pool.filter(item=>matchesGroup(item,group,position)))
-    const available=new Set(slots.flat().map(item=>item.equivalent)).size
+  const shortages=compilePattern(request.pattern).sections.flatMap((section,index)=>section.flatMap(({group})=>{
+    const slots=Array.from({length:group.count},(_,position)=>pool.filter(item=>matchesGroup(item,group,position,request.pattern.kind==='custom')))
+    const matching=slots.flat()
+    const available=Math.min(new Set(matching.map(item=>item.equivalent)).size,new Set(matching.map(questionSignature)).size)
     const emptySlots=slots.filter(items=>!items.length).length
-    return available<group.count||emptySlots?[{types:group.types,marks:group.marks,needed:group.count,available,emptySlots}]:[]
+    return available<group.count||emptySlots?[{category:group.label??request.pattern.sections[index].title,skills:group.skills,types:group.types,marks:group.marks,needed:group.count,available,emptySlots}]:[]
   }))
   let issue:string|undefined
   try {
@@ -413,7 +414,7 @@ assessment.post('/assessment/replacements',async c=>{
   const choices=(await candidates(c,request,catalogue)).filter(item=>!used.has(item.equivalent)&&
     (request.difficulty==='mixed'||item.difficulty===request.difficulty)&&
     !peerChapters.has(distinctChapter(group,item)??'')&&
-    matchesGroup(item,group,position)&&eligible(item)==='eligible'&&fitsMix(item)&&!signatures.has(questionSignature(item)))
+    matchesGroup(item,group,position,request.pattern.kind==='custom')&&eligible(item)==='eligible'&&fitsMix(item)&&!signatures.has(questionSignature(item)))
   const steps=['chapter','exercise','item','part'] as const
   const locationOf=(ref:Question['refs'][number])=>ref.exercise??ref.section??'conceptual'
   function filters(field:typeof steps[number]) {

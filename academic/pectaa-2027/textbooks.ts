@@ -109,7 +109,8 @@ export function mathCatalogue(topics:Coordinate[]):Catalogue {
 
 export const englishCatalogue=cat('english',[
   ...englishUnits.map(([number,,name])=>({id:unitRef(number).chapter,name,number,detail:[]})),
-  {id:'review-1',name:'Review I',number:11,detail:[]},{id:'review-2',name:'Review II',number:12,detail:[]},
+  ...['review-1','review-2'].map((id,index)=>({id,name:index?'Review II':'Review I',number:11+index,
+    detail:[{chapter:id,topic:'documented-retained-content'}]})),
   {id:companionChapters.english,name:'English Grammar and Composition 9–10',number:13,detail:[]},
 ])
 export const urduCatalogue=cat('urdu',[
@@ -128,7 +129,8 @@ export function syllabus1266(catalogue:Catalogue,includes:Coordinate[],exclusion
 
 export function languageSyllabus(catalogue:Catalogue,omit:number[]):Syllabus {
   return syllabus1266(catalogue,catalogue.chapters.filter(chapter=>!omit.includes(chapter.number)&&!chapter.id.startsWith('review-'))
-    .map(chapter=>({chapter:chapter.id})),omit.map(number=>({ref:unitRef(number),effect:'exclude'})))
+    .map(chapter=>({chapter:chapter.id})).concat(catalogue.chapters.filter(chapter=>chapter.id.startsWith('review-'))
+      .map(chapter=>({chapter:chapter.id,topic:'documented-retained-content'}))),omit.map(number=>({ref:unitRef(number),effect:'exclude'})))
 }
 
 export function alignment(catalogue:Catalogue, pages:string) {

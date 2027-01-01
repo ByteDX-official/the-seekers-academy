@@ -54,7 +54,7 @@ export const englishPattern:Pattern={
     ],undefined,'20 minutes'),
     section('Q2 · Subjective',[group('short',2,8,5,[...repeated(4,skill('closed-text-review',early)),...repeated(4,skill('closed-text-review',late))])],
       undefined,'130 minutes for all subjective questions'),
-    section('Q3',[group('translation',8,2,1,[skill('passage',early),skill('passage',late)])],undefined,
+    section('Q3',[group('translation',8,2,1,[skill('passage',refs([1,3,5])),skill('passage',refs([6,8]))])],undefined,
       'Translate one of the two passages into Urdu. English-medium candidates may instead rewrite one in simple English.'),
     section('Q4',[],[choice('Poetry',1,[
       option('Summary',[group('poetry',5,1,1,[skill('summary',[{chapter:'unit-9'}])])]),

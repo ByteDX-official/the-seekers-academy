@@ -6,13 +6,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { strFromU8, unzipSync } from 'fflate'
 import { answerKey, eligibilityFor } from '../../shared/assessment/engine'
+import { compilePattern } from '../../shared/assessment/pattern-layout'
 import type { SavedPaper } from '../../shared/assessment/paper'
 import type { Pattern, Question } from '../../shared/assessment/schema'
 import { pkDate } from '../../shared/calendar'
 import { draftCatalogue, mathematicsDrafts } from '../../academic/pectaa-2027/math-drafts'
 import { mathPattern } from '../../academic/pectaa-2027/patterns'
 import { mathematicsCatalogue, mathematicsSyllabus } from '../../academic/pectaa-2027/mathematics'
-import { englishCatalogue, scope2027, urduCatalogue } from '../../academic/pectaa-2027/textbooks'
+import { companionChapters, englishCatalogue, scope2027, urduCatalogue } from '../../academic/pectaa-2027/textbooks'
 import { pectaaPatterns, pectaaSyllabuses } from '../../worker/assessment/pectaa'
 import { mathFormattingFixtures } from '../math-textbook-fixtures'
 
@@ -822,14 +823,16 @@ test('Owner verifies the Mathematics textbook hold, replacements and board layou
   expect(boardWord).toContain('2½ Hours')
   expect(boardWord).not.toMatch(/Private textbook review|Notice 1266 pairing|Reviewed syllabus status/iu)
   const normalPages=await page.locator('.assessment-sheet').count()
+  await expect(page.locator('.assessment-sheet').first().locator('[data-question-type]:not([data-question-type="mcq"])')).toHaveCount(0)
   await spacing.selectOption('1.8')
   await expect(spacing).toBeEnabled()
   await expect(page.getByText(/^A4 pages/u)).toBeVisible()
-  expect(await page.locator('.assessment-sheet').count()).toBeGreaterThan(normalPages)
+  await expect(page.locator('.assessment-sheet').first()).toHaveCSS('line-height','23.4px')
+  expect(await page.locator('.assessment-sheet').count()).toBeGreaterThanOrEqual(normalPages)
   await spacing.selectOption('1.3')
   await expect(spacing).toBeEnabled()
   await layout.selectOption('two')
-  await expect(page.getByText('This paper exceeds half an A4 sheet at a readable size. Choose compact A4.',{exact:true})).toBeVisible()
+  await expect(page.getByText('Choose an A4 layout with separate objective and subjective pages.',{exact:true})).toBeVisible()
   await layout.selectOption('compact')
   await setup()
 
@@ -916,4 +919,147 @@ test('Owner verifies the Mathematics textbook hold, replacements and board layou
   const response=await anonymous.request.post(path+'replacements',{data:{paper:daily.id,slot:1},headers:{Origin:origin}})
   expect(response.status()).toBe(401)
   await anonymous.close()
+})
+
+test('fictional language banks support 50-mark custom papers and readable Urdu exports',async({page,context})=>{
+  test.setTimeout(120_000)
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'language-custom-fixture')])
+  const request=page.request
+  const {subjects}=await (await request.get(path+'catalogue')).json() as {subjects:{id:string;name:string;class_id:string}[]}
+  const csp:string[]=[]
+  page.on('console',message=>{
+    if(/violates.*Content Security Policy/iu.test(message.text())) csp.push(message.text().split('violates')[1])
+  })
+  for(const book of [englishCatalogue,urduCatalogue]) {
+    const rtl=book.subject==='urdu'
+    const scope=scope2027(book)
+    const companion=book.companions![0]
+    const companionChapter=rtl?companionChapters.urdu:companionChapters.english
+    const boardPattern=pectaaPatterns.find(entry=>entry.id==='pectaa-1266-'+book.subject+'-board')!
+    const rules=pectaaSyllabuses.find(entry=>entry.value.scope.catalogue===book.id)!.value
+    const coverage=rules.rules.filter(rule=>rule.effect==='include').map(rule=>rule.ref)
+    const configuration=rtl?[
+      ['mcq',8,8,1],['short',6,5,2],['writing',1,1,12,'essay'],['prose',2,1,5,'summary'],
+      ['comprehension',1,1,8],['prose',2,1,7,'prose-explanation',undefined,'passage'],['poetry',1,1,2,'nazm'],
+    ] as const:[
+      ['mcq',2,2,1,'verb-form'],['mcq',2,2,1,'spelling'],['mcq',2,2,1,'meaning'],['mcq',2,2,1,'grammar'],
+      ['short',6,5,2,undefined,'unit-6'],['poetry',1,1,5,'summary','unit-9'],
+      ['grammar',3,3,1,'reported-speech',companionChapter,'indirect-speech'],['grammar',2,2,1,'word-pair'],
+      ['translation',1,1,5,'urdu-passage',companionChapter,'urdu-to-english'],
+      ['translation',2,1,5,'english-passage','unit-6','passage'],['writing',2,1,12,'essay',companionChapter],
+    ] as const
+    const customSections:Pattern['sections']=configuration.slice(0,rtl?6:configuration.length).map(([type,count,attempt,marks,skill,chapter])=>({
+      title:skill??type,instructions:'',groups:[{types:[type],count,attempt,marks,skills:skill?[skill]:undefined,chapters:chapter?[chapter]:[]}],
+    }))
+    const pattern:Pattern={kind:'custom',title:'Fictional custom 50',duration:65,sections:customSections}
+    const rows:Question[]=[]
+    function add(type:string,marks:number,skills:string[],ref:Question['refs'][number]) {
+      const index=rows.length
+      const id='fictional-'+book.subject+'-'+index
+      const lang:'en'|'ur'=scope.medium==='ur'?'ur':'en'
+      const prose='سکول کی لائبریری میں بچوں نے نئی کتابیں دیکھیں۔ انہوں نے کہانی پڑھ کر اپنے دوستوں کے ساتھ اس پر بات کی۔'
+      const text=(text:string)=>({format:'text' as const,lang,text})
+      const body:Question['body']=type==='comprehension'?[{format:'passage',lang,text:prose.repeat(5)+' '+index,
+        questions:Array.from({length:5},(_,i)=>({id:'part-'+i,text:'طلبہ نے لائبریری میں کیا کام کیا؟'}))}]:
+        rtl&&type==='prose'&&skills.includes('passage')?[{format:'inline',lang,runs:[
+          {format:'text',text:prose.repeat(3)+' '+index+' '},
+          ...['لائبریری','کتابیں','کہانی'].map(word=>({format:'text' as const,text:word+' ',underline:true as const})),
+        ]}]:rtl&&type==='poetry'?[text('باغ میں بچوں نے دیکھا ایک پھول '+index+'\nصبح کے موسم میں چمکا ایک پھول')]:
+        [text(rtl?'یہ فرضی مشق ہے۔ '+index:'Fictional assessment question '+index+'.')]
+      const source=ref.chapter===companionChapter?companion:book.textbooks![0]
+      rows.push({id,equivalent:id,revision:1,catalogue:book.id,medium:scope.medium,refs:[ref],
+        type,marks,difficulty:'medium',provenance:'textbook',verification:'reviewed',reuse:'original',skills,body,
+        languageSource:{kind:type==='short'?'exercise':'textbook',id},
+        alignment:{curriculumVersion:book.curriculumVersion!,edition:source.id,textbook:source.source,pages:'Fixture',reviewed:'2026-01-01'},
+        ...(type==='mcq'?{options:['A','B','C','D'].map(option=>[text(option)]),answer:0}:{}),
+      })
+    }
+    for(const section of compilePattern(boardPattern.value).sections) for(const {group} of section) {
+      group.slots?.forEach((slot,index)=>{
+        const ref=slot?.refs?.[index%slot.refs.length]
+        if(ref) add(group.types[0],group.marks,slot.skills??[],ref)
+      })
+    }
+    for(const [type,count,,marks,skill,chapter,sourceSkill] of configuration) {
+      for(let i=0;i<count+1;i++) {
+        const ref={chapter:chapter??(rtl?'unit-3':'unit-6')}
+        add(type,marks===1?1:marks+1,sourceSkill?[sourceSkill]:skill?[skill]:[],ref)
+      }
+    }
+    const quote=(value:string)=>"'"+value.replaceAll("'","''")+"'"
+    execute('INSERT INTO assessment_questions(institution,id,revision,catalogue,medium,type,chapter,body,active) VALUES '+
+      rows.map(row=>"('academy',"+quote(row.id)+",1,"+[row.catalogue,row.medium,row.type,row.refs[0].chapter,JSON.stringify(row)]
+        .map(quote).join(',')+',1)').join(','))
+    const subjectId=subjects.find(entry=>entry.class_id==='grade-10'&&entry.name.toLowerCase()===book.subject)!.id
+    const title='Fictional '+book.subject+' custom 50'
+    const meta={title,classId:'grade-10',subjectId}
+    const input={scope,coverage,pattern,seed:'custom-language-retest'}
+    const pool=await write<{shortages:unknown[];issue?:string}>(request,'eligibility',input,200)
+    expect(pool.shortages).toEqual([])
+    expect(pool.issue).toBeUndefined()
+    const custom=await write<SavedPaper>(request,'generate',{meta,request:input})
+    const generated=custom.snapshot.generated
+    expect(generated.total).toBe(50)
+    expect(new Set(generated.sets[0].items.map(item=>item.question.id)).size).toBe(generated.sets[0].items.length)
+    const replacement=await write<{questions:Question[]}>(request,'replacements',{paper:custom.id,slot:rtl?15:17},200)
+    expect(replacement.questions.length).toBeGreaterThan(0)
+    const boardTitle='Fictional '+book.subject+' board 75'
+    const board=await write<SavedPaper>(request,'generate',{meta:{...meta,title:boardTitle},patternId:boardPattern.id,
+      request:{scope,coverage,seed:'board-language-retest'}})
+    expect(board.snapshot.generated.total).toBe(75)
+    if(!rtl) {
+      const items=board.snapshot.generated.sets[0].items
+      const shorts=items.filter(item=>item.section===1).map(item=>item.question.refs[0].chapter)
+      expect(shorts.slice(0,4).every(ref=>['unit-1','unit-2','unit-3','unit-5','review-1'].includes(ref))).toBe(true)
+      expect(shorts.slice(4).every(ref=>['unit-6','unit-8','unit-9','review-2'].includes(ref))).toBe(true)
+      expect(items.filter(item=>item.section===2).map(item=>item.question.refs[0].chapter)).toEqual(['unit-1','unit-8'])
+    }
+    await page.goto('/portal/assessment')
+    await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+    await page.locator('.assessment-history').filter({hasText:rtl?boardTitle:title}).getByRole('button',{name:'Open paper'}).click()
+    await expect(page.getByText(/^A4 pages/u)).toBeVisible()
+    const sheet=page.locator('.assessment-sheet')
+    await expect(sheet.first()).toHaveAttribute('dir',rtl?'rtl':'ltr')
+    if(rtl) {
+      await expect(sheet.first().locator('[data-question-type]:not([data-question-type="mcq"])')).toHaveCount(0)
+      await expect(sheet.locator('u')).toHaveCount(6)
+      expect(await sheet.locator('u').first().evaluate(node=>getComputedStyle(node).fontWeight)).toBe('700')
+      const firstMisra=sheet.locator('[data-question-type="poetry"] [lang="ur"]').first()
+      expect(await firstMisra.evaluate(first=>{
+        const right=first.getBoundingClientRect()
+        const left=first.nextElementSibling?.getBoundingClientRect()
+        return Boolean(left&&Math.abs(right.top-left.top)<1&&right.left>=left.right)
+      })).toBe(true)
+    }
+    const artifacts=process.env.ACADEMY_ASSESSMENT_ARTIFACTS??'test-results/assessment'
+    mkdirSync(artifacts,{recursive:true})
+    const expectedPages=await sheet.count()
+    const specimen=rtl?'fictional-urdu-board':'fictional-english-custom'
+    for(const ext of ['pdf','docx']) {
+      const download=page.waitForEvent('download')
+      await page.getByRole('button',{name:'Download '+ext.toUpperCase(),exact:true}).click()
+      const file=artifacts+'/'+specimen+'.'+ext
+      await (await download).saveAs(file)
+      if(ext==='pdf') {
+        const {PDFDocument}=await import('pdf-lib')
+        expect((await PDFDocument.load(readFileSync(file))).getPageCount()).toBe(expectedPages)
+      } else if(rtl) {
+        const xml=strFromU8(unzipSync(readFileSync(file))['word/document.xml'])
+        expect(xml.match(/<w:u w:val="single"\/>/gu)).toHaveLength(6)
+        expect(xml).toContain('<w:bidiVisual/>')
+      }
+    }
+    await sheet.first().screenshot({path:artifacts+'/'+specimen+'-preview.png'})
+    if(rtl) {
+      await page.evaluate(()=>{window.print=()=>{document.documentElement.dataset.printed='ready'}})
+      await page.getByRole('button',{name:'Print',exact:true}).click()
+      await expect(page.locator('html')).toHaveAttribute('data-printed','ready')
+      const printed=await page.pdf({path:artifacts+'/'+specimen+'-print.pdf',preferCSSPageSize:true})
+      const {PDFDocument}=await import('pdf-lib')
+      expect((await PDFDocument.load(printed)).getPageCount()).toBe(expectedPages)
+      await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))
+    }
+    expect(csp).toEqual([])
+  }
 })

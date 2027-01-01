@@ -6,7 +6,7 @@ import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, optionLetter, pairQuestions, paperFormat, questionBlocks, questionLabel, separateObjective, sessionHeading, sourceCropSize, textbookMathLayout, urduNumber, useUrdu } from './render'
+import { compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, isWritingTopic, itemSubpart, languageAlternativeAttempt, languageBlocks, languageMarks, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, optionLetter, pairQuestions, paperFormat, questionBlocks, questionLabel, separateObjective, sherLines, sourceCropSize, textbookMathLayout, urduNumber, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
 import { paperFileStem, paperTypography } from './formatting'
@@ -60,12 +60,13 @@ function equation(block:Extract<Block,{format:'math'}>) {
   return '<w:p><w:pPr><w:keepNext/></w:pPr><m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath></w:p>'
 }
 function inlineContent(block:Extract<Block,{format:'inline'}>) {
-  return block.runs.map(run=>run.format==='text'?wordText(run.text,block.lang==='ur',run.underline,run.bold):
+  return block.runs.map(run=>run.format==='text'?wordText(run.text,block.lang==='ur',run.underline,run.bold||block.lang==='ur'&&run.underline):
     '<m:oMath>'+omml(expressionTree(run.expression))+'</m:oMath>').join('')
 }
 export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,keys=false) {
   const two=layout==='two'
   const math=textbookMathLayout(paper)
+  const language=['english','urdu'].includes(paper.generated.catalogue.subject)
   const typography=paperTypography(paper)
   if(two) {
     const host=document.createElement('div')
@@ -113,9 +114,9 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     }
     return block.format==='math'?equation(block):picture(diagramCanvas(block),block.alt,900000,900000)
   }
-  const boldLine=(title:string,marks='')=>'<w:p><w:pPr><w:keepNext/><w:keepLines/>'+
-    (marks?'<w:tabs><w:tab w:val="right" w:pos="10280"/></w:tabs>':'')+
-    '</w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">'+xml(title)+'</w:t>'+
+  const boldLine=(title:string,marks='',bidi=false)=>'<w:p><w:pPr><w:keepNext/><w:keepLines/>'+
+    (bidi?'<w:bidi/>':'')+(marks?'<w:tabs><w:tab w:val="'+(bidi?'left':'right')+'" w:pos="10280"/></w:tabs>':'')+
+    '</w:pPr><w:r><w:rPr><w:b/><w:bCs/>'+(bidi?'<w:rtl/>':'')+'</w:rPr><w:t xml:space="preserve">'+xml(title)+'</w:t>'+
     (marks?'<w:tab/><w:t>'+xml(marks)+'</w:t>':'')+'</w:r></w:p>'
   function mathContent(blocks:Block[],prefix:string,keep:boolean) {
     let content='',runs=''
@@ -168,47 +169,62 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     if(details.length) body+=para(details.join('    ·    '),rtl)
     if(paper.meta.instructions) body+=para(paper.meta.instructions,rtl)
     const groups=compilePattern(paper.generated.request.pattern).sections
-    let groupIndex=0,split=false,firstShort=''
+    let groupIndex=0,split=false,firstShort='',spellInstruction=false
+    let topics:string[]=[]
     set.items.forEach((item,index)=>{
       const before=set.items[index-1]
       const section=paper.generated.request.pattern.sections[item.section]
       const {group,headings}=groups[item.section][item.group]
       // Let Word paginate editable equations with its own metrics. Keep the optional objective divider.
-      if(layout==='standard'&&!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq') {
+      if(!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq') {
         body+='<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>'
         split=true
       }
       const first=before?.section!==item.section
       const objective=objectiveSection(groups[item.section])
-      const compactTitle=first&&!objective&&headings.length===0&&section.groups.length===1
       const mathFirst=math&&first&&section.groups.length===1&&headings.length===0
       if(first){
-        const title=sessionHeading(section.title,groups[item.section],rtl)
         body+=math?boldLine(mathSectionTitle(section.title,item.section+1,mathFirst?group:undefined),mathFirst?mathMarks(group):''):
-          para(title+(compactTitle&&group.count>1?' · '+labels.choice(group.attempt,group.count,group.marks):''),rtl,true,false,true)
-        if(section.instructions) body+=math?boldLine(section.instructions):para(section.instructions,rtl,false,false,true)
+          boldLine(section.title,objective?languageMarks(groups[item.section].reduce((sum,entry)=>sum+entry.group.count,0),1,rtl):'',rtl)
+        if(section.instructions) body+=math?boldLine(section.instructions):para(section.instructions,rtl,true,false,true)
       }
       if(first||before.group!==item.group) {
         groupIndex=0
+        if(first) spellInstruction=false
         if(group.label) body+=para(group.label,rtl,true,false,true)
         for(const heading of headings) {
-          body+=math?(heading.kind==='option'?boldLine(heading.title,mathMarks(group)):boldLine(groupHeading(heading,false))):
-            para(groupHeading(heading,rtl,group),rtl,true,false,true)
+          if(math) body+=heading.kind==='option'?boldLine(heading.title,mathMarks(group)):boldLine(groupHeading(heading,false))
+          else if(!language) body+=para(groupHeading(heading,rtl,group),rtl,true,false,true)
+          else if(heading.kind==='option') {
+            if(heading.number>1) body+=para(rtl?'یا':'OR',rtl,true,true,true)
+            body+=para(heading.title,rtl,true,false,true)
+          } else if(heading.attempt!==1) body+=para(languageAlternativeAttempt(heading.attempt,rtl),rtl,true,false,true)
         }
         if(math&&!mathFirst&&!headings.length&&!objective) body+=boldLine(mathAttempt(group),mathMarks(group))
-        if(!math&&!objective&&!compactTitle&&!(headings.length&&group.attempt===group.count)) {
-          body+=para(labels.choice(group.attempt,group.count,group.marks),rtl,false,false,true)
-        }
+        if(!math&&!objective) body+=boldLine(group.count>1?labels.choice(group.attempt,group.count,group.marks):'',
+          languageMarks(group.attempt,group.marks,rtl),rtl)
       }
       const question=item.question
       const edit=editingText(paper,set.label,item.number)
       const options=question.options??[]
+      if(language&&groupIndex>0&&group.attempt===1&&question.type!=='mcq'&&!isWritingTopic(question)) {
+        body+=para(rtl?'یا':'OR',rtl,true,true,true)
+      }
       const numbering=questionLabel(paper,item,groupIndex++)
       const original=question.body[0]
-      const blocks=edit&&original.format==='text'?[{...original,text:edit}]:questionBlocks(question)
+      const blocks=edit&&original.format==='text'?[{...original,text:edit}]:languageBlocks(question,questionBlocks(question))
       let content=''
+      const sher=rtl&&!edit?sherLines(question):[]
       if(math) content+=mathContent(blocks,numbering,Boolean(options.length))
-      else if(blocks[0].format==='text'){
+      else if(question.type==='mcq'&&question.skills?.includes('spelling')) {
+        if(!spellInstruction&&!group.label) body+=para('Choose the correct spelling.',false,true,false,true)
+        spellInstruction=true
+        content+=para(numbering,rtl,true,false,true)
+      } else if(sher.length&&sher.every(line=>line.length<=58)) {
+        content+='<w:tbl><w:tblPr><w:bidiVisual/><w:tblLayout w:type="fixed"/></w:tblPr>'+
+          '<w:tblGrid><w:gridCol w:w="5000"/><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'+
+          cell(5000,para(numbering+' '+sher[0],true))+cell(5000,para(sher[1],true))+'</w:tr></w:tbl>'
+      } else if(blocks[0].format==='text'){
         const [first,...remaining]=blocks
         content+=render({...first,text:numbering+' '+first.text},Boolean(remaining.length||options.length))
         content+=remaining.map((block,index)=>render(block,index<remaining.length-1||options.length>0)).join('')
@@ -234,7 +250,18 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
         content+=blocks.map((block,index)=>render(block,choice<options.length-1||index<blocks.length-1,
           index===0?optionLetter(choice,rtl)+'.':'')).join('')
       })
-      if(firstShort) {
+      if(!math&&isWritingTopic(question)) {
+        topics.push(content)
+        const next=set.items[index+1]
+        if(next?.section===item.section&&next.group===item.group) return
+        if(topics.length>1&&topics.length<=4) {
+          const width=Math.floor(10000/topics.length)
+          body+='<w:tbl><w:tblPr>'+(rtl?'<w:bidiVisual/>':'')+'<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>'+
+            ('<w:gridCol w:w="'+width+'"/>').repeat(topics.length)+'</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'+
+            topics.map(topic=>cell(width,topic)).join('')+'</w:tr></w:tbl>'
+        } else body+=topics.join('')
+        topics=[]
+      } else if(firstShort) {
         body+='<w:tbl><w:tblPr>'+(rtl?'<w:bidiVisual/>':'')+'<w:tblW w:w="10000" w:type="dxa"/>'+
           '<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/><w:gridCol w:w="5000"/></w:tblGrid>'+
           '<w:tr><w:trPr><w:cantSplit/></w:trPr>'+cell(5000,firstShort)+cell(5000,content)+'</w:tr></w:tbl>'

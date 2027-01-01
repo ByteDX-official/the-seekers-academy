@@ -15,6 +15,7 @@ function buildRevision() {
 
 export default defineConfig({
   define:{ __ACADEMY_BUILD__:JSON.stringify(buildRevision()) },
+  build: {assetsInlineLimit:file=>/\.(?:woff2?|ttf|otf)$/iu.test(file)?false:undefined},
   server: {
     port: 5173,
     fs: { deny: ['.env', '.env.*', '.dev.vars', '.dev.vars.*', '*.{crt,pem,key}',

@@ -105,14 +105,26 @@ export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:
   }
 }
 
-export function matchesGroup(question:Question,group:QuestionGroup,position:number) {
+const customSkillAliases:Record<string,string[]> = {
+  'english-passage':['passage'],
+  'urdu-passage':['urdu-to-english'],
+  'reported-speech':['indirect-speech'],
+  'poetry-context':['stanza'],
+  'prose-explanation':['passage'],
+}
+
+export function matchesGroup(question:Question,group:QuestionGroup,position:number,custom=false) {
   if(!Number.isInteger(position)||position<0||position>=group.count) return false
   const constraint=group.slots?.[position]
   const refs=constraint?.refs
-  return group.types.includes(question.type)&&question.marks===group.marks&&
-    (!group.skills||group.skills.every(skill=>question.skills?.includes(skill)))&&
+  const hasSkill=(skill:string)=>question.skills?.includes(skill)||
+    custom&&customSkillAliases[skill]?.some(alias=>question.skills?.includes(alias))
+  const legacyProseExplanation=custom&&question.medium==='ur'&&group.types.join()==='prose'&&!group.skills&&!group.slots
+  return group.types.includes(question.type)&&(custom||question.marks===group.marks)&&
+    !(legacyProseExplanation&&question.skills?.includes('summary'))&&
+    (!group.skills||group.skills.every(hasSkill))&&
     (!constraint?.types||constraint.types.includes(question.type))&&
-    (!constraint?.skills||constraint.skills.every(skill=>question.skills?.includes(skill)))&&
+    (!constraint?.skills||constraint.skills.every(hasSkill))&&
     (!refs||question.refs.every(ref=>refs.some(scope=>contains(scope,ref))))&&
     (!group.chapters.length||question.refs.every(ref=>group.chapters.includes(ref.chapter)))
 }
@@ -172,7 +184,8 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
   const slots=compiled.sections.flatMap((section,s)=>section.flatMap(({group},g)=>
     Array.from({length:group.count},(_,position)=>({s,g,group,position}))))
   if(Object.keys(request.locked).some(number=>Number(number)>slots.length)) throw new GenerationError('A locked question no longer has a slot.')
-  const bucketKey=(type:string,marks:number)=>type+':'+marks
+  const custom=request.pattern.kind==='custom'
+  const bucketKey=(type:string,marks:number)=>custom?type:type+':'+marks
   const needed=new Set(slots.flatMap(({group})=>group.types.map(type=>bucketKey(type,group.marks))))
   const excluded=new Set([...request.exclude,...recent]), locked=new Set(Object.values(request.locked))
   const alignment=cache?.alignments.get(catalogue)??new WeakMap<Question,boolean>()
@@ -204,7 +217,7 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
     return [...new Set(group.types)].flatMap(type=>{
       const key=bucketKey(type,group.marks)
       return chapters.length?chapters.flatMap(chapter=>byBucketAndChapter[key+':'+chapter]??[]):byTypeAndMarks[key]??[]
-    }).filter(q=>matchesGroup(q,group,position))
+    }).filter(q=>matchesGroup(q,group,position,custom))
   })
   const chapterShape=new Map(available.map(q=>[q,q.refs.map(ref=>ref.chapter).sort().join()]))
   const next=random(request.seed)
@@ -273,6 +286,12 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
       rankings.clear()
       if(!match(index,new Set())) {
         const {s,g,group}=slots[index]
+        if(custom) {
+          const title=group.label??request.pattern.sections[s].title
+          const available=new Set(candidates[index].map(identity)).size
+          throw new GenerationError(title+' ('+(group.skills??group.types).join(' / ')+'): cannot fill '+group.count+
+            ' distinct questions. This slot has '+available+' eligible candidates within the selected coverage and filters.')
+        }
         throw new GenerationError('Set '+String.fromCharCode(65+setIndex)+', section '+(s+1)+', group '+(g+1)+
           ' cannot fill '+group.count+' distinct '+group.types.join('/')+' slots at '+group.marks+
           ' marks. Expand eligible coverage, reduce the question count or relax difficulty/reuse limits.')
