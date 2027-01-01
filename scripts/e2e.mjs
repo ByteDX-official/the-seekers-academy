@@ -17,19 +17,21 @@ try {
   config.no_bundle=true
   config.rules=[{type:'ESModule',globs:['**/*.js']}]
   const privateBank=env.ACADEMY_PRIVATE_MATH_BANK
-  if(privateBank){
+  const languageBanks=env.ACADEMY_LANGUAGE_REVIEW_DIR
+  if(privateBank||languageBanks){
     function outsideRepo(path){
       const location=relative(process.cwd(),realpathSync(path))
       return location==='..'||location.startsWith('..'+sep)||isAbsolute(location)
     }
-    if(!outsideRepo(privateBank)||!env.ACADEMY_ASSESSMENT_ARTIFACTS||!outsideRepo(env.ACADEMY_ASSESSMENT_ARTIFACTS)||
+    if(privateBank&&!outsideRepo(privateBank)||languageBanks&&!outsideRepo(languageBanks)||
+      !env.ACADEMY_ASSESSMENT_ARTIFACTS||!outsideRepo(env.ACADEMY_ASSESSMENT_ARTIFACTS)||
       env.ACADEMY_PRIVATE_MATH_ARCHIVE&&!outsideRepo(env.ACADEMY_PRIVATE_MATH_ARCHIVE)) {
-      throw new Error('The private Mathematics input and output must exist outside the repository.')
+      throw new Error('Private assessment inputs and outputs must exist outside the repository.')
     }
   }
   writeFileSync(join(state,'wrangler.json'),JSON.stringify(config))
   writeFileSync(join(state,'.dev.vars'),'APP_ENV=development\nAPP_ORIGIN=http://localhost:5173\nPUSH_ENABLED=false\nOWNER_SETUP_TOKEN='+
-    randomBytes(32).toString('base64url')+'\n'+(privateBank?'PRIVATE_MATH_REVIEW=true\n':''),{mode:0o600})
+    randomBytes(32).toString('base64url')+'\n'+(privateBank||languageBanks?'PRIVATE_MATH_REVIEW=true\n':''),{mode:0o600})
   for(const command of [
     ['node_modules/wrangler/bin/wrangler.js','d1','migrations','apply','DB','--local','--persist-to',state],
     ['node_modules/@playwright/test/cli.js','test',...process.argv.slice(2)],

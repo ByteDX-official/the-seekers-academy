@@ -13,6 +13,7 @@ export interface PaperSnapshot {
   generated:GeneratedPaper
   edits?:Record<string,string>
   privateMathReview?:true
+  privateLanguageReview?:true
   lineSpacing?:PaperLineSpacing
 }
 export interface SavedPaper { id:string; revision:number; state:'draft'|'final'; snapshot:PaperSnapshot }

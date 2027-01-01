@@ -6,7 +6,7 @@ import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, pairQuestions, paperFormat, questionLabel, separateObjective, sessionHeading, sourceCropSize, textbookMathLayout, useUrdu } from './render'
+import { compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, itemSubpart, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, optionLetter, pairQuestions, paperFormat, questionBlocks, questionLabel, separateObjective, sessionHeading, sourceCropSize, textbookMathLayout, urduNumber, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
 import { paperFileStem, paperTypography } from './formatting'
@@ -26,7 +26,9 @@ const para=(value:string,rtl=false,bold=false,center=false,keep=false)=>'<w:p><w
   '</w:pPr><w:r><w:rPr>'+(rtl?'<w:rtl/><w:lang w:bidi="ur-PK"/>':'')+(bold?'<w:b/><w:bCs/>':'')+
   '</w:rPr><w:t xml:space="preserve">'+xml(value)+'</w:t></w:r></w:p>'
 const mathRun=(value:string)=>'<m:r><m:t>'+xml(value)+'</m:t></m:r>'
-const wordText=(value:string)=>'<w:r><w:t xml:space="preserve">'+xml(value)+'</w:t></w:r>'
+const wordText=(value:string,rtl=false,underline=false,bold=false)=>'<w:r><w:rPr>'+
+  (rtl?'<w:rtl/><w:lang w:bidi="ur-PK"/>':'')+(underline?'<w:u w:val="single"/>':'')+(bold?'<w:b/><w:bCs/>':'')+
+  '</w:rPr>'+value.split('\n').map(line=>'<w:t xml:space="preserve">'+xml(line)+'</w:t>').join('<w:br/>')+'</w:r>'
 function omml(node:MathNode):string {
   switch(node.kind) {
     case 'token': return mathRun(node.value)
@@ -49,6 +51,7 @@ function omml(node:MathNode):string {
     case 'determinant': {
       const [open,close]=node.kind==='determinant'?['|','|']:['[',']']
       return '<m:d><m:dPr><m:begChr m:val="'+open+'"/><m:endChr m:val="'+close+'"/></m:dPr><m:e><m:m>'+
+        '<m:mPr><m:rSpRule m:val="4"/><m:cGpRule m:val="4"/><m:rSp m:val="85"/><m:cGp m:val="145"/></m:mPr>'+
         node.rows.map(row=>'<m:mr>'+row.map(value=>'<m:e>'+omml(value)+'</m:e>').join('')+'</m:mr>').join('')+'</m:m></m:e></m:d>'
     }
   }
@@ -57,7 +60,8 @@ function equation(block:Extract<Block,{format:'math'}>) {
   return '<w:p><w:pPr><w:keepNext/></w:pPr><m:oMath>'+omml(expressionTree(block.expression))+'</m:oMath></w:p>'
 }
 function inlineContent(block:Extract<Block,{format:'inline'}>) {
-  return block.runs.map(run=>run.format==='text'?wordText(run.text):'<m:oMath>'+omml(expressionTree(run.expression))+'</m:oMath>').join('')
+  return block.runs.map(run=>run.format==='text'?wordText(run.text,block.lang==='ur',run.underline,run.bold):
+    '<m:oMath>'+omml(expressionTree(run.expression))+'</m:oMath>').join('')
 }
 export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,keys=false) {
   const two=layout==='two'
@@ -95,8 +99,12 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       const size=sourceCropSize(block)
       return picture(block.png,block.alt,Math.round(size.width*9525),Math.round(size.height*9525),false,prefix)
     }
-    if(block.format==='text') return block.text.split('\n').map(value=>para(value,block.lang==='ur',false,false,keep)).join('')
-    if(block.format==='inline') return '<w:p>'+inlineContent(block)+'</w:p>'
+    if(block.format==='text') return block.text.split('\n').map((value,index,lines)=>
+      para((index===0&&prefix?prefix+' ':'')+value,block.lang==='ur',false,false,keep||index<lines.length-1)).join('')
+    if(block.format==='inline') return '<w:p><w:pPr>'+(block.lang==='ur'?'<w:bidi/>':'')+(keep?'<w:keepNext/>':'')+
+      '</w:pPr>'+(prefix?wordText(prefix+' ',block.lang==='ur'):'')+inlineContent(block)+'</w:p>'
+    if(block.format==='passage') return block.text.split('\n').map((text,index)=>para((index===0&&prefix?prefix+' ':'')+text,block.lang==='ur',false,false,true)).join('')+
+      block.questions.map((part,index)=>para('('+(block.lang==='ur'?urduNumber(index+1):index+1)+') '+part.text,block.lang==='ur',false,false,index<4)).join('')
     if(block.format==='table') {
       const borders=['top','left','bottom','right','insideH','insideV'].map(edge=>'<w:'+edge+' w:val="single" w:sz="5"/>').join('')
       return '<w:tbl><w:tblPr><w:tblW w:w="9600" w:type="dxa"/><w:tblBorders>'+borders+'</w:tblBorders></w:tblPr>'+
@@ -153,7 +161,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     cell(6600,para(paper.meta.title+(keys?' · '+labels.key:''),rtl,true,true)+(!keys?para(coverage(paper),rtl,false,true):''))+
     cell(1850,math?'<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>'+xml(keys?'':headerDetails(paper,labels).join(' · '))+'</w:t></w:r></w:p>':
       para(keys?'':headerDetails(paper,labels).join(' · '),rtl))+'</w:tr></w:tbl>'
-  if(keys) body+=answerKey(set).map(item=>para(itemSubpart(item.number-1)+' '+item.answer)).join('')
+  if(keys) body+=answerKey(set).map(item=>para(rtl?urduNumber(item.number)+' · '+optionLetter(item.answer.charCodeAt(0)-65,true):
+    itemSubpart(item.number-1)+' '+item.answer,rtl)).join('')
   else {
     const details=[paperFormat(paper),paper.meta.showStudentFields?labels.student+' __________________________':''].filter(Boolean)
     if(details.length) body+=para(details.join('    ·    '),rtl)
@@ -165,7 +174,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       const section=paper.generated.request.pattern.sections[item.section]
       const {group,headings}=groups[item.section][item.group]
       // Let Word paginate editable equations with its own metrics. Keep the optional objective divider.
-      if((!math||layout==='standard')&&!two&&!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq') {
+      if(layout==='standard'&&!split&&separateObjective(paper)&&set.items[0]?.question.type==='mcq'&&item.question.type!=='mcq') {
         body+='<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>'
         split=true
       }
@@ -176,11 +185,12 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       if(first){
         const title=sessionHeading(section.title,groups[item.section],rtl)
         body+=math?boldLine(mathSectionTitle(section.title,item.section+1,mathFirst?group:undefined),mathFirst?mathMarks(group):''):
-          para(title+(compactTitle?' · '+labels.choice(group.attempt,group.count,group.marks):''),rtl,true,false,true)
+          para(title+(compactTitle&&group.count>1?' · '+labels.choice(group.attempt,group.count,group.marks):''),rtl,true,false,true)
         if(section.instructions) body+=math?boldLine(section.instructions):para(section.instructions,rtl,false,false,true)
       }
       if(first||before.group!==item.group) {
         groupIndex=0
+        if(group.label) body+=para(group.label,rtl,true,false,true)
         for(const heading of headings) {
           body+=math?(heading.kind==='option'?boldLine(heading.title,mathMarks(group)):boldLine(groupHeading(heading,false))):
             para(groupHeading(heading,rtl,group),rtl,true,false,true)
@@ -195,7 +205,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       const options=question.options??[]
       const numbering=questionLabel(paper,item,groupIndex++)
       const original=question.body[0]
-      const blocks=edit&&original.format==='text'?[{...original,text:edit}]:question.body
+      const blocks=edit&&original.format==='text'?[{...original,text:edit}]:questionBlocks(question)
       let content=''
       if(math) content+=mathContent(blocks,numbering,Boolean(options.length))
       else if(blocks[0].format==='text'){
@@ -203,7 +213,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
         content+=render({...first,text:numbering+' '+first.text},Boolean(remaining.length||options.length))
         content+=remaining.map((block,index)=>render(block,index<remaining.length-1||options.length>0)).join('')
       } else {
-        content+=para(numbering,rtl,true,false,true)+blocks.map(block=>render(block,true)).join('')
+        content+=blocks.map((block,index)=>render(block,index<blocks.length-1||Boolean(options.length),index===0?numbering:'')).join('')
       }
       if(options.length&&(math||options.every(blocks=>blocks.length===1&&blocks[0].format==='text'))){
         const columns=options.every(option=>option.length===1&&option.every(block=>
@@ -213,7 +223,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
           const values=options[choice]
           const block=values?.[0]
           if(math) return cell(width,values?mathContent(values,'('+String.fromCharCode(65+choice)+')',false):'<w:p/>')
-          return cell(width,para(block?.format==='text'?'\u2066'+String.fromCharCode(65+choice)+'.\u2069 '+block.text:'',
+          return cell(width,para(block?.format==='text'?'\u2066'+optionLetter(choice,rtl)+'.\u2069 '+block.text:'',
               block?.format==='text'&&block.lang==='ur',false,false,choice<options.length-columns))
         }
         content+='<w:tbl><w:tblPr>'+(rtl?'<w:bidiVisual/>':'')+'<w:tblW w:w="5000" w:type="pct"/>'+
@@ -221,8 +231,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
           Array.from({length:Math.ceil(options.length/columns)},(_,row)=>'<w:tr><w:trPr><w:cantSplit/></w:trPr>'+
             Array.from({length:columns},(_,column)=>optionCell(row*columns+column)).join('')+'</w:tr>').join('')+'</w:tbl>'
       } else options.forEach((blocks,choice)=>{
-        content+=para(String.fromCharCode(65+choice)+'.',false,true,false,true)
-        content+=blocks.map((block,index)=>render(block,choice<options.length-1||index<blocks.length-1)).join('')
+        content+=blocks.map((block,index)=>render(block,choice<options.length-1||index<blocks.length-1,
+          index===0?optionLetter(choice,rtl)+'.':'')).join('')
       })
       if(firstShort) {
         body+='<w:tbl><w:tblPr>'+(rtl?'<w:bidiVisual/>':'')+'<w:tblW w:w="10000" w:type="dxa"/>'+
@@ -249,8 +259,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     '<w:pgMar w:top="'+margin+'" w:right="'+margin+'" w:bottom="'+margin+'" w:left="'+margin+'" w:header="300" w:footer="300" w:gutter="0"/></w:sectPr></w:body></w:document>')
   add('word/styles.xml','<w:styles xmlns:w="'+w+'"><w:docDefaults><w:rPrDefault><w:rPr>'+
     '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Noto Nastaliq Urdu"/><w:sz w:val="'+(math&&layout!=='standard'?20:22)+'"/><w:szCs w:val="22"/>'+
-    '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="'+(math?typography.gap*15:25)+
-    '" w:line="'+(math?Math.round(typography.line*240):235)+'" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>')
+    '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="'+(typography.gap*15)+
+    '" w:line="'+Math.round(typography.line*(rtl?285:240))+'" w:lineRule="'+(rtl?'atLeast':'auto')+'"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>')
   add('word/footer1.xml','<w:ftr xmlns:w="'+w+'"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr="PAGE"/></w:p></w:ftr>')
   add('word/_rels/document.xml.rels','<Relationships xmlns="'+relationships+'">'+rels.join('')+'</Relationships>')
   add('_rels/.rels','<Relationships xmlns="'+relationships+'"><Relationship Id="main" Type="'+office+'officeDocument" Target="word/document.xml"/></Relationships>')

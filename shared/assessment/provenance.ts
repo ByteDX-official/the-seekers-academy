@@ -54,9 +54,13 @@ export function licensedQuestion(catalogue:Catalogue,item:Question,scope?:Scope)
   if(item.reuse==='original'||item.reuse==='private') return true
   if(item.reuse!=='authorized'||!item.evidence) return false
   const source=item.evidence.document??catalogue.sources.find(entry=>entry.id===item.evidence?.source)
-  const book=reviewedBook(catalogue,item.medium)
   const kind=item.provenance==='official'?'sample':item.provenance
+  const book=kind==='textbook'&&item.alignment?.edition?
+    reviewedCompanion(catalogue,item.alignment.edition,item.medium)??reviewedBook(catalogue,item.medium):reviewedBook(catalogue,item.medium)
+  const registered=catalogue.sources.find(entry=>entry.id===item.evidence?.source)
   return Boolean(book&&source?.id===item.evidence.source&&source.reuse==='authorized'&&source.permissionReference&&
+    (!registered||source.sha256===registered.sha256)&&
+    (kind!=='textbook'||source.id===book.source)&&
     (kind==='textbook'||kind==='model'||kind==='mock'||kind==='sample')&&matchesDocument(catalogue,source,kind,book.id,item.medium)&&
     (kind==='textbook'||(source.academic?.session&&source.academic.exam&&(!scope||
       (source.academic.session===scope.session&&source.academic.exam===scope.exam)))))

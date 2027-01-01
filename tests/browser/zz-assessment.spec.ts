@@ -3,7 +3,7 @@ import type { APIRequestContext } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { strFromU8, unzipSync } from 'fflate'
 import { answerKey, eligibilityFor } from '../../shared/assessment/engine'
 import type { SavedPaper } from '../../shared/assessment/paper'
@@ -13,7 +13,7 @@ import { draftCatalogue, mathematicsDrafts } from '../../academic/pectaa-2027/ma
 import { mathPattern } from '../../academic/pectaa-2027/patterns'
 import { mathematicsCatalogue, mathematicsSyllabus } from '../../academic/pectaa-2027/mathematics'
 import { englishCatalogue, scope2027, urduCatalogue } from '../../academic/pectaa-2027/textbooks'
-import { pectaaPatterns } from '../../worker/assessment/pectaa'
+import { pectaaPatterns, pectaaSyllabuses } from '../../worker/assessment/pectaa'
 import { mathFormattingFixtures } from '../math-textbook-fixtures'
 
 const origin='http://localhost:5173'
@@ -172,6 +172,120 @@ test('private Mathematics source review generates and exports real-source papers
   const keyDocument=strFromU8(unzipSync(new Uint8Array(readFileSync(keyFile)))['word/document.xml'])
   expect(keyDocument).toContain('MCQ answer key')
   expect(keyDocument).not.toContain('<m:oMath>')
+  if(structured) {
+    const matrix=questions.find(q=>q.type==='mcq'&&q.refs[0].chapter==='unit-3'&&JSON.stringify(q.body).includes('"matrix"'))!
+    const draft=await write<SavedPaper>(request,'generate',{meta:{...first.snapshot.meta,title:'Matrix spacing · 30 marks'},
+      request:{scope:grade,coverage:[{chapter:'unit-3'},{chapter:'unit-4'}],pattern:custom(30),seed:'matrix-spacing',
+        locked:{1:matrix.id,9:'math-src-4-e1-q8-p1'}}})
+    await page.reload()
+    await page.getByRole('button',{name:'Saved papers',exact:true}).click()
+    await page.locator('.assessment-history').filter({hasText:draft.snapshot.meta.title}).getByRole('button',{name:'Open paper'}).click()
+    await expect(page.getByText(/^A4 pages/u)).toBeVisible()
+    const matrixCell=page.locator('.assessment-sheet mtd').first()
+    expect(await matrixCell.evaluate(cell=>parseFloat(getComputedStyle(cell).paddingInlineStart))).toBeGreaterThan(1)
+    expect(await matrixCell.evaluate(cell=>cell.getBoundingClientRect().width-cell.firstElementChild!.getBoundingClientRect().width)).toBeGreaterThan(1)
+    for(const ext of ['pdf','docx']) {
+      const download=page.waitForEvent('download')
+      await page.getByRole('button',{name:'Download '+ext.toUpperCase()}).click()
+      await (await download).saveAs(output+'/matrix-spacing-30.'+ext)
+    }
+    const doc=strFromU8(unzipSync(readFileSync(output+'/matrix-spacing-30.docx'))['word/document.xml'])
+    expect(doc).toContain('<m:cGp m:val="145"/>')
+    expect(doc).toContain('<w:br/>')
+  }
+})
+
+test('private language imports produce exact board and chapter papers',async({page,context,browser})=>{
+  const directory=process.env.ACADEMY_LANGUAGE_REVIEW_DIR
+  const output=process.env.ACADEMY_ASSESSMENT_ARTIFACTS
+  test.skip(!directory||!output,'Private language source banks require external fixtures.')
+  test.setTimeout(190_000)
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'language-review')])
+  const request=page.request
+  const family=await browser.newContext({baseURL:origin})
+  await family.addCookies([session("id='demo-guardian-1'",'language-guardian')])
+  expect((await family.request.get(path+'papers')).status()).toBe(403)
+  await page.goto('/portal/assessment')
+  const saved=page.getByRole('button',{name:'Saved papers',exact:true})
+  const curriculum=page.getByRole('button',{name:'Curriculum and imports',exact:true})
+  const data=await (await request.get(path+'catalogue')).json() as {subjects:{id:string;name:string;class_id:string}[]}
+  for(const [name,book,chapter,count,objective] of [
+    ['english',englishCatalogue,1,942,19],
+    ['urdu',urduCatalogue,15,477,15],
+  ] as const) {
+    const root=directory+'/'+name
+    const files=readdirSync(root).filter(file=>file.startsWith(name+'-review-')).sort().map(file=>root+'/'+file)
+    const sample=JSON.parse(readFileSync(files[0],'utf8')) as {questions:Question[]}
+    const first=sample.questions[0]
+    await write(request,'import',{apply:false,data:{schemaVersion:1,questions:[{...first,languageSource:{...first.languageSource,localReview:undefined}}]}},422)
+    const conflict=await write<{conflicts:string[]}>(request,'import',{apply:false,data:{schemaVersion:1,questions:[first,first]}},422)
+    expect(conflict).toHaveProperty('error')
+    await curriculum.click()
+    await page.getByLabel('Versioned JSON dataset').setInputFiles(files)
+    await page.getByRole('button',{name:'Validate import',exact:true}).click()
+    await expect(page.getByText('Dry run complete · Entries '+count+' · Identical 0')).toBeVisible()
+    await page.getByRole('button',{name:'Apply reviewed import',exact:true}).click()
+    await expect(page.getByText('Import applied · Entries '+count+' · Identical 0')).toBeVisible()
+    const lookedUp=await write<{identical:number}>(request,'import',{apply:false,data:{schemaVersion:1,questions:[first]}},200)
+    expect(lookedUp.identical).toBe(1)
+    const subjectId=data.subjects.find(item=>item.class_id==='grade-10'&&item.name.toLowerCase()===name)!.id
+    const rules=pectaaSyllabuses.find(entry=>entry.value.scope.catalogue===book.id)!.value
+    const meta={title:name+' chapter test',classId:'grade-10',subjectId}
+    const daily:Pattern={kind:'custom',title:'Chapter test',duration:40,sections:[
+      {title:name==='urdu'?'سوال ۱ · مختصر جواب':'Q1 · Short answers',instructions:'',groups:[{count:2,attempt:2,types:['short'],marks:2,chapters:[]}]},
+    ]}
+    const requestBase={scope:scope2027(book),coverage:[{chapter:'unit-'+chapter}],seed:'chapter-'+name,pattern:daily}
+    const chapterTest=await write<SavedPaper>(request,'generate',{meta,request:requestBase})
+    expect(chapterTest.snapshot.generated.sets[0].items.every(item=>item.question.refs[0].chapter==='unit-'+chapter)).toBe(true)
+    const alternatives=await write<{questions:Question[]}>(request,'replacements',{paper:chapterTest.id,slot:1},200)
+    expect(alternatives.questions.length).toBeGreaterThan(0)
+    expect(alternatives.questions.every(item=>item.refs[0].chapter==='unit-'+chapter)).toBe(true)
+    if(name==='urdu') {
+      const summary={...daily,sections:[{...daily.sections[0],groups:[{count:1,attempt:1,types:['prose'],marks:5,skills:['summary'],chapters:[]}]}]}
+      await write(request,'generate',{meta,request:{...requestBase,pattern:summary}},422)
+      await write(request,'generate',{meta:{...meta,instructions:'مرکزی خیال لکھیں۔'},request:requestBase},422)
+    }
+    const board=await write<SavedPaper>(request,'generate',{meta:{...meta,title:name+' full board'},patternId:'pectaa-1266-'+name+'-board',
+      request:{scope:scope2027(book),coverage:rules.rules.filter(rule=>rule.effect==='include').map(rule=>rule.ref),seed:'official-'+name}})
+    const items=board.snapshot.generated.sets[0].items
+    expect(board.snapshot.generated.total).toBe(75)
+    expect(board.snapshot.privateLanguageReview).toBe(true)
+    expect(answerKey(board.snapshot.generated.sets[0])).toHaveLength(objective)
+    expect(items.every(item=>item.question.languageSource?.kind!=='reading')).toBe(true)
+    if(name==='urdu') {
+      expect(Object.fromEntries(Object.entries(Object.groupBy(items.slice(0,15),item=>item.question.skills![0]))
+        .map(([skill,rows])=>[skill,rows?.length??0]))).toEqual({prose:7,nazm:2,ghazal:1,
+        'parts-of-speech':2,'double-meaning':1,pronunciation:1,'simile-metaphor':1})
+      expect(new Set(items.filter(item=>item.section===1&&item.group===0).map(item=>item.question.refs[0].chapter)).size).toBe(4)
+      const passage=items.find(item=>item.question.type==='comprehension')?.question.body[0]
+      expect(passage?.format==='passage'&&passage.questions.length).toBe(5)
+    } else {
+      expect(Object.values(Object.groupBy(items.slice(0,19),item=>item.question.skills![0])).map(rows=>rows?.length??0)).toEqual([5,4,5,5])
+    }
+    await page.reload()
+    await saved.click()
+    for(const [key,paper] of [['daily',chapterTest],['board',board]] as const) {
+      await page.locator('.assessment-history').filter({hasText:paper.snapshot.meta.title}).getByRole('button',{name:'Open paper'}).click()
+      await expect(page.getByText(/^A4 pages/u)).toBeVisible()
+      const sheet=page.locator('.assessment-sheet')
+      await expect(sheet.first()).toHaveAttribute('dir',name==='urdu'?'rtl':'ltr')
+      if(name==='urdu'&&key==='board') await expect(sheet.locator('u')).toHaveCount(6)
+      for(const ext of ['pdf','docx']) {
+        const download=page.waitForEvent('download')
+        await page.getByRole('button',{name:'Download '+ext.toUpperCase(),exact:true}).click()
+        const file=output+'/'+name+'-'+key+'.'+ext
+        await (await download).saveAs(file)
+        if(ext==='docx'&&name==='urdu'&&key==='board') {
+          const word=strFromU8(unzipSync(readFileSync(file))['word/document.xml'])
+          expect(word).toContain('<w:bidi/>')
+          expect(word.match(/<w:u w:val="single"\/>/gu)).toHaveLength(6)
+        }
+      }
+    }
+    expect((await family.request.get(path+'papers/'+board.id)).status()).toBe(403)
+  }
+  await family.close()
 })
 
 test('assessment owner workflow uses isolated APIs, real documents and the existing results ledger',async({page,context,browser})=>{
@@ -308,8 +422,11 @@ test('assessment owner workflow uses isolated APIs, real documents and the exist
   ] as const) {
     const catalogueBody=await (await request.get(path+'catalogue')).json() as {catalogues:{id:string;chapters:{id:string}[]}[]}
     const chapters=catalogueBody.catalogues.find(item=>item.id===catalogue)!.chapters.map(item=>({chapter:item.id}))
+    const specimenPattern:Pattern=name==='urdu-ur'?{kind:'custom',title:'معروضی مشق',duration:25,
+      sections:[{title:'معروضی سوالات',instructions:'',groups:[{types:['mcq'],count:12,attempt:12,marks:1,chapters:[]}]}]}:
+      generated.snapshot.generated.request.pattern
     const sample=await write<SavedPaper>(request,'generate',{meta:{...generated.snapshot.meta,subjectId:subject,title},
-      request:{...generated.snapshot.generated.request,coverage:chapters,locked:name==='math-ur'?{1:'mathematics-1-0-0-ur'}:{},scope:{...generated.snapshot.generated.request.scope,catalogue,medium:variant}}})
+      request:{...generated.snapshot.generated.request,pattern:specimenPattern,coverage:chapters,locked:name==='math-ur'?{1:'mathematics-1-0-0-ur'}:{},scope:{...generated.snapshot.generated.request.scope,catalogue,medium:variant}}})
     expect(sample.snapshot.generated.sets[0].items).toHaveLength(12)
     await page.reload()
     await page.getByRole('button',{name:'Saved papers',exact:true}).click()
@@ -435,7 +552,6 @@ test('edition-backed Owner papers use notice 1266 and export three original spec
   const {subjects}=await (await owner.get(path+'catalogue')).json() as {subjects:{id:string;name:string;class_id:string}[]}
   const editions=[
     {book:englishCatalogue,slug:'pectaa-english-en',title:'2027 English · Original practice',marks:75,patternId:'pectaa-english-original-practice'},
-    {book:urduCatalogue,slug:'pectaa-urdu-ur',title:'۲۰۲۷ اردو · درسی اسباق کی مشق',marks:75,patternId:'pectaa-urdu-original-practice'},
   ]
   await page.goto('/portal/assessment')
   await expect(page.getByRole('heading',{name:'Test Generator',exact:true})).toBeVisible()
@@ -563,6 +679,15 @@ test('Owner verifies the Mathematics textbook hold, replacements and board layou
   const missingGrant=structuredClone(fixtures.find(item=>item.provenance==='textbook')!)
   missingGrant.evidence!.document=undefined
   await write(request,'import',{data:{schemaVersion:1,questions:[missingGrant]},apply:true},422)
+  const book=englishCatalogue.textbooks![0]
+  const privateLanguage={id:'test-local-language',equivalent:'test-local-language',revision:1,medium:'en',catalogue:englishCatalogue.id,
+    type:'short',marks:2,difficulty:'easy',refs:[{chapter:'unit-1'}],provenance:'textbook',reuse:'private',verification:'reviewed',
+    body:[{format:'text',text:'Fictional private review boundary.',lang:'en'}],
+    evidence:{source:book.source,page:'Fictional fixture only'},
+    alignment:{curriculumVersion:englishCatalogue.curriculumVersion,edition:book.id,textbook:book.source,pages:'Fictional fixture',reviewed:'2027-01-01'},
+    languageSource:{id:'test-local-language',kind:'exercise',localReview:true}}
+  const rejected=await write<{error:{message:string}}>(request,'import',{data:{schemaVersion:1,questions:[privateLanguage]},apply:false},422)
+  expect(rejected.error.message).toContain('authorized local Owner workspace')
   for(let start=0;start<fixtures.length;start+=30) {
     await write(request,'import',{data:{schemaVersion:1,questions:fixtures.slice(start,start+30)},apply:true},200)
   }
@@ -734,8 +859,8 @@ test('Owner verifies the Mathematics textbook hold, replacements and board layou
   await setup()
 
   for(const [subjectId,heading,code] of [
-    ['demo-eng','English · 30-mark practice','english'],
-    ['assessment-urdu','اردو · ۳۰ نمبروں کی مشق','urdu'],
+    ['demo-eng','English · 15-mark practice','english'],
+    ['assessment-urdu','اردو · ۱۵ نمبروں کی مشق','urdu'],
   ]) {
     await subject.selectOption(subjectId)
     await title(heading)
@@ -748,33 +873,19 @@ test('Owner verifies the Mathematics textbook hold, replacements and board layou
       await page.getByRole('checkbox',{name:/I confirm this practice paper/u}).check()
       await next()
       await expect(pattern.locator('option[value="pectaa-1266-maths-board-em"]')).toHaveCount(0)
-      const full=await generatePaper()
-      expect(full.snapshot.generated.request.fullBookPractice).toBe(true)
-      expect(full.snapshot.generated.syllabus).toBeNull()
-      await preview()
-      await expect(page.getByText('مکمل کتاب · مشقی پرچہ',{exact:true})).toBeVisible()
-      await setup()
+      await expect(pattern.locator('option[value="pectaa-1266-urdu-board"]')).toHaveCount(0)
+      await page.getByRole('button',{name:'Setup',exact:true}).click()
       await mode.selectOption('smart')
+      await selectAll()
+      await next()
+      await expect(pattern.locator('option[value="pectaa-1266-urdu-board"]')).toHaveCount(1)
+      break
     }
     await selectAll()
     await next()
     const dailyPractice=await generatePaper()
-    expect(dailyPractice.snapshot.generated.total).toBe(30)
+    expect(dailyPractice.snapshot.generated.total).toBe(15)
     expect(dailyPractice.snapshot.generated.sets[0].items.some(item=>item.question.type==='poetry')).toBe(false)
-    if(code==='urdu') {
-      const filtered=await write<{chapters:string[];questions:{refs:{chapter:string}[]}[]}>(page.request,'replacements',
-        {paper:dailyPractice.id,slot:1},200)
-      expect(filtered.chapters).not.toContain('unit-11')
-      expect(filtered.chapters).not.toContain('unit-16')
-      expect(filtered.questions.every(question=>question.refs.every(ref=>!['unit-11','unit-16'].includes(ref.chapter)))).toBe(true)
-      const request=dailyPractice.snapshot.generated.request
-      const forced={...request,coverage:[...request.coverage,{chapter:'unit-11'}],locked:{1:'p27-urdu-u11-theme'}}
-      await write(page.request,'generate',{meta:dailyPractice.snapshot.meta,request:forced,
-        replacementSlot:1,previous:{id:dailyPractice.id,revision:dailyPractice.revision}},422)
-      const full=await write<SavedPaper>(page.request,'generate',{meta:dailyPractice.snapshot.meta,
-        request:{...forced,syllabus:undefined,fullBookPractice:true}})
-      expect(full.snapshot.generated.sets[0].items[0].question.id).toBe('p27-urdu-u11-theme')
-    }
     await preview()
     await exportPaper('uat-'+code+'-30')
     if(code==='english') {
@@ -783,7 +894,7 @@ test('Owner verifies the Mathematics textbook hold, replacements and board layou
       await page.getByRole('combobox',{name:'Additional category',exact:true}).selectOption('poetry:5:summary')
       await page.getByRole('button',{name:'Add category',exact:true}).click()
       const summary=await generatePaper()
-      expect(summary.snapshot.generated.total).toBe(30)
+      expect(summary.snapshot.generated.total).toBe(15)
       expect(summary.snapshot.generated.sets[0].items.some(item=>item.question.type==='poetry')).toBe(true)
       await preview()
       await exportPaper('uat-english-30-summary')

@@ -137,7 +137,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const [testDay,setTestDay]=useState(pkDate())
   const [scheduling,setScheduling]=useState(false)
   const [testId,setTestId]=useState('')
-  const [importFile,setImportFile]=useState<File|null>(null)
+  const [importFiles,setImportFiles]=useState<File[]>([])
   const [report,setReport]=useState<{received:number;identical:number;conflicts:string[];applied:boolean}|null>(null)
   const classId=data.classes.some(item=>item.id===prefs.classId)?prefs.classId:''
   const subjects=data.subjects.filter(item=>item.class_id===classId)
@@ -412,13 +412,24 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           <ul>{entry.value.rules.map((rule,index)=><li key={index}>{rule.effect} · {Object.values(rule.ref).join(' / ')} {rule.type}</li>)}</ul>
         </details>)}
       </details>)}
-      <Field label="Versioned JSON dataset"><input type="file" accept=".json,application/json" onChange={event=>{setImportFile(event.target.files?.[0]??null);setReport(null)}}/></Field>
+      <Field label="Versioned JSON dataset"><input type="file" multiple disabled={pending} accept=".json,application/json"
+        onChange={event=>{setImportFiles(Array.from(event.target.files??[]));setReport(null)}}/></Field>
       <p>{t('Confirm document applicability and reuse rights before applying an academic import.')}</p>
-      <div className="actions">{[false,true].map(apply=><button key={String(apply)} disabled={!importFile||pending||(apply&&(!report||report.conflicts.length>0))}
+      <div className="actions">{[false,true].map(apply=><button key={String(apply)} disabled={!importFiles.length||pending||(apply&&(!report||report.applied||report.conflicts.length>0))}
         className={'button '+(apply?'primary':'outline')} onClick={()=>void perform(async()=>{
-          if(!importFile||importFile.size>178000) throw new Error(t('Use a JSON batch below 178 KB.'))
-          const report=await api<{received:number;identical:number;conflicts:string[];applied:boolean}>(base+'import','POST',{apply,data:JSON.parse(await importFile.text())})
-          setReport(report);if(apply) await refresh()
+          setReport(null)
+          if(importFiles.length>24||importFiles.some(file=>file.size>178000)) throw new Error(t('Select up to 24 JSON batches below 178 KB each.'))
+          const total={received:0,identical:0,conflicts:[] as string[],applied:apply}
+          for(const [index,file] of importFiles.entries()) {
+            try {
+              const batch=await api<typeof total>(base+'import','POST',{apply,data:JSON.parse(await file.text())})
+              total.received+=batch.received;total.identical+=batch.identical;total.conflicts.push(...batch.conflicts)
+            } catch(error) {
+              const message=error instanceof Error?error.message:t('The request could not be completed')
+              throw new Error((index+1)+' / '+importFiles.length+' · '+file.name+' · '+message,{cause:error})
+            }
+          }
+          setReport(total);if(apply) await refresh()
         })}>{t(apply?'Apply reviewed import':'Validate import')}</button>)}</div>
       {report&&<Alert error={report.conflicts.length>0}>{t(report.applied?'Import applied':'Dry run complete')} · {t('Entries')} {report.received} · {t('Identical')} {report.identical}
         {report.conflicts.length>0&&<p>{t('Conflicting IDs')} {report.conflicts.join(', ')}</p>}</Alert>}
@@ -470,10 +481,10 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         <Field label="Print layout"><select value={layout} onChange={event=>setLayout(event.target.value as Layout)}>
           <option value="standard">{t('Standard A4')}</option><option value="compact">{t('Compact A4')}</option><option value="two">{t('Two copies per sheet')}</option>
         </select></Field>
-        {mathReview&&<Field label="Paper formatting"><select value={paper.snapshot.lineSpacing??defaultPaperLineSpacing} disabled={pending}
+        <Field label="Paper formatting"><select value={paper.snapshot.lineSpacing??defaultPaperLineSpacing} disabled={pending}
           onChange={event=>changeLineSpacing(Number(event.target.value) as PaperLineSpacing)}>
           {paperLineSpacings.map((value,index)=><option key={value} value={value}>{t(spacingNames[index])} ({value.toFixed(1)})</option>)}
-        </select></Field>}
+        </select></Field>
         <label className="check"><input type="checkbox" checked={keys} onChange={event=>showKeys(event.target.checked)}/>{t('MCQ answer key')}</label>
       </div>
       <Preview paper={paper} set={set} keys={keys} layout={layout}/>

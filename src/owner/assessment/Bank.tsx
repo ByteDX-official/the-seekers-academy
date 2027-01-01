@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Catalogue, Question } from '../../../shared/assessment/schema'
 import { api, useApi } from '../../api'
-import QuestionBlocks from './QuestionBlocks'
+import { QuestionContent } from './QuestionBlocks'
+import { questionSourceKind } from './question-reference'
 import { Alert, Field, Load } from '../../ui'
 
 type Results={questions:Question[];next:number|null}
@@ -68,9 +69,9 @@ export default function Bank({catalogue,medium,onChoose,eligible,attempted}:{cat
     <Load query={query}>{data=><div className="stack">
       {!data.questions.length&&<p>{t('No questions match this search.')}</p>}
       {data.questions.map(item=><article key={item.id} className="assessment-bank-item">
-        <div className="assessment-meta"><span>{item.id}</span><span>{item.type} · {item.marks} · {item.difficulty}</span>
-          <span>{item.provenance} · {item.verification}</span></div>
-        <QuestionBlocks blocks={item.body}/>
+        <div className="assessment-meta"><span>{item.languageSource?.id??item.id}</span><span>{item.type} · {item.marks} · {item.difficulty}</span>
+          <span>{t(questionSourceKind(item))} · {item.verification}</span></div>
+        <QuestionContent question={item}/>
         <p className="muted">{item.refs.map(ref=>Object.values(ref).join(' / ')).join(' · ')}</p>
         {source(item)&&<p>{source(item)?.title} · {item.evidence?.page}</p>}
         <div className="actions">

@@ -73,6 +73,21 @@ describe('Mathematics English-medium textbook intake and selection',()=>{
     expect(mathematicsSelectionItem(catalogue,{...q,refs:[{...q.refs[0],item:'q-001'}]})).toBe(false)
   })
 
+  it('accepts licensed structured blocks and anchored diagrams through the regular contract',()=>{
+    const q=fixtures.find(item=>item.textbookTask?.kind==='exercise')!
+    const crop={format:'source-crop' as const,alt:'Fictional approved diagram',page:11,width:2,height:2,role:'diagram' as const,
+      png:'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGP8z8DEwAAABQ0BA7hKXG8AAAAASUVORK5CYII='}
+    const row=question.parse({...q,textbookTask:{...q.textbookTask!,sourcePages:[11]},body:[
+      {format:'inline',runs:[{format:'text',text:'Fictional editable stem'}]},
+      {format:'table',rows:[['x','y'],['2','3']]},crop,
+    ]})
+    expect(mathematicsSelectionItem(catalogue,row)).toBe(true)
+    expect(question.safeParse({...row,body:[{...crop,page:12}]}).success).toBe(false)
+    expect(question.safeParse({...row,body:[{...crop,png:Buffer.concat([Buffer.from(crop.png,'base64'),Buffer.from('trailing')]).toString('base64')}]}).success).toBe(false)
+    expect(question.safeParse({...row,reuse:'private'}).success).toBe(false)
+    expect(mathematicsSelectionItem(catalogue,{...row,evidence:{...row.evidence!,document:undefined}})).toBe(false)
+  })
+
   it('keeps review MCQ part numbers and excludes deleted review, exercise, example and topic coordinates',()=>{
     const review=fixtures.find(q=>q.refs[0].chapter==='unit-5'&&q.textbookTask?.kind==='review-mcq')!
     expect(eligibility(review,board,rules,catalogue)).toBe('eligible')

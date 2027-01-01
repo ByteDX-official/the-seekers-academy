@@ -38,3 +38,20 @@ The current v1 schema adds explicit curriculum and edition identifiers. A review
 Attach new source metadata as `syllabus.document` or `pattern.official.document` without rewriting the textbook catalogue. Use a new syllabus ID linked to its predecessor and a new official pattern ID with its own revision. A reviewed item includes `alignment` with curriculum version, edition, textbook source, cited pages and review date. Each coordinate must be declared in the catalogue. Official copied items also need explicit rights and matching provenance. An unchanged practice mapping can keep its question identity via `equivalent` when the independently reviewed item is stored under a new ID.
 
 Create a private review JSON with `schemaVersion: 1`, `catalogues`, `questions`, and `decisions`. Each decision contains `from` (practice variant ID), `status` (`retained`, `revised` or `quarantined`), `reason`, and `to` (reviewed variant ID for retained or revised items). Run `node scripts/assessment-data.mjs reconcile /path/to/private-review.json` to produce the detailed comparison without changing papers or the practice bank.
+
+## Grade 10 private language UAT
+
+Use the existing local Owner, D1 and `http://localhost:5173` origin. The existing `PRIVATE_MATH_REVIEW=true` in `.dev.vars` isolates both private source banks. Open **Test Generator → Curriculum and imports** and select the prepared English and Urdu `*-review-*.json` files from private storage. The Mathematics import stays in its existing D1 state.
+
+The form accepts up to 24 batches in one selection. Validate first. Each file commits atomically. If an apply stops partway, resolve the reported file, validate again and reapply. Already-applied identical records are safe to retry.
+
+To regenerate batches, extract each supplied ZIP into private storage and use an empty output directory outside Git. The optional review file maps exact source IDs to hold reasons.
+
+```powershell
+node .\scripts\assessment-language-intake.mjs english $extractedEnglish $privateEnglishOutput $englishReviewHolds
+node .\scripts\assessment-language-intake.mjs urdu $extractedUrdu $privateUrduOutput
+```
+
+The converter checks the archive manifest and answer registers, preserves every raw record and source ID in a private archive, and emits selectable reviewed rows into import batches. Urdu IDs remain exact in `languageSource.id` and linked child IDs, with normalized D1 keys. English reading MCQs stay outside board objective slots.
+
+Before production import, obtain written reuse permission for the exact edition and content, including diagrams and downloadable papers. Produce an edition-aligned dataset using the actual rights reference and checksummed evidence. The approved contract supports Mathematics inline runs, tables and source-page-anchored PNG diagrams. The supplied Urdu archive reports different file hashes from the Academy's registered textbook and companion PDFs. Establish the exact authorized source files or document edition equivalence before preparing a production package. The English archive supplies filenames and page references and omits source-file checksums.

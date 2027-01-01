@@ -149,7 +149,7 @@ describe('edition-backed PECTAA 2027 catalogue',()=>{
   })
 
   it.each([[englishCatalogue,englishExcludedUnits],[urduCatalogue,urduExcludedUnits]] as const)(
-    'produces original language lesson papers while blocking deleted chapters in %s',
+    'blocks deleted chapters and requires textbook Urdu shorts in %s',
     (book,deleted)=>{
       const req=request(book,'pectaa-language-chapter-review')
       const rule:Syllabus=rules(book)
@@ -158,6 +158,10 @@ describe('edition-backed PECTAA 2027 catalogue',()=>{
         const rows=questions.filter(item=>item.refs[0].chapter===unitRef(number).chapter)
         expect(rows.length).toBeGreaterThan(0)
         for(const item of rows) expect(eligibility(item,req,rule,book)).toBe('excluded')
+      }
+      if(book.subject==='urdu') {
+        expect(()=>generate(req,book,rule,questions)).toThrow(/short slots/u)
+        return
       }
       for(const chapter of book.chapters.filter(chapter=>!chapter.id.startsWith('review-')&&!deleted.includes(chapter.number))) {
         const generated=generate({...req,coverage:[{chapter:chapter.id}]},book,rule,questions)
@@ -171,20 +175,19 @@ describe('edition-backed PECTAA 2027 catalogue',()=>{
     },
   )
 
-  it('generates original 75-mark English and Urdu practice with companion provenance and section choices',()=>{
-    for(const book of [englishCatalogue,urduCatalogue]) {
+  it('generates original 75-mark English practice with companion provenance and section choices',()=>{
+    const book=englishCatalogue
       const req=request(book,'pectaa-'+book.subject+'-original-practice')
       const result=generate(req,book,rules(book),bank(book))
       expect(result.total).toBe(75)
       expect(result.request.pattern.kind).toBe('custom')
       const set=result.sets[0]
-      expect(answerKey(set)).toHaveLength(book.subject==='english'?19:15)
+      expect(answerKey(set)).toHaveLength(19)
       expect(set.items.some(item=>item.question.alignment?.edition===book.companions?.[0].id)).toBe(true)
       expect(set.items.every(item=>eligibility(item.question,req,rules(book),book)==='eligible')).toBe(true)
       const followUp=generate({...req,seed:'another-practice-paper'},book,rules(book),bank(book),set.items.map(item=>item.question.equivalent))
       expect(followUp.total).toBe(75)
       expect(new Set([...set.items,...followUp.sets[0].items].map(item=>item.question.equivalent)).size)
         .toBe(set.items.length+followUp.sets[0].items.length)
-    }
   })
 })

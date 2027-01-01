@@ -40,6 +40,12 @@ export function notice1266(subject:BookKey,kind:'syllabus'|'pairing'|'model'):So
     academic:{kind,jurisdiction,grade:10,subject,medium:book.medium,edition:book.id,session,exam,deliveredBy:'official-download'}}
 }
 
+const englishMock:Source={...notice1266('english','model'),id:'grw-english-mock',authority:'BISE Gujranwala',
+  title:'BISE Gujranwala English mock examination 2026–27',pages:'PDF pp. 1–3',published:undefined,
+  url:'https://www.bisegrw.edu.pk/download/general/2026/English_Paper_bisegrw.pdf',
+  sha256:'aabd9255ae7eeb3bdfe818e13ea10ee5a90030c7dbf614de169991c0386c96ee',
+  academic:{kind:'mock',jurisdiction,grade:10,subject:'english',medium:'en',edition:books.english.id,session,exam,deliveredBy:'official-download'}}
+
 export const mathStarts=[1,22,47,81,97,111,125,143,155,168,176,196,212] as const
 const englishUnits=[
   [1,1,'Hazrat Muhammad’s Social Reforms for the Rights of Women, Orphans and Slaves'],
@@ -89,7 +95,8 @@ function cat(subject:BookKey,chapters:Catalogue['chapters']):Catalogue {
   return {id:book.id+'-ncp23',subject,grade:10,jurisdiction,edition:book.edition,curriculumVersion:version,status:'reviewed',
     textbooks:[{id:book.id,medium:book.medium,source:book.id}],
     ...(companion?{companions:[{id:companion.id,source:companion.id,medium:book.medium}]}:{}),
-    sources:[bookSource(subject),...(companion?[companion]:[]),...(['syllabus','pairing','model'] as const).map(kind=>notice1266(subject,kind))],chapters}
+    sources:[bookSource(subject),...(companion?[companion]:[]),...(['syllabus','pairing','model'] as const).map(kind=>notice1266(subject,kind)),
+      ...(subject==='english'?[englishMock]:[])],chapters}
 }
 
 export function mathCatalogue(topics:Coordinate[]):Catalogue {

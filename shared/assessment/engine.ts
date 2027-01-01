@@ -11,6 +11,16 @@ const fields=['chapter','section','topic','subtopic','exercise','item','part'] a
 export const contains=(broad:Coordinate,narrow:Coordinate)=>fields.every(key=>!broad[key]||broad[key]===narrow[key])
 const overlaps=(left:Coordinate,right:Coordinate)=>fields.every(key=>!left[key]||!right[key]||left[key]===right[key])
 export const sameScope=(a:Selection['scope'],b:Selection['scope'])=>a.catalogue===b.catalogue&&a.session===b.session&&a.exam===b.exam&&a.medium===b.medium
+export const prohibitedUrduPrompt=(value:string)=>/مرکزی\s*خیال/u.test(value.normalize('NFKC')
+  .replace(/[\p{M}\p{Cf}\u0640]/gu,'').replaceAll('ي','ی').replaceAll('ك','ک'))
+export function urduQuestionAllowed(question:Question,catalogue:Catalogue) {
+  if(catalogue.subject!=='urdu'||catalogue.grade!==10) return true
+  return question.type!=='central-idea'&&!question.skills?.includes('central-idea')&&
+    (question.type!=='short'||question.languageSource?.kind==='exercise'&&question.provenance==='textbook')&&
+    !prohibitedUrduPrompt(question.body.map(block=>block.format==='text'?block.text:
+      block.format==='passage'?[block.text,...block.questions.map(part=>part.text)].join(' '):
+      block.format==='inline'?block.runs.flatMap(run=>run.format==='text'?[run.text]:[]).join(''):'').join(' '))
+}
 
 export function eligibility(question:Question, request:Selection, rules:Syllabus|null,catalogue?:Catalogue):Eligibility {
   return eligibilityFor(request,rules,catalogue)(question)
@@ -79,6 +89,7 @@ export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:
   }
   return (question:Question):Eligibility=>{
     if(question.catalogue!==request.scope.catalogue||question.medium!==request.scope.medium||!question.refs.every(inCoverage)) return 'not-applicable'
+    if(catalogue&&!urduQuestionAllowed(question,catalogue)) return 'excluded'
     if(question.reuse==='unknown'||question.verification!=='reviewed') return 'unverified'
     if(question.provenance==='private'&&(request.syllabus||request.pattern.kind!=='custom')) return 'unverified'
     if((catalogue?.status==='reviewed'||request.syllabus||request.pattern.kind!=='custom')&&
@@ -86,14 +97,16 @@ export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:
     if(!request.syllabus) return 'eligible'
     if(!requested) return 'unverified'
     const local=question.textbookTask?.localReview
-    const pages=local&&requested.id==='pectaa-mathematics-10-em-ncp23-1266'?
-      (local.sourcePages??question.body.flatMap(block=>block.format==='source-crop'?[block.page]:[])).map(page=>page-2):[]
+    const anchoredPages=local?(local.sourcePages??question.body.flatMap(block=>block.format==='source-crop'?[block.page]:[])):
+      question.textbookTask?.sourcePages
+    const pages=requested.id==='pectaa-mathematics-10-em-ncp23-1266'?(anchoredPages??[]).map(page=>page-2):[]
     const status=question.refs.map(ref=>ruleStatus(ref,question.type,question.provenance==='original',pages))
     return status.includes('excluded')?'excluded':status.includes('unverified')?'unverified':'eligible'
   }
 }
 
 export function matchesGroup(question:Question,group:QuestionGroup,position:number) {
+  if(!Number.isInteger(position)||position<0||position>=group.count) return false
   const constraint=group.slots?.[position]
   const refs=constraint?.refs
   return group.types.includes(question.type)&&question.marks===group.marks&&
@@ -102,6 +115,11 @@ export function matchesGroup(question:Question,group:QuestionGroup,position:numb
     (!constraint?.skills||constraint.skills.every(skill=>question.skills?.includes(skill)))&&
     (!refs||question.refs.every(ref=>refs.some(scope=>contains(scope,ref))))&&
     (!group.chapters.length||question.refs.every(ref=>group.chapters.includes(ref.chapter)))
+}
+
+export function distinctChapter(group:QuestionGroup,question:Question) {
+  return group.distinctChapters&&(group.distinctChapters===true||question.skills?.includes(group.distinctChapters))?
+    question.refs[0].chapter:undefined
 }
 
 export function questionSignature(question:Question) {
@@ -124,7 +142,7 @@ function random(seed:string) {
 }
 
 function shuffleOptions(question:Question, next:()=>number):Question {
-  if(!question.options||question.textbookTask?.kind==='review-mcq') return question
+  if(!question.options||question.textbookTask?.kind==='review-mcq'||question.languageSource) return question
   const options=question.options.map((body,index)=>({body,correct:index===question.answer}))
   for(let index=options.length-1;index>0;index--) {
     const other=Math.floor(next()*(index+1))
@@ -208,6 +226,25 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
     const rank=available.map(q=>[q.id,next()] as const)
     const randomRank=new Map(rank)
     const rankings=new Map<number,Question[]>()
+    function matchWithChapters(depth:number):boolean {
+      if(depth===order.length) return true
+      const index=order[depth]
+      const {s,g,group}=slots[index]
+      const sorted=candidates[index].map(item=>({item,rank:score(item)})).sort((a,b)=>a.rank-b.rank)
+      for(const {item} of sorted) {
+        if(++visits>240000) throw new GenerationError('The selected pattern needs a more selective pool. Reduce overlapping groups or choose fewer questions.')
+        const token=identity(item), chapter=distinctChapter(group,item)
+        if(owners.has(token)||chapter&&[...assigned].some(([slot,q])=>slots[slot].s===s&&slots[slot].g===g&&distinctChapter(group,q)===chapter)) continue
+        owners.set(token,index)
+        assigned.set(index,item)
+        for(const key of [item.refs[0].chapter,item.difficulty]) loads.set(key,(loads.get(key)??0)+1)
+        if(matchWithChapters(depth+1)) return true
+        for(const key of [item.refs[0].chapter,item.difficulty]) loads.set(key,(loads.get(key)??0)-1)
+        owners.delete(token)
+        assigned.delete(index)
+      }
+      return false
+    }
     function match(index:number,visited:Set<string>):boolean {
       const sorted=rankings.get(index)??candidates[index].map(item=>({item,rank:score(item)}))
         .sort((a,b)=>a.rank-b.rank).map(entry=>entry.item)
@@ -228,7 +265,11 @@ export function generate(request:Selection,catalogue:Catalogue,rules:Syllabus|nu
     function score(q:Question) {
       return (loads.get(q.refs[0].chapter)??0)*2+(loads.get(q.difficulty)??0)+(randomRank.get(q.id)??0)
     }
-    for(const index of order) {
+    const exactChapters=slots.some(slot=>slot.group.distinctChapters)
+    if(exactChapters&&(!candidates.every(items=>items.length)||!matchWithChapters(0))) {
+      throw new GenerationError('The selected coverage cannot fill the board slots with distinct questions and chapters.')
+    }
+    for(const index of exactChapters?[]:order) {
       rankings.clear()
       if(!match(index,new Set())) {
         const {s,g,group}=slots[index]

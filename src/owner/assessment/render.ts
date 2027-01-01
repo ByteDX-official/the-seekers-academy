@@ -6,7 +6,7 @@ import type { GroupHeading } from '../../../shared/assessment/pattern-layout'
 import type { PaperItem, PaperSet } from '../../../shared/assessment/engine'
 import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
-import type { Block, QuestionGroup } from '../../../shared/assessment/schema'
+import type { Block, Question, QuestionGroup } from '../../../shared/assessment/schema'
 import { englishDuration, paperTypography } from './formatting'
 
 function append(parent:Node,...children:Node[]) {
@@ -14,12 +14,14 @@ function append(parent:Node,...children:Node[]) {
 }
 
 export type Layout='standard'|'compact'|'two'
+export const urduNumber=(value:number|string)=>String(value).replace(/\d/gu,digit=>'۰۱۲۳۴۵۶۷۸۹'[Number(digit)])
+export const optionLetter=(index:number,urdu:boolean)=>urdu?['الف','ب','ج','د','ہ'][index]:String.fromCharCode(65+index)
 export type Labels={className:string;subject:string;medium:string;session:string;date:string;duration:string;marks:string;
   student:string;roll:string;coverage:string;set:string;minutes:string;key:string;choice:(attempt:number,count:number,marks:number)=>string}
 export const documentLabels=(urdu:boolean):Labels=>urdu?{
   className:'جماعت',subject:'مضمون',medium:'ذریعہ',session:'تعلیمی سال',date:'تاریخ',duration:'دورانیہ',marks:'نمبر',
   student:'نام',roll:'رول نمبر',coverage:'نصاب',set:'سیٹ',minutes:'منٹ',key:'معروضی جواب نامہ',
-  choice:(attempt,count,marks)=>'کل '+count+' میں سے '+attempt+' حل کریں۔ فی سوال '+marks+' نمبر۔',
+  choice:(attempt,count,marks)=>'کل '+urduNumber(count)+' میں سے '+urduNumber(attempt)+' حل کریں۔ فی سوال '+urduNumber(marks)+' نمبر۔',
 }:{
   className:'Class',subject:'Subject',medium:'Medium',session:'Session',date:'Date',duration:'Duration',marks:'Marks',
   student:'Name',roll:'Roll no.',coverage:'Coverage',set:'Set',minutes:'min',key:'MCQ answer key',
@@ -35,6 +37,13 @@ export function groupHeading(heading:GroupHeading,urdu:boolean,group?:QuestionGr
 }
 export const useUrdu=(paper:PaperSnapshot)=>paper.generated.request.scope.medium==='ur'
 export const editingText=(paper:PaperSnapshot,set:string,number:number)=>paper.edits?.[set+'-'+number]
+export function questionBlocks(question:Question) {
+  const [first]=question.body
+  // The official Ex 4.1 Q8 puts the function on a new line below its shared identity.
+  if(!/^math-src-4-e1-q8-p[1-4]$/u.test(question.id)||first.format!=='inline'||first.runs.length!==4||
+    first.runs[2].format!=='text'||first.runs[2].text!==' ') return question.body
+  return [{...first,runs:first.runs.map((run,index)=>index===2?{format:'text' as const,text:'\n'}:run)},...question.body.slice(1)]
+}
 export function paperFormat(paper:PaperSnapshot) {
   const {request,catalogue}=paper.generated
   const urdu=useUrdu(paper)
@@ -52,18 +61,22 @@ export function paperFormat(paper:PaperSnapshot) {
 }
 export function headerDetails(paper:PaperSnapshot,labels:Labels) {
   const source=paper.generated
+  const duration=source.request.pattern.duration
+  const hours=Math.floor(duration/60), minutes=duration%60
+  const time=useUrdu(paper)?[hours?urduNumber(hours)+(hours===1?' گھنٹہ':' گھنٹے'):'',
+    minutes?urduNumber(minutes)+' '+labels.minutes:''].filter(Boolean).join(' '):englishDuration(duration)
+  const className=paper.className.replace(/^Class\s+/iu,'')
   return [
-    labels.className+' '+paper.className.replace(/^Class\s+/iu,''),
-    source.catalogue.subject==='mathematics'&&source.request.scope.medium==='en'?
-      englishDuration(source.request.pattern.duration):source.request.pattern.duration+' '+labels.minutes,
-    source.total+' '+labels.marks,
+    labels.className+' '+(useUrdu(paper)?urduNumber(className):className),
+    time,
+    (useUrdu(paper)?urduNumber(source.total):source.total)+' '+labels.marks,
   ]
 }
 export function coverage(paper:PaperSnapshot) {
   const {request,catalogue,syllabus}=paper.generated
   const ids=new Set(request.coverage.map(ref=>ref.chapter))
-  const chapters=catalogue.chapters.filter(chapter=>!syllabus?.rules.some(rule=>rule.effect==='exclude'&&!rule.type&&
-    Object.keys(rule.ref).length===1&&rule.ref.chapter===chapter.id))
+  const chapters=catalogue.chapters.filter(chapter=>!syllabus||syllabus.rules.some(rule=>rule.effect==='include'&&rule.ref.chapter===chapter.id)&&
+    !syllabus.rules.some(rule=>rule.effect==='exclude'&&!rule.type&&Object.keys(rule.ref).length===1&&rule.ref.chapter===chapter.id))
   if(chapters.every(chapter=>request.coverage.some(ref=>ref.chapter===chapter.id&&Object.keys(ref).length===1))) {
     return useUrdu(paper)?'مکمل نصاب':'Full Syllabus'
   }
@@ -80,6 +93,7 @@ export function itemSubpart(index:number) {
   return '('+result+')'
 }
 export function questionLabel(paper:PaperSnapshot,item:PaperItem,index:number) {
+  if(useUrdu(paper)) return '('+urduNumber(item.question.type==='mcq'?item.number:index+1)+')'
   if(item.question.type==='mcq') return itemSubpart(item.number-1)
   const {catalogue,request}=paper.generated
   return catalogue.subject==='mathematics'&&request.pattern.kind==='board'&&item.question.type==='long'?
@@ -104,7 +118,7 @@ export function objectiveSection(groups:{group:QuestionGroup}[]) {
 export function sessionHeading(title:string,groups:{group:QuestionGroup}[],urdu:boolean) {
   if(!objectiveSection(groups)) return title
   const count=groups.reduce((sum,{group})=>sum+group.count,0)
-  return title+' · '+(urdu?count+' سوال، فی سوال ۱ نمبر':count+' questions, 1 mark each')
+  return title+' · '+(urdu?urduNumber(count)+' سوال، فی سوال ۱ نمبر':count+' questions, 1 mark each')
 }
 export const textbookMathLayout=(paper:PaperSnapshot)=>textbookMathematics(paper.generated.catalogue)&&
   paper.generated.request.scope.medium==='en'
@@ -156,13 +170,19 @@ function mathExpression(node:MathNode):MathMLElement {
       const tr=mathNode('mtr')
       for(const value of values) {
         const td=mathNode('mtd')
+        td.style.padding='.08em .22em'
         append(td,mathExpression(value))
         append(tr,td)
       }
       append(table,tr)
     }
     const [open,close]=node.kind==='determinant'?['|','|']:['[',']']
-    append(line,mathNode('mo',open),table,mathNode('mo',close))
+    const fence=(text:string)=>{
+      const node=mathNode('mo',text)
+      node.setAttribute('stretchy','true')
+      return node
+    }
+    append(line,fence(open),table,fence(close))
     return line
   }
   let element:MathMLElement
@@ -247,8 +267,16 @@ export function renderBlock(block:Block) {
     node.style.whiteSpace='pre-line'
     node.textContent=block.text
   } else if(block.format==='inline') {
+    if(block.lang) {node.lang=block.lang;node.dir=block.lang==='ur'?'rtl':'ltr'}
     node.style.whiteSpace='pre-wrap'
-    for(const run of block.runs) append(node,run.format==='text'?document.createTextNode(run.text):expression(run,true))
+    for(const run of block.runs) append(node,run.format==='math'?expression(run,true):
+      run.underline?el('u',run.text,run.bold?'font-weight:700':''):run.bold?el('strong',run.text):document.createTextNode(run.text))
+  } else if(block.format==='passage') {
+    node.lang=block.lang
+    node.dir=block.lang==='ur'?'rtl':'ltr'
+    append(node,el('div',block.text,'white-space:pre-line;margin-bottom:.35em'))
+    block.questions.forEach((part,index)=>append(node,el('div',
+      '('+(block.lang==='ur'?urduNumber(index+1):index+1)+') '+part.text,'margin-block:.14em')))
   } else if(block.format==='table') {
     const table=el('table',undefined,'border-collapse:collapse;margin:2px 0')
     const body=el('tbody')
@@ -339,9 +367,11 @@ export function compactMathChoice(block:Block) {
   return inlineMath(block)
 }
 function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
-  if(keys) return answerKey(set).map(item=>el('div',itemSubpart(item.number-1)+' '+item.answer,'padding:3px 0'))
+  const urdu=useUrdu(paper)
+  if(keys) return answerKey(set).map(item=>el('div',urdu?urduNumber(item.number)+' · '+optionLetter(item.answer.charCodeAt(0)-65,true):
+    itemSubpart(item.number-1)+' '+item.answer,'padding:3px 0'))
   const math=textbookMathLayout(paper)
-  const gap=math?paperTypography(paper).gap:3
+  const gap=paperTypography(paper).gap
   const labels=documentLabels(useUrdu(paper))
   const groups=compilePattern(paper.generated.request.pattern).sections
   let groupIndex=0
@@ -360,12 +390,13 @@ function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
     if(first) {
       const title=sessionHeading(section.title,groups[item.section],useUrdu(paper))
       if(math) append(node,mathHeading(mathSectionTitle(section.title,item.section+1,mathFirst?group:undefined),mathFirst?mathMarks(group):'',true))
-      else append(node,el('h3',title+(compactTitle?' · '+labels.choice(group.attempt,group.count,group.marks):''),
+      else append(node,el('h3',title+(compactTitle&&group.count>1?' · '+labels.choice(group.attempt,group.count,group.marks):''),
         'font-size:1.06em;margin:2px 0;border-bottom:1px solid #aaa;'))
       if(section.instructions) append(node,math?mathHeading(section.instructions):paragraph(section.instructions))
     }
     if(first || previous.group!==item.group) {
       groupIndex=0
+      if(group.label) append(node,el('p',group.label,'font-weight:700;margin:3px 0'))
       for(const heading of headings) {
         if(math) append(node,heading.kind==='option'?mathHeading(heading.title,mathMarks(group)):mathHeading(groupHeading(heading,false)))
         else append(node,el('p',groupHeading(heading,useUrdu(paper),group),'font-weight:700;margin:3px 0;color:inherit;'))
@@ -380,7 +411,7 @@ function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
     if(math) body.style.cssText+='display:grid;grid-template-columns:minmax(0,1fr);row-gap:'+Math.floor(gap/2)+'px;'
     const edit=editingText(paper,set.label,item.number)
     const original=item.question.body[0]
-    const blocks=edit&&original.format==='text'?[{...original,text:edit}]:item.question.body
+    const blocks=edit&&original.format==='text'?[{...original,text:edit}]:questionBlocks(item.question)
     if(math) mathBlocks(body,blocks)
     else append(body,...blocks.map(renderBlock))
     if(item.question.options){
@@ -393,12 +424,14 @@ function entries(paper:PaperSnapshot,set:PaperSet,keys:boolean):HTMLElement[] {
         const value=el('div',undefined,'min-width:0;flex:1;text-align:'+(useUrdu(paper)?'right':'left'))
         if(math) mathBlocks(value,blocks)
         else append(value,...blocks.map(renderBlock))
-        append(row,el('b',String.fromCharCode(65+choice)+'.'),value)
+        append(row,el('b',optionLetter(choice,urdu)+'.','flex:none;white-space:nowrap;unicode-bidi:isolate'),value)
         append(options,row)
       })
       append(body,options)
     }
-    append(line,el('b',questionLabel(paper,item,groupIndex++)),body)
+    const ordinal=el('b',questionLabel(paper,item,groupIndex++),'flex:none;white-space:nowrap;unicode-bidi:isolate')
+    ordinal.dir='ltr'
+    append(line,ordinal,body)
     append(node,line)
     return node
   })
@@ -426,7 +459,7 @@ export async function layoutPages(host:HTMLElement,paper:PaperSnapshot,set:Paper
     const page=el('article',undefined,'position:relative;box-sizing:border-box;flex:none;width:794px;height:1123px;background:#fff;color:#171717;'+
       'font-family:'+ (useUrdu(paper)?'"Noto Nastaliq Urdu","Noto Sans Arabic",Arial':'Arial') +',sans-serif;overflow-wrap:anywhere;padding:'+
       (layout==='standard'?'34px':'27px')+';font-size:'+(layout==='standard'?'14px':'13px')+
-      ';line-height:'+(useUrdu(paper)?1.9:math?paperTypography(paper).line:1.34)+';')
+      ';line-height:'+(paperTypography(paper).line*(useUrdu(paper)?1.45:1))+';')
     page.className='assessment-sheet'
     page.dir=useUrdu(paper)?'rtl':'ltr'
     const body=el('div',undefined,'text-align:'+(useUrdu(paper)?'right':'left'))
@@ -457,11 +490,11 @@ export async function layoutPages(host:HTMLElement,paper:PaperSnapshot,set:Paper
     append(pages[0],copy)
     await Promise.all(Array.from(copy.querySelectorAll('img')).map(image=>image.decode()))
   } else {
-    const separate=(!math||layout==='standard')&&separateObjective(paper)
+    const separate=layout==='standard'&&separateObjective(paper)
     let split=false
     for(const node of blocks) {
       if(!keys&&!split&&separate&&set.items[0]?.question.type==='mcq'&&node.dataset.questionType!=='mcq') {
-        if(body.children.length>1) body=make()
+        if(body.children.length) body=make()
         split=true
       }
       append(body,node)

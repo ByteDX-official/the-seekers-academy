@@ -74,12 +74,13 @@ describe('PECTAA notice 1266 documentary staging',()=>{
   })
 
   it('uses separate objective skills without confusing skill categories with MCQ answer types',()=>{
-    const slot=englishPattern.sections[0].groups[0]
+    const [,spelling,meaning]=englishPattern.sections[0].groups
     const q=mathematicsDrafts('en')[0]
     const dictionary={...q,refs:[{chapter:'unit-1'}],skills:['meaning']}
-    expect(matchesGroup(dictionary,slot,5)).toBe(false)
-    expect(matchesGroup({...dictionary,skills:['spelling']},slot,5)).toBe(true)
-    expect(matchesGroup({...dictionary,skills:['meaning']},slot,9)).toBe(true)
+    expect(matchesGroup(dictionary,spelling,0)).toBe(false)
+    expect(matchesGroup({...dictionary,skills:['spelling']},spelling,0)).toBe(true)
+    expect(matchesGroup(dictionary,meaning,0)).toBe(true)
+    expect(matchesGroup(dictionary,meaning,4)).toBe(false)
   })
 
   it('pre-screens every baseline variant without assigning official eligibility',()=>{

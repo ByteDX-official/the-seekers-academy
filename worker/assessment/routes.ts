@@ -7,7 +7,7 @@ import { mathematicsTextbookId, textbookMathematics } from '../../shared/assessm
 import { mathematicsBankHold, mathematicsContentKey, mathematicsMix, mathematicsSelectionItem, questionPlacements } from '../../shared/assessment/textbook-math'
 import { compilePattern } from '../../shared/assessment/pattern-layout'
 import { alignedQuestion, knownCoordinate, latestSyllabus, licensedQuestion, patternSourceKind, reviewedBook, reviewedCompanion, reviewedDocument } from '../../shared/assessment/provenance'
-import { contains, eligibilityFor, generate, GenerationError, matchesGroup, questionSignature, sameScope } from '../../shared/assessment/engine'
+import { contains, distinctChapter, eligibilityFor, generate, GenerationError, matchesGroup, prohibitedUrduPrompt, questionSignature, sameScope, urduQuestionAllowed } from '../../shared/assessment/engine'
 import { dataset, medium, paperMeta, pattern, question, selection, slug } from '../../shared/assessment/schema'
 import type { Catalogue, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
 import type { PaperSnapshot, SavedPaper } from '../../shared/assessment/paper'
@@ -17,12 +17,12 @@ import { englishPattern, urduPattern } from '../../academic/pectaa-2027/patterns
 import { pectaaCatalogues, pectaaPatterns, pectaaQuestions, pectaaSyllabuses } from './pectaa'
 
 const institution='academy'
-function privateMathReview(c:Ctx) {
+function privateReview(c:Ctx) {
   const {APP_ENV,APP_ORIGIN,PRIVATE_MATH_REVIEW}=c.env
   return APP_ENV==='development'&&PRIVATE_MATH_REVIEW==='true'&&
     /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/u.test(APP_ORIGIN)&&new URL(c.req.url).origin===APP_ORIGIN
 }
-const publicBank=" AND json_extract(body,'$.textbookTask.localReview') IS NULL"
+const publicBank=" AND json_extract(body,'$.textbookTask.localReview') IS NULL AND json_extract(body,'$.languageSource.localReview') IS NULL"
 export const assessment=new Hono<AppContext>()
 assessment.use('/assessment/*',async(c,next)=>{requireRole(c,'owner');await next()})
 type Resource='catalogue'|'syllabus'|'pattern'
@@ -85,21 +85,20 @@ assessment.get('/assessment/questions',async c=>{
     if(query.type){sql+=' AND type=?';values.push(query.type)}
     if(textbookMathematics(catalogue)) {
       sql+=" AND json_extract(body,'$.textbookTask.kind') IS NOT NULL"
-      if(!privateMathReview(c)) sql+=publicBank
     }
+    if(!privateReview(c)) sql+=publicBank
     if(query.chapter){sql+=' AND chapter=?';values.push(query.chapter)}
     if(query.q){
-      const structured=textbookMathematics(catalogue)&&privateMathReview(c)?
-        " OR EXISTS(SELECT 1 FROM json_each(part.value,'$.runs') run WHERE json_extract(run.value,'$.text') LIKE ? ESCAPE '\\')":''
+      const structured=" OR EXISTS(SELECT 1 FROM json_each(part.value,'$.runs') run WHERE json_extract(run.value,'$.text') LIKE ? ESCAPE '\\')"
       sql+=" AND EXISTS(SELECT 1 FROM json_each(body,'$.body') part WHERE json_extract(part.value,'$.text') LIKE ? ESCAPE '\\'"+structured+')'
       values.push(like(query.q))
-      if(structured) values.push(like(query.q))
+      values.push(like(query.q))
     }
     const rows=await db(c).all<QuestionRow>(sql+' ORDER BY id LIMIT ? OFFSET ?',...values,31-selected.length,ownOffset)
     selected.push(...rows.map(row=>JSON.parse(row.body) as Question))
   }
   const questions=selected.slice(0,30)
-  return c.json({questions:textbookMathematics(catalogue)?questions.filter(item=>mathematicsSelectionItem(catalogue,item,privateMathReview(c))):questions,
+  return c.json({questions:textbookMathematics(catalogue)?questions.filter(item=>mathematicsSelectionItem(catalogue,item,privateReview(c))):questions,
     next:selected.length>30?query.offset+30:null})
 })
 function requiresCurrentSyllabus(catalogue:Catalogue,scope:Selection['scope']) {
@@ -201,8 +200,18 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
       practiceCatalogues.some(value=>value.subject+'-'===item.id.slice(0,value.subject.length+1))) {
       fail(422,'Question namespace is reserved')
     }
-    if(textbookMathematics(cat)&&!mathematicsSelectionItem(cat,item,privateMathReview(c))) {
+    if(textbookMathematics(cat)&&!mathematicsSelectionItem(cat,item,privateReview(c))) {
       fail(422,'The current Mathematics edition requires a reviewed textbook coordinate and verified publisher reuse evidence, or a reviewed textbook-based conceptual MCQ.')
+    }
+    if(!urduQuestionAllowed(item,cat)) fail(422,'Grade 10 Urdu admits textbook exercise short questions and excludes central-idea prompts.')
+    if(item.languageSource) {
+      if(cat.status!=='reviewed'||cat.grade!==10||!['english','urdu'].includes(cat.subject)||!item.evidence||!alignedQuestion(cat,item)) {
+        fail(422,'The language bank requires reviewed edition and source evidence.')
+      }
+      if(item.languageSource.localReview&&(!privateReview(c)||!cat.sources.some(source=>source.id===item.evidence?.source&&source.sha256))) {
+        fail(422,'Private language source review is available only in the authorized local Owner workspace.')
+      }
+      if(!item.languageSource.localReview&&item.reuse!=='authorized') fail(422,'Language sources require documented publisher permission.')
     }
     if(item.evidence&&!licensedQuestion(cat,item)) fail(422,'Question lacks authorized source evidence')
     if(cat.status==='reviewed'&&item.verification==='reviewed'&&!alignedQuestion(cat,item)) {
@@ -289,6 +298,9 @@ assessment.post('/assessment/private-question',async c=>{
   const candidate=request.question
   const catalog=await loadCatalogue(c,candidate.catalogue)
   if(textbookMathematics(catalog)) return fail(422,'Use the reviewed textbook import for this Mathematics edition.')
+  if(candidate.languageSource||candidate.textbookTask||!urduQuestionAllowed(candidate,catalog)) {
+    return fail(422,'Use the reviewed import for source questions. This content is not eligible as a private question.')
+  }
   if(candidate.refs.some(ref=>!catalog.chapters.some(ch=>ch.id===ref.chapter))) fail(422,'Reference uses an unknown chapter')
   const id=request.previous?candidate.id:'private-'+uid()
   const row=request.previous?await database.one<QuestionRow>("SELECT body FROM assessment_questions WHERE institution=? AND id=? AND revision=? AND active=1 AND json_extract(body,'$.provenance')='private'",institution,id,request.previous):null
@@ -341,17 +353,24 @@ function candidateQuery(c:Ctx,request:Selection) {
     WHERE institution=? AND catalogue=? AND medium=? AND active=1
     AND type IN (SELECT value FROM json_each(?)) AND chapter IN (SELECT value FROM json_each(?))
     ${isMath?"AND json_extract(body,'$.textbookTask.kind') IS NOT NULL":''}
-    ${isMath&&!privateMathReview(c)?publicBank:''} ORDER BY id LIMIT 1001`,
+    ${!privateReview(c)?publicBank:''} ORDER BY id LIMIT 1001`,
     institution,request.scope.catalogue,request.scope.medium,JSON.stringify(allowedTypes),JSON.stringify(chapters))
 }
 function candidatePool(c:Ctx,request:Selection,catalogue:Catalogue,rows:QuestionRow[]) {
   if(rows.length>1000) fail(422,'The selected imported pool exceeds 1,000 candidates. Narrow chapter or question type coverage.')
   const imported=rows.map(row=>JSON.parse(row.body) as Question)
   if(!textbookMathematics(catalogue)) {
+    if(catalogue.status==='reviewed'&&['english','urdu'].includes(catalogue.subject)) {
+      const academic=imported.filter(item=>item.languageSource)
+      if(request.pattern.kind==='board') return academic.filter(item=>item.languageSource?.kind!=='reading').flatMap(item=>
+        catalogue.subject==='english'&&item.type==='writing'&&item.marks===15&&item.skills?.includes('ten-sentences')?
+          [item,{...item,marks:8}]:[item])
+      if(academic.length) return academic
+    }
     const bank=original(request.scope.catalogue,request.scope.medium)
     return imported.length?[...bank,...imported]:bank
   }
-  const allowPrivate=privateMathReview(c)
+  const allowPrivate=privateReview(c)
   return imported.filter(item=>mathematicsSelectionItem(catalogue,item,allowPrivate)).flatMap(item=>{
     const task=item.textbookTask!
     const skill=task.kind==='review-mcq'?'math-review':task.kind==='conceptual-mcq'?'math-conceptual':undefined
@@ -389,8 +408,11 @@ assessment.post('/assessment/replacements',async c=>{
     const count=reviewCount+Number(item.textbookTask?.kind==='review-mcq')
     return !restrictMix||count===12||count===13
   }
+  const peerChapters=new Set(items.filter(item=>item.number!==target.number&&item.section===target.section&&item.group===target.group)
+    .flatMap(item=>distinctChapter(group,item.question)??[]))
   const choices=(await candidates(c,request,catalogue)).filter(item=>!used.has(item.equivalent)&&
     (request.difficulty==='mixed'||item.difficulty===request.difficulty)&&
+    !peerChapters.has(distinctChapter(group,item)??'')&&
     matchesGroup(item,group,position)&&eligible(item)==='eligible'&&fitsMix(item)&&!signatures.has(questionSignature(item)))
   const steps=['chapter','exercise','item','part'] as const
   const locationOf=(ref:Question['refs'][number])=>ref.exercise??ref.section??'conceptual'
@@ -411,13 +433,13 @@ async function loadPaper(c:Ctx,id:string) {
   const row=await db(c).one<Parameters<typeof paperRow>[0]>('SELECT id,revision,state,snapshot FROM assessment_papers WHERE institution=? AND id=?',institution,id)
   if(!row) return fail(404,'Assessment paper unavailable')
   const paper=paperRow(row)
-  if(paper.snapshot.privateMathReview&&!privateMathReview(c)) return fail(404,'Assessment paper unavailable')
+  if((paper.snapshot.privateMathReview||paper.snapshot.privateLanguageReview)&&!privateReview(c)) return fail(404,'Assessment paper unavailable')
   return paper
 }
 assessment.get('/assessment/papers',async c=>{
   const offset=z.coerce.number().int().min(0).max(10000).parse(c.req.query('offset')??0)
   const rows=await db(c).all(`SELECT id,title,state,revision,updated_at FROM assessment_papers
-    WHERE institution=? ${privateMathReview(c)?'':"AND json_extract(snapshot,'$.privateMathReview') IS NULL"}
+    WHERE institution=? ${privateReview(c)?'':"AND json_extract(snapshot,'$.privateMathReview') IS NULL AND json_extract(snapshot,'$.privateLanguageReview') IS NULL"}
     ORDER BY updated_at DESC,id LIMIT 31 OFFSET ?`,institution,offset)
   return c.json({papers:rows.slice(0,30),next:rows.length>30?offset+30:null})
 })
@@ -426,7 +448,7 @@ const version=z.object({id:key,revision:z.number().int().positive()})
 async function savePaper(c:Ctx,snapshot:PaperSnapshot,previous?:z.infer<typeof version>,final=false) {
   const id=previous?.id??uid(),at=now()
   const data=JSON.stringify(snapshot)
-  const local=snapshot.privateMathReview&&privateMathReview(c)
+  const local=(snapshot.privateMathReview||snapshot.privateLanguageReview)&&privateReview(c)
   if(new TextEncoder().encode(data).byteLength>(local?1750000:425000)) fail(413,'Paper is too large to save. Reduce the number of questions or sets.')
   const database=db(c),state=final?'final':'draft'
   if(previous) {
@@ -457,6 +479,9 @@ assessment.post('/assessment/generate',async c=>{
   if(data.patternId&&!storedPattern) return fail(404,'Saved pattern unavailable')
   const selectedPattern=storedPattern??pattern.parse(data.request.pattern)
   if(!storedPattern&&selectedPattern.kind!=='custom') return fail(422,'Use a reviewed saved official pattern')
+  if(cat.subject==='urdu'&&cat.grade===10&&[data.meta.title,data.meta.instructions,JSON.stringify(selectedPattern)].some(prohibitedUrduPrompt)) {
+    return fail(422,'Central-idea prompts are outside Grade 10 Urdu assessment.')
+  }
   const input={...data.request,pattern:selectedPattern}
   type Association={className:string;subjectName:string}
   const [rows,previous,recent]=await Promise.all([
@@ -506,9 +531,10 @@ assessment.post('/assessment/generate',async c=>{
         }
       }
     }
-    const privateReview=generated.sets.some(set=>set.items.some(item=>item.question.textbookTask?.localReview))
+    const privateMath=generated.sets.some(set=>set.items.some(item=>item.question.textbookTask?.localReview))
+    const privateLanguage=generated.sets.some(set=>set.items.some(item=>item.question.languageSource?.localReview))
     return savedResponse(c,await savePaper(c,{schemaVersion:1,meta:data.meta,...association,
-      ...(privateReview?{privateMathReview:true}:{}),
+      ...(privateMath?{privateMathReview:true}:{}),...(privateLanguage?{privateLanguageReview:true}:{}),
       lineSpacing:previous?.snapshot.lineSpacing,
       branding:{name:'The Seeker’s Academy',logoUrl:'/assets/branding/academy-mark.webp'},generated,edits},data.previous),201)
   } catch(error) {
@@ -519,7 +545,6 @@ assessment.post('/assessment/generate',async c=>{
 assessment.post('/assessment/format',async c=>{
   const data=await json(c,version.extend({lineSpacing:z.literal(paperLineSpacings)}))
   const paper=await loadPaper(c,data.id)
-  if(!textbookMathematics(paper.snapshot.generated.catalogue)) return fail(422,'Paper spacing is available for Mathematics.')
   return savedResponse(c,await savePaper(c,{...paper.snapshot,lineSpacing:data.lineSpacing},data))
 })
 assessment.post('/assessment/edit',async c=>{
@@ -529,10 +554,14 @@ assessment.post('/assessment/edit',async c=>{
   if(textbookMathematics(paper.snapshot.generated.catalogue)&&Object.keys(data.edits).length) {
     return fail(422,'Replace textbook questions to preserve their reviewed wording and values.')
   }
+  const {catalogue}=paper.snapshot.generated
+  if(catalogue.subject==='urdu'&&catalogue.grade===10&&[data.title,data.instructions,...Object.values(data.edits)].some(prohibitedUrduPrompt)) {
+    return fail(422,'Central-idea prompts are outside Grade 10 Urdu assessment.')
+  }
   for(const slot of Object.keys(data.edits)) {
     const [label,number]=slot.split('-')
     const item=paper.snapshot.generated.sets.find(set=>set.label===label)?.items[Number(number)-1]
-    if(!item||item.question.type==='mcq'||item.question.body.length!==1||item.question.body[0].format!=='text') {
+    if(!item||item.question.languageSource||item.question.type==='mcq'||item.question.body.length!==1||item.question.body[0].format!=='text') {
       fail(422,'Only standalone subjective text can be privately edited. Replace structured questions instead.')
     }
   }
