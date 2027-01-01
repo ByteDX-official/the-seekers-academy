@@ -1,3 +1,4 @@
+import { sourceNumber } from '../../shared/assessment/source-location'
 import { expect, test } from '@playwright/test'
 import type { APIRequestContext } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
@@ -944,17 +945,19 @@ test('fictional language banks support 50-mark custom papers and readable Urdu e
       ['comprehension',1,1,8],['prose',2,1,7,'prose-explanation',undefined,'passage'],['poetry',1,1,2,'nazm'],
     ] as const:[
       ['mcq',2,2,1,'verb-form'],['mcq',2,2,1,'spelling'],['mcq',2,2,1,'meaning'],['mcq',2,2,1,'grammar'],
-      ['short',6,5,2,undefined,'unit-6'],['poetry',1,1,5,'summary','unit-9'],
+      ['short',6,5,2,undefined,'unit-1'],['poetry',1,1,5,'summary','unit-9'],
       ['grammar',3,3,1,'reported-speech',companionChapter,'indirect-speech'],['grammar',2,2,1,'word-pair'],
       ['translation',1,1,5,'urdu-passage',companionChapter,'urdu-to-english'],
       ['translation',2,1,5,'english-passage','unit-6','passage'],['writing',2,1,12,'essay',companionChapter],
     ] as const
     const customSections:Pattern['sections']=configuration.slice(0,rtl?6:configuration.length).map(([type,count,attempt,marks,skill,chapter])=>({
-      title:skill??type,instructions:'',groups:[{types:[type],count,attempt,marks,skills:skill?[skill]:undefined,chapters:chapter?[chapter]:[]}],
+      title:skill??type,instructions:'',groups:[{types:[type],count,attempt,marks,skills:skill?[skill]:undefined,
+        chapters:chapter?[chapter]:rtl?[]:coverage.filter(ref=>ref.chapter!=='unit-6').map(ref=>ref.chapter),
+        sourceRange:skill==='urdu-passage'?{from:1,to:8}:undefined}],
     }))
     const pattern:Pattern={kind:'custom',title:'Fictional custom 50',duration:65,sections:customSections}
     const rows:Question[]=[]
-    function add(type:string,marks:number,skills:string[],ref:Question['refs'][number]) {
+    function add(type:string,marks:number,skills:string[],ref:Question['refs'][number],number?:number) {
       const index=rows.length
       const id='fictional-'+book.subject+'-'+index
       const lang:'en'|'ur'=scope.medium==='ur'?'ur':'en'
@@ -970,7 +973,7 @@ test('fictional language banks support 50-mark custom papers and readable Urdu e
       const source=ref.chapter===companionChapter?companion:book.textbooks![0]
       rows.push({id,equivalent:id,revision:1,catalogue:book.id,medium:scope.medium,refs:[ref],
         type,marks,difficulty:'medium',provenance:'textbook',verification:'reviewed',reuse:'original',skills,body,
-        languageSource:{kind:type==='short'?'exercise':'textbook',id},
+        languageSource:{kind:type==='short'?'exercise':'textbook',id,locator:number?{number}:undefined},
         alignment:{curriculumVersion:book.curriculumVersion!,edition:source.id,textbook:source.source,pages:'Fixture',reviewed:'2026-01-01'},
         ...(type==='mcq'?{options:['A','B','C','D'].map(option=>[text(option)]),answer:0}:{}),
       })
@@ -983,15 +986,37 @@ test('fictional language banks support 50-mark custom papers and readable Urdu e
     }
     for(const [type,count,,marks,skill,chapter,sourceSkill] of configuration) {
       for(let i=0;i<count+1;i++) {
-        const ref={chapter:chapter??(rtl?'unit-3':'unit-6')}
-        add(type,marks===1?1:marks+1,sourceSkill?[sourceSkill]:skill?[skill]:[],ref)
+        const ref={chapter:chapter??(rtl?'unit-3':'unit-1')}
+        add(type,marks===1?1:marks+1,sourceSkill?[sourceSkill]:skill?[skill]:[],ref,skill==='urdu-passage'?[2,8][i]:undefined)
       }
     }
+    if(!rtl) add('translation',8,['urdu-to-english'],{chapter:companionChapter},9)
     const quote=(value:string)=>"'"+value.replaceAll("'","''")+"'"
     execute('INSERT INTO assessment_questions(institution,id,revision,catalogue,medium,type,chapter,body,active) VALUES '+
       rows.map(row=>"('academy',"+quote(row.id)+",1,"+[row.catalogue,row.medium,row.type,row.refs[0].chapter,JSON.stringify(row)]
         .map(quote).join(',')+',1)').join(','))
     const subjectId=subjects.find(entry=>entry.class_id==='grade-10'&&entry.name.toLowerCase()===book.subject)!.id
+    if(!rtl) {
+      await page.goto('/portal/assessment')
+      await page.getByRole('combobox',{name:'Class',exact:true}).selectOption('grade-10')
+      await page.getByRole('combobox',{name:'Subject',exact:true}).selectOption(subjectId)
+      await page.getByLabel('Test title',{exact:true}).fill('Category controls check')
+      await page.getByRole('button',{name:'Select all',exact:true}).click()
+      await page.getByRole('button',{name:'Next · Pattern',exact:true}).click()
+      const additional=page.getByRole('combobox',{name:'Additional category',exact:true})
+      await expect(additional.locator('option[value="mcq:1"]')).toHaveCount(0)
+      const objective=page.locator('.assessment-fieldset').filter({has:page.getByText('Objective (MCQs)',{exact:true})}).first()
+      await objective.getByText(/Category chapters.*Inherits Setup/u).click()
+      const drugAbuse=objective.getByRole('checkbox',{name:'Drug Abuse',exact:true})
+      await expect(drugAbuse).toBeChecked()
+      await drugAbuse.uncheck()
+      await expect(drugAbuse).not.toBeChecked()
+      await objective.getByRole('button',{name:'Use Setup coverage'}).click()
+      await expect(drugAbuse).toBeChecked()
+      await objective.getByRole('button',{name:'Move down'}).click()
+      const firstCategory=page.locator('.assessment-history').filter({has:page.getByRole('button',{name:'Move down',exact:true})}).first()
+      await expect(firstCategory).toContainText('Short answers')
+    }
     const title='Fictional '+book.subject+' custom 50'
     const meta={title,classId:'grade-10',subjectId}
     const input={scope,coverage,pattern,seed:'custom-language-retest'}
@@ -1004,6 +1029,33 @@ test('fictional language banks support 50-mark custom papers and readable Urdu e
     expect(new Set(generated.sets[0].items.map(item=>item.question.id)).size).toBe(generated.sets[0].items.length)
     const replacement=await write<{questions:Question[]}>(request,'replacements',{paper:custom.id,slot:rtl?15:17},200)
     expect(replacement.questions.length).toBeGreaterThan(0)
+    const essay=pattern.sections.find(section=>section.groups[0].skills?.includes('essay'))!
+    const smaller={...pattern,sections:[essay,...pattern.sections.filter(section=>section!==essay)].map(section=>({
+      ...section,groups:section.groups.map(group=>group.skills?.includes('essay')?{...group,marks:2}:group),
+    }))}
+    const reordered=await write<SavedPaper>(request,'generate',{meta:{...meta,title:title.replace('50','40')},
+      request:{...input,pattern:smaller}})
+    expect(reordered.snapshot.generated.total).toBe(40)
+    expect(reordered.snapshot.generated.sets[0].items[0]).toMatchObject({number:1,question:{skills:['essay']}})
+    if(!rtl) {
+      const items=generated.sets[0].items
+      expect(items.filter(item=>item.question.refs[0].chapter==='unit-6').every(item=>item.question.skills?.includes('passage'))).toBe(true)
+      const slot=items.find(item=>item.question.skills?.includes('urdu-to-english'))!
+      const alternatives=await write<{questions:Question[]}>(request,'replacements',{paper:custom.id,slot:slot.number},200)
+      expect(alternatives.questions.map(sourceNumber)).toEqual([sourceNumber(slot.question)===2?8:2])
+      const outside=await write<{questions:Question[]}>(request,'replacements',{paper:custom.id,slot:slot.number,search:'9'},200)
+      expect(outside.questions).toHaveLength(0)
+      const before=Object.fromEntries(items.filter(item=>item!==slot).map(item=>[item.number,item.question.id]))
+      const swapped=await write<SavedPaper>(request,'generate',{meta,previous:{id:custom.id,revision:custom.revision},
+        replacementSlot:slot.number,request:{...generated.request,locked:before}})
+      expect(sourceNumber(swapped.snapshot.generated.sets[0].items[slot.number-1].question)).toBe(sourceNumber(alternatives.questions[0]))
+      const u2e=pattern.sections.find(section=>section.groups[0].skills?.includes('urdu-passage'))!
+      const alias={...u2e,groups:[{...u2e.groups[0],skills:['urdu-to-english']}]}
+      await write(request,'generate',{meta,request:{...input,pattern:{...pattern,sections:[...pattern.sections,alias]}}},422)
+      const excluded={...pattern,sections:[{...u2e,groups:[{...u2e.groups[0],chapterOverride:true,chapters:[]}]}]}
+      const report=await write<{shortages:{available:number}[]}>(request,'eligibility',{...input,pattern:excluded},200)
+      expect(report.shortages).toMatchObject([{available:0}])
+    }
     const boardTitle='Fictional '+book.subject+' board 75'
     const board=await write<SavedPaper>(request,'generate',{meta:{...meta,title:boardTitle},patternId:boardPattern.id,
       request:{scope,coverage,seed:'board-language-retest'}})
@@ -1021,6 +1073,7 @@ test('fictional language banks support 50-mark custom papers and readable Urdu e
     await expect(page.getByText(/^A4 pages/u)).toBeVisible()
     const sheet=page.locator('.assessment-sheet')
     await expect(sheet.first()).toHaveAttribute('dir',rtl?'rtl':'ltr')
+    if(!rtl) await expect(sheet.getByText('Attempt 5 of 6',{exact:false})).toBeVisible()
     if(rtl) {
       await expect(sheet.first().locator('[data-question-type]:not([data-question-type="mcq"])')).toHaveCount(0)
       await expect(sheet.locator('u')).toHaveCount(6)
@@ -1059,6 +1112,15 @@ test('fictional language banks support 50-mark custom papers and readable Urdu e
       const {PDFDocument}=await import('pdf-lib')
       expect((await PDFDocument.load(printed)).getPageCount()).toBe(expectedPages)
       await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))
+      await page.getByRole('button',{name:'Close preview',exact:true}).click()
+      await page.locator('.assessment-history').filter({hasText:title}).getByRole('button',{name:'Open paper'}).click()
+      await expect(page.getByText(/^A4 pages/u)).toBeVisible()
+      await expect(sheet.getByRole('heading',{name:/اقتباس کی تشریح/u})).toHaveCSS('font-family',/Noto Nastaliq Urdu/u)
+      for(const ext of ['pdf','docx']) {
+        const download=page.waitForEvent('download')
+        await page.getByRole('button',{name:'Download '+ext.toUpperCase(),exact:true}).click()
+        await (await download).saveAs(artifacts+'/fictional-urdu-custom.'+ext)
+      }
     }
     expect(csp).toEqual([])
   }

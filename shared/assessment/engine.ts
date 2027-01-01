@@ -1,3 +1,5 @@
+import { canonicalSkill } from './categories'
+import { inSourceRange } from './source-location'
 import { alignedQuestion, knownCoordinate, licensedQuestion, patternSourceKind, reviewedDocument } from './provenance'
 import { compilePattern } from './pattern-layout'
 import type { Catalogue, Coordinate, Pattern, Question, QuestionGroup, Selection, Syllabus } from './schema'
@@ -105,20 +107,13 @@ export function eligibilityFor(request:Selection,rules:Syllabus|null,catalogue?:
   }
 }
 
-const customSkillAliases:Record<string,string[]> = {
-  'english-passage':['passage'],
-  'urdu-passage':['urdu-to-english'],
-  'reported-speech':['indirect-speech'],
-  'poetry-context':['stanza'],
-  'prose-explanation':['passage'],
-}
-
 export function matchesGroup(question:Question,group:QuestionGroup,position:number,custom=false) {
   if(!Number.isInteger(position)||position<0||position>=group.count) return false
   const constraint=group.slots?.[position]
   const refs=constraint?.refs
   const hasSkill=(skill:string)=>question.skills?.includes(skill)||
-    custom&&customSkillAliases[skill]?.some(alias=>question.skills?.includes(alias))
+    custom&&(question.skills?.some(actual=>canonicalSkill(question.type,actual)===canonicalSkill(question.type,skill))||
+      question.type==='prose'&&skill==='prose-explanation'&&!question.skills?.length)
   const legacyProseExplanation=custom&&question.medium==='ur'&&group.types.join()==='prose'&&!group.skills&&!group.slots
   return group.types.includes(question.type)&&(custom||question.marks===group.marks)&&
     !(legacyProseExplanation&&question.skills?.includes('summary'))&&
@@ -126,7 +121,8 @@ export function matchesGroup(question:Question,group:QuestionGroup,position:numb
     (!constraint?.types||constraint.types.includes(question.type))&&
     (!constraint?.skills||constraint.skills.every(hasSkill))&&
     (!refs||question.refs.every(ref=>refs.some(scope=>contains(scope,ref))))&&
-    (!group.chapters.length||question.refs.every(ref=>group.chapters.includes(ref.chapter)))
+    (!(group.chapterOverride||group.chapters.length)||question.refs.every(ref=>group.chapters.includes(ref.chapter)))&&
+    (!group.sourceRange||inSourceRange(question,group.sourceRange))
 }
 
 export function distinctChapter(group:QuestionGroup,question:Question) {

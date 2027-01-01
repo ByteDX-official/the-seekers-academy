@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { math } from './notation'
 export { math } from './notation'
+import { maximumPaperSections } from './categories'
 import { compilePattern } from './pattern-layout'
 
 export const slug=z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/u)
@@ -114,7 +115,9 @@ export const question=z.object({
   alignment:z.object({curriculumVersion:slug,edition:slug,textbook:slug,pages:plain(120),reviewed:day}).optional(),
   verification:z.enum(['reviewed','unverified']),reuse:z.enum(['original','authorized','private','unknown']),
   languageSource:z.object({id:plain(80),kind:z.enum(['textbook','exercise','adapted','official','reading']),
-    localReview:z.literal(true).optional()}).optional(),
+    localReview:z.literal(true).optional(),
+    locator:z.object({number:z.number().int().min(1).max(9999),exercise:slug.optional()}).optional(),
+  }).optional(),
   textbookTask:z.object({
     kind:z.enum(['example','exercise','review-subjective','review-mcq','conceptual-mcq']),
     assessment:z.enum(['problem','theory']).optional(),
@@ -176,9 +179,14 @@ const slot=z.object({
   types:z.array(slug).min(1).max(12).optional(),
   skills:z.array(slug).min(1).max(12).optional(),
 }).refine(value=>value.refs||value.types||value.skills,'Add a topic, type or skill constraint for the slot')
+export const sourceRange=z.object({
+  from:z.number().int().min(1).max(9999),to:z.number().int().min(1).max(9999),exercise:slug.optional(),
+}).refine(value=>value.from<=value.to,'The source range must run from the lower number to the higher number')
+
 const group=z.object({
   count:z.number().int().min(1).max(40),attempt:z.number().int().min(1).max(40),
-  marks:z.number().int().min(1).max(100),types:z.array(slug).min(1).max(12),skills:z.array(slug).min(1).max(12).optional(),chapters:z.array(slug).max(30).default([]),
+  marks:z.number().int().min(1).max(100),types:z.array(slug).min(1).max(12),skills:z.array(slug).min(1).max(12).optional(),chapters:z.array(slug).max(64).default([]),
+  chapterOverride:z.literal(true).optional(),sourceRange:sourceRange.optional(),
   slots:z.array(slot.nullable()).min(1).max(40).optional(),
   label:plain(100).optional(),distinctChapters:z.union([z.literal(true),slug]).optional(),
 }).superRefine((value,ctx)=>{
@@ -208,7 +216,7 @@ export const pattern=z.object({
   kind:z.enum(['custom','board','model','mock','sample']),official:z.object({source:slug,scope:applicability,revision:plain(100).optional(),document:source.optional()}).optional(),
   sections:z.array(z.object({title:plain(100),instructions:z.string().max(500),groups:z.array(group).max(10),
     choices:z.array(choiceLevel(3)).min(1).max(4).optional(),
-  }).refine(section=>section.groups.length>0||Boolean(section.choices?.length),'Each section must contain questions')).min(1).max(12),
+  }).refine(section=>section.groups.length>0||Boolean(section.choices?.length),'Each section must contain questions')).min(1).max(maximumPaperSections),
 }).superRefine((value,ctx)=>{
   const compiled=compilePattern(value)
   if(compiled.displayed>100 || compiled.total>2000) ctx.addIssue({code:'custom',message:'Paper exceeds question or mark limit'})

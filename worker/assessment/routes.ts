@@ -1,3 +1,6 @@
+import { duplicateCategory } from '../../shared/assessment/categories'
+import { compareSource, inSourceRange, sourceNumber } from '../../shared/assessment/source-location'
+import { refineVocabulary } from './vocabulary'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { dateOnly, ids, key } from '../../shared/domain'
@@ -8,13 +11,22 @@ import { mathematicsBankHold, mathematicsContentKey, mathematicsMix, mathematics
 import { compilePattern } from '../../shared/assessment/pattern-layout'
 import { alignedQuestion, knownCoordinate, latestSyllabus, licensedQuestion, patternSourceKind, reviewedBook, reviewedCompanion, reviewedDocument } from '../../shared/assessment/provenance'
 import { contains, distinctChapter, eligibilityFor, generate, GenerationError, matchesGroup, prohibitedUrduPrompt, questionSignature, sameScope, urduQuestionAllowed } from '../../shared/assessment/engine'
-import { dataset, medium, paperMeta, pattern, question, selection, slug } from '../../shared/assessment/schema'
+import { dataset, medium, paperMeta, pattern, question, selection, slug, sourceRange } from '../../shared/assessment/schema'
 import type { Catalogue, Pattern, Question, Selection, Syllabus } from '../../shared/assessment/schema'
 import type { PaperSnapshot, SavedPaper } from '../../shared/assessment/paper'
 import { paperLineSpacings } from '../../shared/assessment/paper'
 import { originalQuestions, practiceCatalogues } from './practice'
 import { englishPattern, urduPattern } from '../../academic/pectaa-2027/patterns'
 import { pectaaCatalogues, pectaaPatterns, pectaaQuestions, pectaaSyllabuses } from './pectaa'
+
+function repeatedCustomCategory(value:Pattern) {
+  const repeated=duplicateCategory(value)
+  if(!repeated) return undefined
+  // Built-in reference practices retain their reviewed objective subgroups.
+  const sections=JSON.stringify(value.sections)
+  return pectaaPatterns.some(entry=>entry.value.kind==='custom'&&
+    JSON.stringify(pattern.parse(entry.value).sections)===sections)?undefined:repeated
+}
 
 const institution='academy'
 function privateReview(c:Ctx) {
@@ -138,6 +150,8 @@ async function applicableRequest(c:Ctx,request:Selection,catalogue:Catalogue,loa
 }
 assessment.post('/assessment/eligibility',async c=>{
   const input=await json(c,selection)
+  const repeated=repeatedCustomCategory(input.pattern)
+  if(repeated) return fail(422,'This custom category appears more than once: '+repeated)
   const catalogue=await loadCatalogue(c,input.scope.catalogue)
   const {request,rules}=await applicableRequest(c,input,catalogue)
   const bank=await candidates(c,request,catalogue)
@@ -326,6 +340,8 @@ assessment.post('/assessment/private-question/:id/archive',async c=>{
 assessment.post('/assessment/pattern',async c=>{
   const data=await json(c,z.object({value:pattern,id:slug.optional(),original:pattern.optional()}))
   if(data.value.kind!=='custom'||(data.id&&!data.id.startsWith('custom-'))) fail(403,'Only custom patterns can be edited')
+  const repeated=duplicateCategory(data.value)
+  if(repeated) return fail(422,'This custom category appears more than once: '+repeated)
   const id=data.id??'custom-'+uid()
   const database=db(c)
   if(data.id) {
@@ -362,7 +378,7 @@ function candidatePool(c:Ctx,request:Selection,catalogue:Catalogue,rows:Question
   const imported=rows.map(row=>JSON.parse(row.body) as Question)
   if(!textbookMathematics(catalogue)) {
     if(catalogue.status==='reviewed'&&['english','urdu'].includes(catalogue.subject)) {
-      const academic=imported.filter(item=>item.languageSource)
+      const academic=imported.filter(item=>item.languageSource).map(refineVocabulary)
       if(request.pattern.kind==='board') return academic.filter(item=>item.languageSource?.kind!=='reading').flatMap(item=>
         catalogue.subject==='english'&&item.type==='writing'&&item.marks===15&&item.skills?.includes('ten-sentences')?
           [item,{...item,marks:8}]:[item])
@@ -386,7 +402,7 @@ async function candidates(c:Ctx,request:Selection,catalogue:Catalogue) {
 }
 const replacementInput=z.object({paper:key,slot:z.number().int().min(1).max(100),
   ref:z.object({chapter:slug,exercise:slug.optional(),section:slug.optional(),item:slug.optional(),part:slug.optional()}).optional(),
-  location:slug.optional(),offset:z.number().int().min(0).max(2000).default(0),
+  location:slug.optional(),search:z.string().trim().max(120).optional(),sourceRange:sourceRange.optional(),offset:z.number().int().min(0).max(2000).default(0),
 })
 assessment.post('/assessment/replacements',async c=>{
   const data=await json(c,replacementInput)
@@ -423,7 +439,15 @@ assessment.post('/assessment/replacements',async c=>{
       (!data.location||locationOf(ref)===data.location)&&parents.every(parent=>!data.ref?.[parent]||data.ref[parent]===ref[parent]))
     return [...new Set(values.flatMap(ref=>ref[field]?[ref[field]]:[]))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
   }
-  const selected=choices.filter(item=>item.refs.some(ref=>(!data.location||locationOf(ref)===data.location)&&(!data.ref||contains(data.ref,ref))))
+  const search=data.search?.normalize('NFKC').toLowerCase().replace(/[۰-۹٠-٩]/gu,digit=>String(digit.charCodeAt(0)%16))
+  const searchText=(item:Question)=>item.body.flatMap(block=>block.format==='text'?[block.text]:
+    block.format==='inline'?block.runs.flatMap(run=>run.format==='text'?[run.text]:[]):
+    block.format==='passage'?[block.text,...block.questions.map(part=>part.text)]:[]).join(' ').normalize('NFKC').toLowerCase()
+  const selected=choices.filter(item=>
+    (!search||(sourceNumber(item)?.toString()===search)||searchText(item).includes(search))&&
+    (!data.sourceRange||inSourceRange(item,data.sourceRange))&&
+    item.refs.some(ref=>(!data.location||locationOf(ref)===data.location)&&(!data.ref||contains(data.ref,ref))))
+    .sort((a,b)=>compareSource(catalogue,a,b))
   return c.json({questions:selected.slice(data.offset,data.offset+12),next:selected.length>data.offset+12?data.offset+12:null,
     chapters:filters('chapter'),exercises:filters('exercise'),items:filters('item'),parts:filters('part'),
     locations:[...new Set(choices.flatMap(q=>q.refs.filter(ref=>!data.ref?.chapter||ref.chapter===data.ref.chapter).map(ref=>
@@ -498,6 +522,10 @@ assessment.post('/assessment/generate',async c=>{
       JOIN json_each(s.value,'$.items') item
     ) items FROM assessment_papers WHERE institution=? AND catalogue=? AND medium=? AND state='final' ORDER BY updated_at DESC LIMIT ?`,institution,cat.id,input.scope.medium,input.recent):[],
   ])
+  const repeated=repeatedCustomCategory(selectedPattern)
+  if(repeated&&JSON.stringify(previous?.snapshot.generated.request.pattern.sections)!==JSON.stringify(selectedPattern.sections)) {
+    return fail(422,'This custom category appears more than once: '+repeated)
+  }
   const association=rows[0].results[0] as Association|undefined
   if(!association) return fail(422,'Select a subject assigned to the Academy class')
   const grade=/^(?:grade|class)[ -]?(\d{1,2})$/iu.exec(data.meta.classId)??/^(?:grade|class)\s+(\d{1,2})$/iu.exec(association.className.trim())

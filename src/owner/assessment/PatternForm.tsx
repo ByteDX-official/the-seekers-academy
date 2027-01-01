@@ -1,3 +1,4 @@
+import { maximumPaperSections } from '../../../shared/assessment/categories'
 import { useTranslation } from 'react-i18next'
 import { Field } from '../../ui'
 import type { Pattern } from '../../../shared/assessment/schema'
@@ -36,7 +37,7 @@ export default function PatternForm({value,change}:{value:Pattern;change:(value:
         <button type="button" className="button outline" disabled={value.sections.length<2} onClick={()=>change({...value,sections:value.sections.filter((_,i)=>i!==index)})}>{t('Remove section')}</button>
       </div>
     </fieldset>)}
-    <button type="button" className="button outline" disabled={value.sections.length>=12}
+    <button type="button" className="button outline" disabled={value.sections.length>=maximumPaperSections}
       onClick={()=>change({...value,sections:[...value.sections,{title:'Section '+(value.sections.length+1),instructions:'',groups:[group]}]})}>{t('Add section')}</button>
   </div>
 }

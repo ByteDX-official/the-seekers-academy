@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Catalogue, Coordinate, Pattern, QuestionGroup } from '../../../shared/assessment/schema'
+import { categoryId, maximumPaperSections } from '../../../shared/assessment/categories'
+import SourceRangeFields from './SourceRangeFields'
 import { Field } from '../../ui'
 
 type Category=readonly [type:string,marks:number,skill?:string]
@@ -14,6 +16,12 @@ const categories:Record<string,readonly Category[]>={
     ['poetry',2],['prose',10,'prose-explanation'],['short',2],['prose',5,'summary'],['writing',15,'essay'],['comprehension',10]],
 }
 function label(subject:string,type:string,skill?:string){
+  if(subject==='urdu') {
+    const names:Record<string,string>={mcq:'معروضی سوالات',short:'مختصر سوالات',poetry:'اشعار کی تشریح',
+      prose:'اقتباس کی تشریح',summary:'خلاصہ',essay:'مضمون نویسی',comprehension:'عبارت فہمی',
+      'double-meaning':'ذو معنی الفاظ',pronunciation:'تلفظ', 'simile-metaphor':'تشبیہ و استعارہ','parts-of-speech':'صرف و نحو'}
+    if(names[skill??type]) return names[skill??type]
+  }
   const named:Record<string,string>={'verb-form':'Verb forms','spelling':'Spelling','meaning':'Vocabulary meanings',
     grammar:'Grammar MCQs','english-passage':'English to Urdu translation or rewrite',summary:'Summary','prose-explanation':'Prose explanation',
     'poetry-context':'Poetry in context',essay:'Essay',paragraph:'Paragraph', 'reported-speech':'Narration',
@@ -31,7 +39,21 @@ export default function DailyPattern({value,change,subject,chapters,coverage}:{v
   const [add,setAdd]=useState('')
   const [removed,setRemoved]=useState<{title:string;group:QuestionGroup}[]>([])
   if(value.kind!=='custom'||value.sections.some(section=>section.choices?.length||section.groups.some(group=>group.slots))) return null
-  const options=categories[subject]??categories.mathematics
+  const entries=value.sections.flatMap((section,index)=>section.groups.map((group,position)=>({section,index,group,position})))
+  const active=new Set(entries.map(({group})=>categoryId(group)))
+  const id=(type:string,skill?:string)=>categoryId({types:[type],skills:skill?[skill]:undefined})
+  const options=(categories[subject]??categories.mathematics).filter(([type,,skill])=>!active.has(id(type,skill)))
+  function move(index:number,direction:number){
+    const ordered=[...entries]
+    const next=index+direction
+    ;[ordered[index],ordered[next]]=[ordered[next],ordered[index]]
+    const sections:Pattern['sections']=[]
+    ordered.forEach(({section,group},position)=>{
+      if(ordered[position-1]?.section===section) sections.at(-1)?.groups.push(group)
+      else sections.push({...section,groups:[group]})
+    })
+    if(sections.length<=maximumPaperSections) change({...value,sections})
+  }
   function update(section:number,position:number,group?:QuestionGroup){
     change({...value,sections:value.sections.flatMap((row,i)=>{
       if(section!==i) return [row]
@@ -41,8 +63,9 @@ export default function DailyPattern({value,change,subject,chapters,coverage}:{v
   }
   const objectiveIndex=value.sections.findIndex(section=>section.groups.length<10&&
     section.groups.every(group=>group.types.length===1&&group.types[0]==='mcq'))
-  const canAdd=(type:string)=>value.sections.length<12||type==='mcq'&&objectiveIndex>=0
+  const canAdd=(type:string)=>value.sections.length<maximumPaperSections||type==='mcq'&&objectiveIndex>=0
   function addGroup(title:string,group:QuestionGroup){
+    if(active.has(categoryId(group))) return
     if(group.types[0]==='mcq'&&objectiveIndex>=0) {
       change({...value,sections:value.sections.map((section,index)=>index===objectiveIndex?
         {...section,groups:[...section.groups,group]}:section)})
@@ -50,15 +73,22 @@ export default function DailyPattern({value,change,subject,chapters,coverage}:{v
     }
     change({...value,sections:[...value.sections,{title,instructions:'',groups:[group]}]})
   }
-  const language=subject==='english'||subject==='urdu'
   const scopedChapters=chapters.filter(chapter=>coverage.some(ref=>ref.chapter===chapter.id))
-  const groupsTotal=value.sections.reduce((total,section)=>total+section.groups.length,0)
   return <div className="stack">
-    {value.sections.flatMap((section,index)=>section.groups.map((group,position)=><div className="assessment-fieldset stack" key={index+':'+position}>
+    {entries.map(({section,index,group,position},row)=>{
+      const explicit=group.chapterOverride||group.chapters.length>0
+      const selected=scopedChapters.filter(chapter=>!explicit||group.chapters.includes(chapter.id)).map(chapter=>chapter.id)
+      const choose=(chapters:string[])=>update(index,position,{...group,chapters,chapterOverride:true})
+      return <div className="assessment-fieldset stack" key={index+':'+position}>
       <div className="assessment-history"><strong>{t(label(subject,group.types[0],group.skills?.[0]))}</strong>
-        <button type="button" className="button outline" disabled={groupsTotal<2} onClick={()=>{
-          setRemoved([...removed,{title:section.title,group}]);update(index,position)
-        }}>{t('Disable category')}</button></div>
+        <div className="actions">
+          <button type="button" className="button outline" disabled={row===0} onClick={()=>move(row,-1)}>{t('Move up')}</button>
+          <button type="button" className="button outline" disabled={row===entries.length-1} onClick={()=>move(row,1)}>{t('Move down')}</button>
+          <button type="button" className="button outline" disabled={entries.length<2} onClick={()=>{
+            setRemoved([...removed,{title:section.title,group}]);update(index,position)
+          }}>{t('Disable category')}</button>
+        </div>
+      </div>
       <div className="assessment-fields">
         <Field label={'Given questions'}><input type="number" min={1} max={40} value={group.count} onChange={event=>{
           const count=event.target.valueAsNumber
@@ -73,18 +103,28 @@ export default function DailyPattern({value,change,subject,chapters,coverage}:{v
           if(marks>=1&&marks<=100) update(index,position,{...group,marks})
         }}/></Field>
       </div>
-      {language&&<Field label="Category chapters">
-        <select multiple value={group.chapters} onChange={event=>update(index,position,{...group,
-          chapters:Array.from(event.target.selectedOptions,option=>option.value)})}>
-          {[...group.chapters.filter(id=>!scopedChapters.some(chapter=>chapter.id===id)).map(id=>
-            ({id,name:chapters.find(chapter=>chapter.id===id)?.name??id})),...scopedChapters].map(chapter=>
-            <option key={chapter.id} value={chapter.id}>{chapter.name}</option>)}
-        </select>
-        <small>{t('Clear the category selection to use the coverage selected in Setup.')}</small>
-      </Field>}
-    </div>))}
+      <details className="assessment-fieldset">
+        <summary>{t('Category chapters')} · {selected.length}/{scopedChapters.length} · {explicit?t('Custom selection'):t('Inherits Setup')}</summary>
+        <div className="actions">
+          <button type="button" className="button outline" onClick={()=>choose(scopedChapters.map(chapter=>chapter.id))}>{t('Select all')}</button>
+          <button type="button" className="button outline" onClick={()=>choose([])}>{t('Clear all')}</button>
+          <button type="button" className="button outline" onClick={()=>update(index,position,{...group,chapters:[],chapterOverride:undefined})}>{t('Use Setup coverage')}</button>
+        </div>
+        <div className="assessment-fields assessment-chapters">
+          {scopedChapters.map(chapter=><label key={chapter.id} className="check">
+            <input type="checkbox" checked={selected.includes(chapter.id)} onChange={event=>choose(event.target.checked?
+              [...selected,chapter.id]:selected.filter(id=>id!==chapter.id))}/>{chapter.name}
+          </label>)}
+        </div>
+      </details>
+      <details className="assessment-fieldset">
+        <summary>{t('Textbook number range')}{group.sourceRange?' · '+group.sourceRange.from+'–'+group.sourceRange.to:''}</summary>
+        <SourceRangeFields value={group.sourceRange} change={sourceRange=>update(index,position,{...group,sourceRange})}
+          exercise={categoryId(group)==='grammar:reported-speech'||subject==='mathematics'}/>
+      </details>
+    </div>})}
     <div className="actions">
-      {removed.map(({title,group},index)=><button type="button" className="button outline" disabled={!canAdd(group.types[0])}
+      {removed.map(({title,group},index)=>!active.has(categoryId(group))&&<button type="button" className="button outline" disabled={!canAdd(group.types[0])}
         key={index} onClick={()=>{addGroup(title,group);setRemoved(removed.filter((_,i)=>i!==index))}}>
         {t('Enable category')} · {t(label(subject,group.types[0],group.skills?.[0]))}</button>)}
     </div>
@@ -96,7 +136,7 @@ export default function DailyPattern({value,change,subject,chapters,coverage}:{v
           return <option key={value} value={value}>{t(label(subject,type,skill))}</option>
         })}
       </select></Field>
-      <button type="button" className="button outline" disabled={!add||!canAdd(add.split(':')[0])} onClick={()=>{
+      <button type="button" className="button outline" disabled={!options.some(option=>option.filter(Boolean).join(':')===add)||!canAdd(add.split(':')[0])} onClick={()=>{
         const [type,marks,skill]=add.split(':')
         addGroup(t(label(subject,type,skill)),{types:[type],marks:Number(marks),attempt:1,count:1,chapters:[],
           ...(skill?{skills:[skill]}:{})})

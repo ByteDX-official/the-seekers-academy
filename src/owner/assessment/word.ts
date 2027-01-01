@@ -6,7 +6,7 @@ import { answerKey } from '../../../shared/assessment/engine'
 import type { PaperSet } from '../../../shared/assessment/engine'
 import type { PaperSnapshot } from '../../../shared/assessment/paper'
 import type { Block } from '../../../shared/assessment/schema'
-import { compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, isWritingTopic, itemSubpart, languageAlternativeAttempt, languageBlocks, languageMarks, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, optionLetter, pairQuestions, paperFormat, questionBlocks, questionLabel, separateObjective, sherLines, sourceCropSize, textbookMathLayout, urduNumber, useUrdu } from './render'
+import { commonSpelling, compactMathChoice, coverage, diagramCanvas, documentLabels, editingText, groupHeading, headerDetails, inlineMath, isWritingTopic, itemSubpart, languageAlternativeAttempt, languageAttempt, languageBlocks, languageHeading, languageMarks, layoutPages, mathAttempt, mathMarks, mathSectionTitle, objectiveSection, optionLetter, pairQuestions, paperFormat, paperSectionTitle, questionBlocks, questionLabel, separateObjective, sherLines, sourceCropSize, textbookMathLayout, urduNumber, useUrdu } from './render'
 import type { Layout } from './render'
 import { download } from './download'
 import { paperFileStem, paperTypography } from './formatting'
@@ -114,10 +114,19 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     }
     return block.format==='math'?equation(block):picture(diagramCanvas(block),block.alt,900000,900000)
   }
-  const boldLine=(title:string,marks='',bidi=false)=>'<w:p><w:pPr><w:keepNext/><w:keepLines/>'+
-    (bidi?'<w:bidi/>':'')+(marks?'<w:tabs><w:tab w:val="'+(bidi?'left':'right')+'" w:pos="10280"/></w:tabs>':'')+
-    '</w:pPr><w:r><w:rPr><w:b/><w:bCs/>'+(bidi?'<w:rtl/>':'')+'</w:rPr><w:t xml:space="preserve">'+xml(title)+'</w:t>'+
-    (marks?'<w:tab/><w:t>'+xml(marks)+'</w:t>':'')+'</w:r></w:p>'
+  function boldLine(title:string,marks='',bidi=false,rule=false) {
+    if(bidi&&marks&&rule) {
+      return '<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="10300" w:type="dxa"/><w:tblBorders>'+
+        '<w:bottom w:val="single" w:sz="4" w:color="AAAAAA"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr>'+
+        '<w:tblGrid><w:gridCol w:w="8500"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'+
+        cell(8500,para(title,true,true,false,true))+cell(1800,para(marks,false,true,false,true))+'</w:tr></w:tbl>'
+    }
+    return '<w:p><w:pPr><w:keepNext/><w:keepLines/>'+
+      (rule?'<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="AAAAAA"/></w:pBdr>':'')+
+      (bidi?'<w:bidi/>':'')+(marks?'<w:tabs><w:tab w:val="right" w:pos="10280"/></w:tabs>':'')+
+      '</w:pPr><w:r><w:rPr><w:b/><w:bCs/>'+(bidi?'<w:rtl/>':'')+'</w:rPr><w:t xml:space="preserve">'+xml(title)+'</w:t>'+
+      (marks?'<w:tab/><w:t>'+xml(marks)+'</w:t>':'')+'</w:r></w:p>'
+  }
   function mathContent(blocks:Block[],prefix:string,keep:boolean) {
     let content='',runs=''
     function flush() {
@@ -169,7 +178,7 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
     if(details.length) body+=para(details.join('    ·    '),rtl)
     if(paper.meta.instructions) body+=para(paper.meta.instructions,rtl)
     const groups=compilePattern(paper.generated.request.pattern).sections
-    let groupIndex=0,split=false,firstShort='',spellInstruction=false
+    let groupIndex=0,split=false,firstShort='',objectiveNumber=0
     let topics:string[]=[]
     set.items.forEach((item,index)=>{
       const before=set.items[index-1]
@@ -182,16 +191,16 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       }
       const first=before?.section!==item.section
       const objective=objectiveSection(groups[item.section])
+      const heading=language?languageHeading(paper,item.section,groups[item.section]):undefined
       const mathFirst=math&&first&&section.groups.length===1&&headings.length===0
       if(first){
-        body+=math?boldLine(mathSectionTitle(section.title,item.section+1,mathFirst?group:undefined),mathFirst?mathMarks(group):''):
-          boldLine(section.title,objective?languageMarks(groups[item.section].reduce((sum,entry)=>sum+entry.group.count,0),1,rtl):'',rtl)
+        body+=math?boldLine(mathSectionTitle(paperSectionTitle(paper,item.section),item.section+1,mathFirst?group:undefined),mathFirst?mathMarks(group):''):
+          boldLine(heading?.title??section.title,heading?.marks??'',rtl,language)
         if(section.instructions) body+=math?boldLine(section.instructions):para(section.instructions,rtl,true,false,true)
       }
       if(first||before.group!==item.group) {
         groupIndex=0
-        if(first) spellInstruction=false
-        if(group.label) body+=para(group.label,rtl,true,false,true)
+        if(group.label&&(!language||paper.generated.request.pattern.kind!=='custom')) body+=para(group.label,rtl,true,false,true)
         for(const heading of headings) {
           if(math) body+=heading.kind==='option'?boldLine(heading.title,mathMarks(group)):boldLine(groupHeading(heading,false))
           else if(!language) body+=para(groupHeading(heading,rtl,group),rtl,true,false,true)
@@ -201,8 +210,8 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
           } else if(heading.attempt!==1) body+=para(languageAlternativeAttempt(heading.attempt,rtl),rtl,true,false,true)
         }
         if(math&&!mathFirst&&!headings.length&&!objective) body+=boldLine(mathAttempt(group),mathMarks(group))
-        if(!math&&!objective) body+=boldLine(group.count>1?labels.choice(group.attempt,group.count,group.marks):'',
-          languageMarks(group.attempt,group.marks,rtl),rtl)
+        if(!math&&!objective&&(!heading||heading.separateMarks)) body+=boldLine(languageAttempt(group,rtl),
+          languageMarks(group.attempt,group.marks,rtl),rtl,language)
       }
       const question=item.question
       const edit=editingText(paper,set.label,item.number)
@@ -210,15 +219,14 @@ export async function outputWord(paper:PaperSnapshot,set:PaperSet,layout:Layout,
       if(language&&groupIndex>0&&group.attempt===1&&question.type!=='mcq'&&!isWritingTopic(question)) {
         body+=para(rtl?'یا':'OR',rtl,true,true,true)
       }
-      const numbering=questionLabel(paper,item,groupIndex++)
+      if(question.type==='mcq') objectiveNumber++
+      const numbering=questionLabel(paper,item,groupIndex++,objectiveNumber)
       const original=question.body[0]
       const blocks=edit&&original.format==='text'?[{...original,text:edit}]:languageBlocks(question,questionBlocks(question))
       let content=''
       const sher=rtl&&!edit?sherLines(question):[]
       if(math) content+=mathContent(blocks,numbering,Boolean(options.length))
-      else if(question.type==='mcq'&&question.skills?.includes('spelling')) {
-        if(!spellInstruction&&!group.label) body+=para('Choose the correct spelling.',false,true,false,true)
-        spellInstruction=true
+      else if(commonSpelling(paper,group,question)) {
         content+=para(numbering,rtl,true,false,true)
       } else if(sher.length&&sher.every(line=>line.length<=58)) {
         content+='<w:tbl><w:tblPr><w:bidiVisual/><w:tblLayout w:type="fixed"/></w:tblPr>'+

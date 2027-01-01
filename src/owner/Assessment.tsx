@@ -20,7 +20,7 @@ import { QuestionContent } from './assessment/QuestionBlocks'
 import { mathQuestionLocation } from './assessment/math-locator'
 import { questionReference } from './assessment/question-reference'
 import { defaultPattern } from '../../shared/assessment/practice-pattern'
-import { layoutPages } from './assessment/render'
+import { layoutPages, paperSectionTitle } from './assessment/render'
 import type { Layout } from './assessment/render'
 import './assessment/assessment.css'
 
@@ -440,7 +440,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       {mathReview&&<p><strong>Mathematics 10th — English Medium</strong></p>}
       {shownQuestions.map((item,index)=><article className="assessment-bank-item stack" key={item.number}>
         {!mathReview&&(index===0||shownQuestions[index-1].section!==item.section)&&
-          <h3>{paper.snapshot.generated.request.pattern.sections[item.section].title}</h3>}
+          <h3>{paperSectionTitle(paper.snapshot,item.section)}</h3>}
         <QuestionContent question={item.question} number={item.number}/>
         <small>{mathReview?mathQuestionLocation(paper.snapshot.generated.catalogue,item.question):
           <>{questionReference(paper.snapshot.generated.catalogue,item.question)} · {item.marks} {t('marks')}</>}</small>

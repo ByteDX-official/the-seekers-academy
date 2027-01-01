@@ -52,3 +52,6 @@
 }
 
 .math-wizard-error { flex-basis:100%; color:var(--danger,#9c1a1c); margin:0; max-block-size:6rem; overflow:auto; }
+
+.assessment-text-blocks { min-inline-size:0; overflow-wrap:anywhere; }
+.assessment-question-content[dir=rtl] [lang=ur] { padding-block:.12em; }
