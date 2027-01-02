@@ -1,0 +1,18 @@
+gradle.beforeProject { target ->
+    if (target.path != ':app') return
+    target.pluginManager.withPlugin('com.android.application') {
+        def android = target.extensions.getByName('android')
+        android.testOptions.unitTests.includeAndroidResources = true
+        android.sourceSets.test.java.srcDir(target.property('academyStartupSources'))
+        target.dependencies.add('testImplementation', 'junit:junit:4.13.2')
+        target.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.15.1')
+        target.tasks.withType(Test).configureEach { task ->
+            task.systemProperty('robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2')
+            if (target.hasProperty('academyRobolectricSdkDir')) {
+                task.systemProperty('robolectric.dependency.dir', target.property('academyRobolectricSdkDir'))
+                task.systemProperty('robolectric.offline', 'true')
+            }
+            task.testLogging.events('passed', 'failed', 'skipped')
+        }
+    }
+}
