@@ -75,7 +75,7 @@ function load(name) {
 const audit=final?languageReview.extend({
   archivalCollections:z.array(z.string().regex(/^[A-Za-z0-9_]+$/u)).optional(),
   locators:z.record(z.string(),z.strictObject({number:z.number().int().min(1).max(9999),exercise:z.string().optional()})).optional(),
-}).parse(load('Integration_Review')):null
+}).parse(load(subject==='english'?'Integration_Review_Safe':'Integration_Review')):null
 const review=audit?reviewLanguageInventory(subject,audit):null
 const holds=!final&&reviewFile?JSON.parse(readFileSync(privateDirectory(resolve(reviewFile)),'utf8')):{}
 const outputPath=resolve(destination)

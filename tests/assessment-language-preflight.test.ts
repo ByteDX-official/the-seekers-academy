@@ -6,11 +6,64 @@ import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { languageBundle, planLanguageReconciliation, reviewLanguageInventory } from '../shared/assessment/language-release'
+import { languageBundle, languageReview, planLanguageReconciliation, reviewLanguageInventory } from '../shared/assessment/language-release'
 import { urduReleaseFixture } from './language-release-fixture'
 
 const hash=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex')
 const run=(script:string,...args:string[])=>spawnSync(process.execPath,['--disable-warning=ExperimentalWarning',script,...args],{encoding:'utf8'})
+
+it('requires the manifest-registered safe English review and prepares 929 identities',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'academy-english-release-'))
+  try {
+    const counts={'board-objective':439,'board-subjective':456,reading:42,held:57,excluded:164,'reference-only':45}
+    const inventory=Object.entries(counts).flatMap(([status,count])=>
+      Array.from({length:count},(_,i)=>({id:`${status}-${i}`,status})))
+    const aliases=[...inventory.slice(1,9),...inventory.filter(row=>row.status==='excluded').slice(0,3)]
+      .map(({id:from})=>({from,to:'board-objective-0'}))
+    const review=languageReview.parse({inventory,aliases})
+    expect(()=>reviewLanguageInventory('english',{...review,aliases:aliases.map((alias,i)=>
+      i===8?{...alias,from:'board-objective-9'}:alias)})).toThrow('929 source identities')
+    const members:Record<string,Uint8Array>={}
+    const member=(name:string,body:unknown)=>{members[`English_10_${name}.json`]=strToU8(JSON.stringify(body))}
+    const standard='Verb_MCQs Spelling_MCQs Vocabulary_MCQs Grammar_MCQs Short_Questions English_To_Urdu_Paragraphs Poetry Essays Paragraph_Writing Direct_Indirect Pairs_Of_Words Urdu_To_English_Paragraphs Textbook_Writing_And_Practice_Exercises'
+    for(const name of standard.split(' ')) member(name,[])
+    const sourceMetadata={sourceCoordinates:{textbookUnitNumber:1,pdfPage:10}}
+    const rows=(status:string)=>review.inventory.filter(row=>row.status===status)
+    const answers=[...rows('board-objective'),...rows('reading')].map(({id})=>({id,correctOption:'B',correctAnswerText:'Two'}))
+    member('Vocabulary_MCQs',answers.map(answer=>({id:answer.id,answerData:answer,sourceMetadata,
+      governance:{syllabusEligibility:{status:'included'},generationReadiness:{status:answer.id.startsWith('reading')?
+        'ready_for_auto_selection_textbook_rc_mcq':'ready_for_auto_selection_mcq'}},
+      studentFacing:{questionText:`Fictional choice ${answer.id}`,options:['One','Two','Three','Four']},
+    })))
+    member('Short_Questions',rows('board-subjective').map(({id})=>({id,sourceMetadata,
+      governance:{syllabusEligibility:{status:'included'},generationReadiness:{status:'ready'}},
+      studentFacing:{questionText:`Fictional short question ${id}`},
+    })))
+    member('MCQ_Answer_Keys',{answers})
+    member('Source_Inventory',{})
+    member('Archival',[...rows('held'),...rows('excluded'),...rows('reference-only')])
+    member('Integration_Review',{...review,archivalCollections:['Archival']})
+    const zip=join(dir,'ByteDX_English_10_QuestionBank_Final_Integration.zip')
+    const pack=()=>{
+      member('Master_Manifest',{files:Object.entries(members).filter(([name])=>!name.endsWith('Master_Manifest.json'))
+        .map(([path,bytes])=>({path,sha256:hash(bytes),sizeBytes:bytes.length}))})
+      writeFileSync(zip,zipSync(members))
+    }
+    const intake=(destination:string)=>run('scripts/assessment-language-intake.mjs','english',zip,join(dir,destination),'--final')
+    pack()
+    expect(intake('legacy').stderr).toContain('Missing archive member: English_10_Integration_Review_Safe.json')
+    member('Integration_Review_Safe',{...review,archivalCollections:['Archival']})
+    writeFileSync(zip,zipSync(members))
+    expect(intake('unregistered').stderr).toContain('Archive integrity check failed for English_10_Integration_Review_Safe.json')
+    pack()
+    const prepared=intake('prepared')
+    expect(prepared.status,prepared.stderr).toBe(0)
+    const bundle=languageBundle.parse(JSON.parse(readFileSync(join(dir,'prepared','language-reconciliation.json'),'utf8')))
+    expect(bundle.questions).toHaveLength(929)
+    expect(reviewLanguageInventory('english',bundle.index).counts).toEqual(counts)
+    expect(bundle.questions.some(item=>item.languageSource?.id.startsWith('held-'))).toBe(false)
+  } finally {rmSync(dir,{recursive:true,force:true})}
+})
 
 it('prepares the 580-record Urdu final layout and checks it against D1 without writes',()=>{
   const dir=mkdtempSync(join(tmpdir(),'academy-language-release-'))

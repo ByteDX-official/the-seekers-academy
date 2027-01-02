@@ -19,7 +19,7 @@ export const languageIndex=languageReview.extend({
 export const languageBundle=z.strictObject({index:languageIndex,questions:z.array(question).min(1).max(1203)})
 export type LanguageReview=z.infer<typeof languageReview>
 export type LanguageBundle=z.infer<typeof languageBundle>
-const englishCounts={'board-objective':468,'board-subjective':456,reading:42,held:28,excluded:164,'reference-only':45}
+const englishCounts={'board-objective':439,'board-subjective':456,reading:42,held:57,excluded:164,'reference-only':45}
 const urduStatuses=new Set(['board','central-idea','excluded','held','retired','reference-only'])
 const selectable=new Set<string>(['board-objective','board-subjective','reading','board'])
 
@@ -36,7 +36,9 @@ export function reviewLanguageInventory(subject:'english'|'urdu',review:Language
     !sources.has(from)||!selectable.has(sources.get(to)??'')||aliases.has(to))) {
     throw new Error('Duplicate mappings must point directly to a selectable source ID.')
   }
-  return {counts,sources,aliases,expected:new Set([...sources].filter(([id,status])=>selectable.has(status)&&!aliases.has(id)).map(([id])=>id))}
+  const expected=new Set([...sources].filter(([id,status])=>selectable.has(status)&&!aliases.has(id)).map(([id])=>id))
+  if(subject==='english'&&expected.size!==929) throw new Error('The English final release must prepare 929 source identities after alias filtering.')
+  return {counts,sources,aliases,expected}
 }
 
 export function checkLanguageQuestions(bundle:LanguageBundle,catalogue:string,medium:'en'|'ur') {
