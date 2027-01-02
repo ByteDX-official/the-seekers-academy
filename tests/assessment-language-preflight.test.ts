@@ -1,60 +1,102 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import { zipSync } from 'fflate'
+import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { companionChapters, urduCatalogue } from '../academic/pectaa-2027/textbooks'
+import { languageBundle, planLanguageReconciliation, reviewLanguageInventory } from '../shared/assessment/language-release'
+import { urduReleaseFixture } from './language-release-fixture'
 
-it('reports a changed stable ID and active archival record without writing to the database',()=>{
-  const dir=mkdtempSync(join(tmpdir(),'academy-preflight-'))
+const hash=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex')
+const run=(script:string,...args:string[])=>spawnSync(process.execPath,['--disable-warning=ExperimentalWarning',script,...args],{encoding:'utf8'})
+
+it('prepares the 580-record Urdu final layout and checks it against D1 without writes',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'academy-language-release-'))
   try {
-    const archive=zipSync({'fixture.json':new Uint8Array([123,125])})
-    const archivePath=join(dir,'fixture.zip')
-    const indexPath=join(dir,'index.json')
-    const dbPath=join(dir,'existing.sqlite')
-    writeFileSync(archivePath,archive)
-    const inventory=Object.entries({board:479,'central-idea':5,excluded:94,held:1}).flatMap(([status,count])=>
-      Array.from({length:count},(_,i)=>({id:status+'-'+i,status})))
+    const fixture=urduReleaseFixture()
+    const prefix='Urdu_10_'
+    const members:Record<string,Uint8Array>={}
+    const member=(name:string,body:unknown)=>{members[prefix+name+'.json']=strToU8(JSON.stringify(body))}
+    const standard='Textbook_MCQs Grammar_MCQs Short_Questions Nazm_Tashreeh Ghazal_Tashreeh Prose_Tashreeh Chapter_Summaries Essays Comprehension_Passages'
+    for(const name of standard.split(' ')) member(name,[])
+    member('Essays',fixture.questions.slice(1).map(item=>({
+      id:item.languageSource!.id,studentFacing:{essayTitle:'Fictional topic '+item.id},generationReadiness:'ready',
+      syllabusEligibility:'included',sourceProvenance:{pdfPage:12},
+    })))
+    const answer={id:'board-0',correctOption:'B',correctAnswerText:'Two'}
+    member('Textbook_MCQs',[{...answer,chapterNumber:3,subcategory:'prose',generationReadiness:'ready',syllabusEligibility:'included',
+      sourceProvenance:{pdfPage:13},studentFacing:{questionText:'Fictional numbered choice',options:['One','Two','Three','Four']}}])
+    member('MCQ_Answer_Keys',{answers:[answer]})
+    member('Source_Inventory',{})
+    member('Archival',fixture.index.inventory.slice(480).map(({id})=>({id})))
+    member('Integration_Review',{inventory:fixture.index.inventory,aliases:[],archivalCollections:['Archival']})
+    const manifest=()=>member('Master_Manifest',{files:Object.entries(members).filter(([name])=>!name.endsWith('Master_Manifest.json'))
+      .map(([path,bytes])=>({path,sha256:hash(bytes),sizeBytes:bytes.length}))})
+    const zip=join(dir,'ByteDX_Urdu_10_QuestionBank_Final_Integration.zip')
+    const output=join(dir,'prepared')
+    manifest()
+    writeFileSync(zip,zipSync(members))
+    const prepared=run('scripts/assessment-language-intake.mjs','urdu',zip,output,'--final')
+    expect(prepared.status,prepared.stderr).toBe(0)
+    const bundle=languageBundle.parse(JSON.parse(readFileSync(join(output,'language-reconciliation.json'),'utf8')))
+    expect(bundle.questions).toHaveLength(480)
+    expect(bundle.questions.find(item=>item.type==='mcq')?.answer).toBe(1)
+    expect(bundle.index.inventory).toHaveLength(580)
+    expect(bundle.questions.some(item=>item.languageSource?.id==='central')).toBe(false)
 
-    const edition=urduCatalogue.companions![0]
-    const chapter=companionChapters.urdu
-    const candidate={
-      id:'fixture-current',catalogue:urduCatalogue.id,medium:'ur',revision:1,equivalent:'fixture-current',
-      type:'writing',skills:['essay'],refs:[{chapter}],difficulty:'medium',marks:15,
-      body:[{format:'text',lang:'ur',text:'Fictional reviewed essay topic'}],
-      provenance:'textbook',reuse:'private',verification:'reviewed',
-      evidence:{source:edition.source,page:'Fixture p. 5'},
-      alignment:{edition:edition.id,textbook:edition.source,curriculumVersion:urduCatalogue.curriculumVersion,pages:'5',reviewed:'2026-12-01'},
-      languageSource:{id:'board-0',kind:'textbook',localReview:true},
-    }
-    const batch=JSON.stringify({schemaVersion:1,questions:[candidate]})
-    writeFileSync(join(dir,'batch.json'),batch)
-    const index={subject:'urdu',archiveSha256:createHash('sha256').update(archive).digest('hex'),inventory,aliases:[],
-      batches:[{file:'batch.json',sha256:createHash('sha256').update(batch).digest('hex')}]}
-    writeFileSync(indexPath,JSON.stringify(index))
+    const dbPath=join(dir,'backup.sqlite')
     const db=new DatabaseSync(dbPath)
-    db.exec('CREATE TABLE assessment_questions(institution TEXT, catalogue TEXT, medium TEXT, id TEXT, active INTEGER, body TEXT)')
-    const put=db.prepare("INSERT INTO assessment_questions VALUES('academy',?,'ur',?,1,?)")
-    const old={...candidate,body:[{...candidate.body[0],text:'Previous fictional topic'}]}
-    const archival={...candidate,id:'fixture-archive',type:'central-idea',languageSource:{...candidate.languageSource,id:'central-idea-0'}}
-    for(const item of [old,archival]) put.run(urduCatalogue.id,item.id,JSON.stringify(item))
+    db.exec('CREATE TABLE assessment_questions(institution TEXT, catalogue TEXT, medium TEXT, id TEXT, revision INTEGER, active INTEGER, body TEXT)')
+    const candidate=bundle.questions[0]
+    const old={...candidate,id:'stable-existing-id',body:[{format:'text',lang:'ur',text:'Earlier fictional question'}],
+      type:'writing',options:undefined,answer:undefined}
+    const archived={...old,id:'archived-row',languageSource:{...old.languageSource,id:'central'},type:'central-idea'}
+    const insert=db.prepare("INSERT INTO assessment_questions VALUES('academy',?,'ur',?,1,1,?)")
+    for(const item of [old,archived]) insert.run(item.catalogue,item.id,JSON.stringify(item))
     db.close()
-
-    const run=()=>spawnSync(process.execPath,['--disable-warning=ExperimentalWarning','scripts/assessment-language-preflight.mjs',
-      archivePath,indexPath,dbPath],{encoding:'utf8'})
-    const result=run()
-    expect(result.status,result.stderr).toBe(2)
-    expect(result.stdout,result.stderr).not.toBe('')
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      effective:1,updates:1,activeNonSelectable:1,missingSelectable:478,readyForExistingAddOnlyImporter:false,
-    })
+    const checked=run('scripts/assessment-language-preflight.mjs',zip,join(output,'reviewed-index.json'),dbPath)
+    expect(checked.status,checked.stderr).toBe(0)
+    expect(JSON.parse(checked.stdout)).toMatchObject({additions:479,updates:1,retired:1,effective:480,readyForOwnerDryRun:true})
     const read=new DatabaseSync(dbPath,{readOnly:true})
-    expect(read.prepare('SELECT body FROM assessment_questions ORDER BY id').all().map(row=>JSON.parse(String(row.body)))).toEqual([archival,old])
+    expect(read.prepare('SELECT count(*) n FROM assessment_questions WHERE active=1').get()?.n).toBe(2)
     read.close()
-    writeFileSync(indexPath,JSON.stringify({...index,archiveSha256:'0'.repeat(64)}))
-    expect(run().stderr).toContain('SHA-256 differs')
+
+    member('MCQ_Answer_Keys',{answers:[{...answer,correctOption:'A'}]})
+    writeFileSync(zip,zipSync(members))
+    expect(run('scripts/assessment-language-intake.mjs','urdu',zip,join(dir,'tampered'),'--final').stderr).toContain('Archive integrity')
+    manifest()
+    writeFileSync(zip,zipSync(members))
+    expect(run('scripts/assessment-language-intake.mjs','urdu',zip,join(dir,'bad-answer'),'--final').stderr).toContain('omit selectable')
   } finally {rmSync(dir,{recursive:true,force:true})}
+})
+
+it('preserves stable IDs and classifies history, holds, aliases and retired records',()=>{
+  const fixture=urduReleaseFixture()
+  const {index,questions}=fixture
+  const make=(i:number,id:string,source:string,active=1,revision=1)=>{
+    const item={...questions[i],id,revision,languageSource:{...questions[i].languageSource,id:source}}
+    return {id,revision,active,body:JSON.stringify(item)}
+  }
+  index.aliases=[{from:'archive-1',to:'board-0'}]
+  index.inventory.find(row=>row.id==='archive-0')!.status='held'
+  const rows=[make(0,'old-board','board-0',1,3),make(2,'old-inactive','board-2',0,2),make(3,'held','archive-0'),
+    make(4,'alias','archive-1'),make(5,'legacy-missing','out-of-release'),make(6,'central-row','central')]
+  const current=JSON.parse(rows[0].body)
+  current.body=[{format:'text',lang:'ur',text:'Previous'}]
+  rows[0].body=JSON.stringify(current)
+  rows.push({...rows[0],id:'zzz-copy',body:JSON.stringify({...current,id:'zzz-copy',equivalent:'zzz-copy'})})
+  const plan=planLanguageReconciliation(fixture,rows)
+  expect(plan.writes.find(row=>row.source==='board-0')?.item).toMatchObject({id:'old-board',revision:4})
+  expect(plan.writes.find(row=>row.source==='board-2')?.item).toMatchObject({id:'old-inactive',revision:3})
+  expect(plan.retired.map(row=>row.reason)).toEqual(['held','duplicate','retired','central-idea','duplicate identity'])
+  const updated=plan.writes.find(row=>row.source==='board-0')!.item
+  const retry=planLanguageReconciliation(fixture,[
+    ...rows.map(row=>({...row,active:0})),
+    {id:updated.id,revision:updated.revision,active:1,body:JSON.stringify(updated)},
+  ])
+  expect(retry.conflicts).toEqual([])
+  expect(retry.report.unchanged).toContain('board-0')
+  expect(()=>reviewLanguageInventory('urdu',{...index,inventory:index.inventory.slice(1)})).toThrow('final release')
 })

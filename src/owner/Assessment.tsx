@@ -27,7 +27,7 @@ import './assessment/assessment.css'
 const base='/owner/assessment/'
 type Option={id:string;name:string}
 type Resources={classes:Option[];subjects:(Option&{class_id:string})[];catalogues:Catalogue[];
-  references?:Record<string,Pattern>;patterns:{id:string;value:Pattern}[];syllabuses:{id:string;value:Syllabus}[]}
+  languageReconciliation?:boolean;references?:Record<string,Pattern>;patterns:{id:string;value:Pattern}[];syllabuses:{id:string;value:Syllabus}[]}
 type History={papers:{id:string;title:string;state:string;revision:number;updated_at:number}[];next:number|null}
 type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
 const defaults={classId:'grade-10',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
@@ -137,6 +137,11 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const [testDay,setTestDay]=useState(pkDate())
   const [scheduling,setScheduling]=useState(false)
   const [testId,setTestId]=useState('')
+  const [releaseFile,setReleaseFile]=useState<File|null>(null)
+  const [releaseReview,setReleaseReview]=useState<{
+    approval?:string|null;applied:boolean;report:{additions:string[];updates:string[];unchanged:string[];
+      retired:{id:string;source:string;reason:string}[];conflicts:string[];duplicates:string[][];effective:number;aliases:{from:string;to:string}[]}
+  }|null>(null)
   const [importFiles,setImportFiles]=useState<File[]>([])
   const [report,setReport]=useState<{received:number;identical:number;conflicts:string[];duplicates:string[][];duplicateScanLimited:boolean;applied:boolean}|null>(null)
   const classId=data.classes.some(item=>item.id===prefs.classId)?prefs.classId:''
@@ -412,6 +417,43 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           <ul>{entry.value.rules.map((rule,index)=><li key={index}>{rule.effect} · {Object.values(rule.ref).join(' / ')} {rule.type}</li>)}</ul>
         </details>)}
       </details>)}
+      {data.languageReconciliation&&<fieldset className="assessment-fieldset stack">
+        <legend>{t('Final language bank reconciliation')}</legend>
+        <Field label="Prepared language reconciliation JSON"><input type="file" disabled={pending} accept=".json,application/json"
+          onChange={event=>{setReleaseFile(event.target.files?.[0]??null);setReleaseReview(null)}}/></Field>
+        <div className="actions">
+          <button type="button" className="button outline" disabled={pending||!releaseFile} onClick={()=>void perform(async()=>{
+            setReleaseReview(null)
+            if(releaseFile!.size>4_190_000) throw new Error(t('The reconciliation file is too large.'))
+            setReleaseReview(await api<NonNullable<typeof releaseReview>>(base+'language-reconciliation','POST',
+              {bundle:JSON.parse(await releaseFile!.text())}))
+          })}>{t('Dry-run language reconciliation')}</button>
+          <button type="button" className="button primary" disabled={pending||!releaseFile||!releaseReview?.approval||releaseReview.applied}
+            onClick={()=>void perform(async()=>{
+              const approval=releaseReview!.approval
+              setReleaseReview(null)
+              await (await import('../Access')).signWithPasskey(true)
+              setReleaseReview(await api<NonNullable<typeof releaseReview>>(base+'language-reconciliation','POST',
+                {bundle:JSON.parse(await releaseFile!.text()),approval}))
+              await refresh()
+            })}>{t('Apply reviewed language reconciliation')}</button>
+        </div>
+        {releaseReview&&<Alert error={releaseReview.report.conflicts.length>0}>
+          {t(releaseReview.applied?'Language reconciliation applied':'Language reconciliation dry run')} ·
+          {' '+t('Effective selectable')+' '+releaseReview.report.effective}
+          <p>{t('Additions')} {releaseReview.report.additions.length} · {t('Updates')} {releaseReview.report.updates.length} ·
+            {' '+t('Unchanged')+' '+releaseReview.report.unchanged.length} · {t('Retired')} {releaseReview.report.retired.length}</p>
+          {releaseReview.report.conflicts.length>0&&<p>{t('Conflicting IDs')} {releaseReview.report.conflicts.join(', ')}</p>}
+          {releaseReview.report.updates.length>0&&<details><summary>{t('Updated source IDs')}</summary><p>{releaseReview.report.updates.join(', ')}</p></details>}
+          {releaseReview.report.retired.length>0&&<details><summary>{t('Retired source IDs')}</summary><ul>
+            {releaseReview.report.retired.map(row=><li key={row.id}>{row.source} · {row.reason}</li>)}
+          </ul></details>}
+          {releaseReview.report.aliases.length>0&&<details><summary>{t('Reviewed duplicate mappings')} · {releaseReview.report.aliases.length}</summary>
+            <ul>{releaseReview.report.aliases.map(({from,to})=><li key={from}>{from} → {to}</li>)}</ul></details>}
+          {releaseReview.report.duplicates.length>0&&<p>{t('Duplicate question records')} ·
+            {' '+releaseReview.report.duplicates.map(ids=>ids.join(', ')).join(' · ')}</p>}
+        </Alert>}
+      </fieldset>}
       <Field label="Versioned JSON dataset"><input type="file" multiple disabled={pending} accept=".json,application/json"
         onChange={event=>{setImportFiles(Array.from(event.target.files??[]));setReport(null)}}/></Field>
       <p>{t('Confirm document applicability and reuse rights before applying an academic import.')}</p>

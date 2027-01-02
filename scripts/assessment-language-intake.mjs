@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { unzipSync } from 'fflate'
+import { z } from 'zod'
 import { fileURLToPath } from 'node:url'
 
 registerHooks({resolve(specifier,context,next){
@@ -11,6 +13,7 @@ registerHooks({resolve(specifier,context,next){
 const {englishCatalogue,urduCatalogue,englishExcludedUnits,urduExcludedUnits,companionChapters,scope2027,languageSyllabus}=await import('../academic/pectaa-2027/textbooks.ts')
 const {dataset,question}=await import('../shared/assessment/schema.ts')
 const {eligibility,prohibitedUrduPrompt,urduQuestionAllowed}=await import('../shared/assessment/engine.ts')
+const {checkLanguageQuestions,languageBundle,languageReview,reviewLanguageInventory}=await import('../shared/assessment/language-release.ts')
 
 const lists={
   english:'Verb_MCQs Spelling_MCQs Vocabulary_MCQs Grammar_MCQs Short_Questions English_To_Urdu_Paragraphs Poetry Essays Paragraph_Writing Direct_Indirect Pairs_Of_Words Urdu_To_English_Paragraphs Textbook_Writing_And_Practice_Exercises',
@@ -25,20 +28,60 @@ function privateDirectory(value) {
   if(location!=='..'&&!location.startsWith('..'+sep)&&!isAbsolute(location)) throw new Error('Use storage outside the checkout.')
   return path
 }
-const sourceDir=privateDirectory(input),outputDir=privateDirectory(destination)
+const final=reviewFile==='--final'
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 const prefix=subject[0].toUpperCase()+subject.slice(1)+'_10_'
-const manifest=JSON.parse(readFileSync(join(sourceDir,prefix+'Master_Manifest.json'),'utf8'))
+const manifestName=prefix+'Master_Manifest.json'
+let readMember,archiveSha256
+if(final) {
+  const archive=privateDirectory(input)
+  if(basename(archive)!=='ByteDX_'+subject[0].toUpperCase()+subject.slice(1)+'_10_QuestionBank_Final_Integration.zip') {
+    throw new Error('Use the authoritative final integration ZIP for this subject.')
+  }
+  if(statSync(archive).size>24_000_000) throw new Error('Archive exceeds the local preparation limit.')
+  const bytes=readFileSync(archive)
+  archiveSha256=digest(bytes)
+  let expanded=0
+  const names=new Set()
+  const members=unzipSync(bytes,{filter(entry){
+    if(entry.name.includes(String.fromCharCode(92))||entry.name.startsWith('/')||entry.name.includes(':')||
+      entry.name.split('/').some(part=>part==='..'||part==='.')||names.has(entry.name)) throw new Error('Unsafe or repeated ZIP member path.')
+    names.add(entry.name)
+    expanded+=entry.originalSize
+    if(expanded>48_000_000) throw new Error('Expanded ZIP exceeds the local preparation limit.')
+    return entry.name.endsWith('.json')
+  }})
+  const roots=Object.keys(members).filter(name=>name.split('/').at(-1)===manifestName)
+  if(roots.length!==1) throw new Error('Unsupported archive layout. Expected one subject master manifest.')
+  const root=roots[0].slice(0,-manifestName.length)
+  readMember=name=>{
+    const member=members[root+name]
+    if(!member) throw new Error('Missing archive member: '+name)
+    return Buffer.from(member)
+  }
+} else {
+  const sourceDir=privateDirectory(input)
+  readMember=name=>readFileSync(privateDirectory(join(sourceDir,name)))
+}
+const manifest=JSON.parse(readMember(manifestName).toString('utf8'))
 const manifestFiles=new Map((manifest.files??manifest.includedFiles).map(entry=>[entry.path??entry.relativePath,entry]))
 function load(name) {
   const file=prefix+name+'.json'
-  const bytes=readFileSync(join(sourceDir,file))
+  const bytes=readMember(file)
   const entry=manifestFiles.get(file)
-  if(!entry||digest(bytes)!==entry.sha256||bytes.length!==(entry.fileSizeBytes??entry.sizeBytes)) throw new Error('Archive integrity check failed for '+file)
-  return JSON.parse(bytes)
+  if(!entry||digest(bytes)!==entry.sha256?.toLowerCase()||bytes.length!==(entry.fileSizeBytes??entry.sizeBytes)) throw new Error('Archive integrity check failed for '+file)
+  return JSON.parse(bytes.toString('utf8'))
 }
-
-const holds=reviewFile?JSON.parse(readFileSync(join(privateDirectory(dirname(reviewFile)),basename(reviewFile)),'utf8')):{}
+const audit=final?languageReview.extend({
+  archivalCollections:z.array(z.string().regex(/^[A-Za-z0-9_]+$/u)).optional(),
+  locators:z.record(z.string(),z.strictObject({number:z.number().int().min(1).max(9999),exercise:z.string().optional()})).optional(),
+}).parse(load('Integration_Review')):null
+const review=audit?reviewLanguageInventory(subject,audit):null
+const holds=!final&&reviewFile?JSON.parse(readFileSync(privateDirectory(resolve(reviewFile)),'utf8')):{}
+const outputPath=resolve(destination)
+privateDirectory(dirname(outputPath))
+if(final) mkdirSync(outputPath,{mode:0o700})
+const outputDir=privateDirectory(outputPath)
 const catalogue=subject==='english'?englishCatalogue:urduCatalogue
 const [book]=catalogue.textbooks
 const [companion]=catalogue.companions
@@ -48,7 +91,9 @@ const archiveInventory=load('Source_Inventory')
 const rules=languageSyllabus(catalogue,omitted)
 const scope={scope:scope2027(catalogue),syllabus:rules.id,coverage:catalogue.chapters.map(({id:chapter})=>({chapter})),pattern:{kind:'custom'}}
 const keyFile=load('MCQ_Answer_Keys')
-const keys=new Map(Object.values(keyFile).filter(Array.isArray).flat().map(item=>[item.id,item]))
+const answerRows=Object.values(keyFile).filter(Array.isArray).flat()
+const keys=new Map(answerRows.map(item=>[item.id,item]))
+if(final&&keys.size!==answerRows.length) throw new Error('Repeated answer register ID.')
 
 const text=(value,lang=medium)=>({format:'text',text:value,lang})
 const comparable=value=>typeof value==='string'?value.normalize('NFC').trim().replace(/\s+/gu,' '):''
@@ -85,7 +130,7 @@ function mcq(row,stem,spans) {
   const answer=row.answerData??row
   const options=Array.isArray(row.studentFacing.options)?row.studentFacing.options:
     [...'ABCD'].map(letter=>row.studentFacing.options?.[letter])
-  const index='ABCD'.indexOf(answer.correctOption??'!')
+  const index=/^[ABCD]$/u.test(answer.correctOption??'')?'ABCD'.indexOf(answer.correctOption):-1
   const labels=options.map(comparable)
   if(!saved||labels.length!==4||labels.some(value=>!value)||new Set(labels.map(value=>value.toLowerCase())).size!==4||
     index<0||answer.correctOption!==saved.correctOption||labels[index]!==comparable(answer.correctAnswerText)||
@@ -160,12 +205,19 @@ function mapUrdu(row,file) {
 
 const records=[], ledger=[], questions=[]
 const ids=new Set()
-for(const file of lists[subject].split(' ')) {
+const standard=lists[subject].split(' ')
+for(const file of [...standard,...audit?.archivalCollections??[]]) {
   const raw=load(file)
   for(const row of Array.isArray(raw)?raw:raw.records) {
     if(typeof row.id!=='string'||ids.has(row.id)) throw new Error('Missing or duplicate source record ID')
     ids.add(row.id)
     records.push({file:prefix+file+'.json',record:row})
+    if(review&&!review.sources.has(row.id)) throw new Error('A source record is absent from the audited inventory.')
+    if(review&&!review.expected.has(row.id)) {
+      ledger.push({id:row.id,status:'archival',reason:review.aliases.has(row.id)?'duplicate':review.sources.get(row.id)})
+      continue
+    }
+    if(!standard.includes(file)) throw new Error('A selectable record appears in an archival collection.')
     const status=subject==='english'?row.governance.generationReadiness.status:row.generationReadiness
     const disposition=subject==='english'?row.governance.syllabusEligibility.status:row.syllabusEligibility
     const unit=subject==='english'?row.sourceMetadata.sourceCoordinates.textbookUnitNumber:row.chapterNumber
@@ -176,8 +228,11 @@ for(const file of lists[subject].split(' ')) {
       const {chapter,edition,source,kind,page,...value}=(subject==='english'?mapEnglish:mapUrdu)(row,file)
       if(!chapter||!page||!catalogue.chapters.some(entry=>entry.id===chapter)) throw new Error('Unresolved edition or chapter coordinate')
       const id=row.id.toLowerCase().replaceAll('_','-')
+      const printed=subject==='english'&&chapter===companionChapters.english&&
+        (file==='Pairs_Of_Words'||file==='Urdu_To_English_Paragraphs')?row.sourceMetadata.sourceCoordinates.originalQuestionNumber:undefined
+      const locator=audit?.locators?.[row.id]??(final&&/^\d+$/u.test(String(printed))?{number:Number(printed)}:undefined)
       const candidate={...value,id,revision:1,equivalent:id,catalogue:catalogue.id,medium,refs:[{chapter}],difficulty:'medium',
-        provenance:value.provenance??'textbook',verification:'reviewed',reuse:'private',languageSource:{id:row.id,kind,localReview:true},
+        provenance:value.provenance??'textbook',verification:'reviewed',reuse:'private',languageSource:{id:row.id,kind,localReview:true,locator},
         evidence:{source,page},alignment:{curriculumVersion:catalogue.curriculumVersion,edition:edition.id,textbook:edition.source,pages:page,reviewed:'2027-01-01'}}
       const checked=question.safeParse(candidate)
       if(!checked.success) throw new Error(checked.error.issues.map(issue=>issue.path.join('.')+': '+issue.message).join('; '))
@@ -190,13 +245,13 @@ for(const file of lists[subject].split(' ')) {
     }
   }
 }
-if(records.length!==(subject==='english'?1203:571)||new Set(questions.map(q=>q.id)).size!==questions.length) throw new Error('Source totals or normalized identities disagree')
+if(records.length!==(review?review.sources.size:subject==='english'?1203:571)||new Set(questions.map(q=>q.id)).size!==questions.length) throw new Error('Source totals or normalized identities disagree')
 if(Object.entries(holds).some(([id,reason])=>!ids.has(id)||typeof reason!=='string'||!reason.trim())) {
   throw new Error('The academic hold ledger contains an unknown ID or blank reason.')
 }
 
 const write=(name,value)=>writeFileSync(join(outputDir,name),JSON.stringify(value),{flag:'wx',mode:0o600})
-const batches=[]
+const batches=[], descriptors=[]
 let batch=[]
 function flush() {
   if(!batch.length) return
@@ -205,16 +260,26 @@ function flush() {
   if(Buffer.byteLength(JSON.stringify(body))>170000) throw new Error('Split the oversized source batch')
   write(filename,body)
   batches.push(filename)
+  descriptors.push({file:filename,sha256:digest(JSON.stringify(body))})
   batch=[]
 }
+const checkedRelease=review?checkLanguageQuestions({
+  index:{subject,archiveSha256,inventory:audit.inventory,aliases:audit.aliases,batches:[]},questions,
+},catalogue.id,medium):null
 for(const item of questions) {
   if(batch.length===100||Buffer.byteLength(JSON.stringify([...batch,item]))>158000) flush()
   batch.push(item)
 }
 flush()
-const counts={source:records.length,selectable:questions.length,held:records.length-questions.length,
+const counts={source:records.length,selectable:questions.length,[final?'archival':'held']:records.length-questions.length,
   types:Object.fromEntries(Object.entries(Object.groupBy(questions,item=>item.type)).map(([type,items])=>[type,items.length])),
   kind:Object.fromEntries(Object.entries(Object.groupBy(questions,item=>item.languageSource.kind)).map(([type,items])=>[type,items.length]))}
 write('private-archive.json',{schemaVersion:1,counts,archiveInventory,records,ledger})
-write('private-intake-report.json',{subject,counts,batches})
+if(checkedRelease) {
+  const index={subject,archiveSha256,inventory:audit.inventory,aliases:audit.aliases,batches:descriptors}
+  write('reviewed-index.json',index)
+  write('language-reconciliation.json',languageBundle.parse({index,questions}))
+  write('private-intake-report.json',{subject,counts,batches,inventory:checkedRelease.counts,
+    effective:checkedRelease.effective,duplicates:checkedRelease.duplicates,aliases:audit.aliases.length})
+} else write('private-intake-report.json',{subject,counts,batches})
 console.log(JSON.stringify({subject,counts,batches:batches.length}))

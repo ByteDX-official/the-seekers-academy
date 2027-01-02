@@ -56,44 +56,47 @@ The converter checks the archive manifest and answer registers, preserves every 
 
 Before production import, obtain written reuse permission for the exact edition and content, including diagrams and downloadable papers. Produce an edition-aligned dataset using the actual rights reference and checksummed evidence. The approved contract supports Mathematics inline runs, tables and source-page-anchored PNG diagrams. The supplied Urdu archive reports different file hashes from the Academy's registered textbook and companion PDFs. Establish the exact authorized source files or document edition equivalence before preparing a production package. The English archive supplies filenames and page references and omits source-file checksums.
 
-## Final English and Urdu bank preflight
+## Final private language release
 
-The final integration archives need a reviewed index and normalized v1 question batches before they can be compared with an existing Owner database. Archive filenames, an extraction order, or a row index do not establish printed serial numbers. Check the Urdu package identity against the reviewed manifest because the integration filename and the Audited v2 filename may differ.
+Use the final English and Urdu integration ZIPs. The Urdu release gate checks 580 primary records and 480 selectable records before deduplication. The other 100 records use reviewed archival classifications, including any central-idea records. Review source permissions and final archive integrity before authorizing local application.
 
-Keep the ZIPs, the reviewed indices, the prepared batches, and the database backup in private storage outside Git. Inspect the archive member list before extracting into a new private folder. Verify the archive and any supplied per-member checksums and answer registers against the trusted review materials. Record the verified ZIP SHA-256 in the corresponding reviewed index. A matching hash proves file integrity against that index. Approve its edition and reuse evidence separately.
+The ZIP adapter uses the existing subject-prefixed Gemini JSON layout. It expects one master manifest and a manifest-listed `English_10_Integration_Review.json` or `Urdu_10_Integration_Review.json`. The review supplies `inventory` (stable source ID and audited status), `aliases` (approved source-to-representative mappings), and optional `locators` and `archivalCollections`. The English release requires all 11 approved mappings. This is an input contract for reviewed exports. The command stops if the actual ZIP uses a different layout, lacks a reviewed mapping, or fails manifest, answer, inventory, or eligibility checks. The archive producer should supply that review file. Avoid inferring printed numbering or constructing an inventory manually.
 
-For each subject, prepare a private JSON index with this structure:
+Preparation emits `reviewed-index.json`, v1 question-only batches, `private-archive.json`, `private-intake-report.json`, and `language-reconciliation.json`. The verified index binds the ZIP and batches by SHA-256. Keep all outputs and backups outside Git. Preflight checks the bundle against those batches and computes the exact revision and retirement counts against a read-only backup. The Owner dry run rechecks the live local bank before authorizing any writes.
 
-- `subject` is `english` or `urdu`.
-- `archiveSha256` is the verified SHA-256 of the exact ZIP.
-- `inventory` contains one `{ "id": "...", "status": "..." }` per stable source record, including archives and holds. English statuses are `board-objective`, `board-subjective`, `reading`, `held`, `excluded`, and `reference-only`. Urdu statuses are `board`, `central-idea`, `excluded`, and `held`. Central idea is archival only for Grade 10.
-- `aliases` contains reviewed `{ "from": "...", "to": "..." }` pairs using stable source IDs. The target is the eligible representative. Prefer the authentic official source when the reviewed mapping permits it. Supply the 11 approved English mappings. Keep alias, held, excluded, reference-only and central-idea bodies in the private archive.
-- `batches` lists nearby normalized v1 question-only JSON files as `{ "file": "batch.json", "sha256": "..." }`. Confirm every answer against the answer register and preserve each `languageSource.id`. Enter verified printed numbers in `languageSource.locator`. Keep derived Happy Prince order separate from printed numbers. Verify the poetry pairing against the applicable authority before changing a pattern.
-
-Stop the local server and copy the full local D1 state to a new private backup folder. Run the read-only preflight against the backup SQLite file that contains `assessment_questions`. Run each subject independently.
+From the existing checkout, stop the server with Ctrl+C and run the following. Use Node 24.
 
 ```powershell
-git switch development/academy-pwa
-git pull --ff-only origin development/academy-pwa
-$private = 'C:\ByteDX-Private\FinalLanguageUAT'
-$backup = Join-Path $private ('d1-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$banks = 'D:\Academy-QuestionBanks'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backup = Join-Path $banks "d1-backup-$stamp"
+$english = Join-Path $banks "english-prepared-$stamp"
+$urdu = Join-Path $banks "urdu-prepared-$stamp"
 if (Test-Path -LiteralPath $backup) { throw 'Choose a new backup directory.' }
 Copy-Item -LiteralPath .\.wrangler\state -Destination $backup -Recurse -ErrorAction Stop
-Get-ChildItem -LiteralPath $backup -Recurse -Filter *.sqlite
-# Set this to the SQLite file in the backup that contains assessment_questions.
-$database = Read-Host 'Backup SQLite file'
-$englishZip = Join-Path $private 'ByteDX_English_10_QuestionBank_Final_Integration.zip'
-$urduZip = Read-Host 'Verified Urdu ZIP path'
-node .\scripts\assessment-language-preflight.mjs $englishZip (Join-Path $private 'english-reviewed-index.json') $database
-$englishStatus = $LASTEXITCODE
-node .\scripts\assessment-language-preflight.mjs $urduZip (Join-Path $private 'urdu-reviewed-index.json') $database
-$urduStatus = $LASTEXITCODE
-if ($englishStatus -ne 0 -or $urduStatus -ne 0) {
-    throw 'Stop. Resolve both preflight reports before opening the importer.'
-}
+
+git switch development/academy-pwa
+if ($LASTEXITCODE -ne 0) { throw 'Branch switch failed.' }
+git pull --ff-only origin development/academy-pwa
+if ($LASTEXITCODE -ne 0) { throw 'Fast-forward failed.' }
+
+$englishZip = Join-Path $banks 'ByteDX_English_10_QuestionBank_Final_Integration.zip'
+$urduZip = Join-Path $banks 'ByteDX_Urdu_10_QuestionBank_Final_Integration.zip'
+node .\scripts\assessment-language-intake.mjs english $englishZip $english --final
+if ($LASTEXITCODE -ne 0) { throw 'English archive preparation stopped.' }
+node .\scripts\assessment-language-intake.mjs urdu $urduZip $urdu --final
+if ($LASTEXITCODE -ne 0) { throw 'Urdu archive preparation stopped.' }
+
+Get-ChildItem -LiteralPath $backup -Recurse -Filter '*.sqlite'
+$database = Read-Host 'Backup SQLite file containing assessment_questions'
+node .\scripts\assessment-language-preflight.mjs $englishZip (Join-Path $english 'reviewed-index.json') $database
+if ($LASTEXITCODE -ne 0) { throw 'English preflight needs review.' }
+node .\scripts\assessment-language-preflight.mjs $urduZip (Join-Path $urdu 'reviewed-index.json') $database
+if ($LASTEXITCODE -ne 0) { throw 'Urdu preflight needs review.' }
+
 npm.cmd run dev
 ```
 
-Preflight checks archive hashes, approved inventory totals, batch schemas, active IDs, language eligibility, the English serial ranges and overlapping identities. It reports additions, updates, unchanged rows, conflicts, active non-selectable rows and effective prepared counts. Exit 0 means compatible with the existing add-only importer. Exit 2 means the report needs review. Exit 1 means input or validation failed.
+Use the existing Owner account at `http://localhost:5173` with local private review enabled by `PRIVATE_MATH_REVIEW=true` in `.dev.vars`. Leave existing configuration and credentials in place. In **Curriculum and imports → Final language bank reconciliation**, select each prepared `language-reconciliation.json` and click **Dry-run language reconciliation**. Review both reports, including the retired IDs, before applying either subject. Resolve all conflicts first. Apply each approved bundle using **Apply reviewed language reconciliation** and verify the passkey. The approval lasts 15 minutes and is bound to the Owner session, bundle and bank snapshot. If it expires or the bank changes, dry-run again.
 
-When both reports return exit 0, use the existing Owner account at `http://localhost:5173` and dry-run both batch sets in **Curriculum and imports**. Verify permission, confirm both reports, then apply. Revalidate and reapply the same batches to confirm an identical retry. If either subject has updates, active holds, active aliases, or identity conflicts, stop both imports. The existing importer treats changed stable IDs as conflicts. Those records need a reviewed revision-based reconciliation before any apply. Do not rename IDs, delete active rows, or bypass the Owner import endpoint.
+Each subject applies in one transaction. A correction creates a new revision under the existing ID. Holds, excluded, duplicate aliases and retired rows become inactive while retaining their historical rows. The existing paper snapshots stay readable. Dry-run the same bundle again to confirm zero additions, updates and retirements. Use the ordinary **Apply reviewed import** only for the existing add-only workflow.

@@ -1,3 +1,4 @@
+import { urduReleaseFixture } from "../language-release-fixture"
 import { sourceNumber } from '../../shared/assessment/source-location'
 import { expect, test } from '@playwright/test'
 import type { APIRequestContext } from '@playwright/test'
@@ -1182,4 +1183,40 @@ test('replacement API deduplicates imported textbook records before counting and
   await write(request,'generate',{meta:{...meta,subjectId:'assessment-urdu'},
     request:{...seed,scope:scope2027(urduCatalogue),coverage:forbidden.refs,pattern:{...pattern,
       sections:[{title:'Held fixture',instructions:'',groups:[{...group,types:['central-idea']}]}]}}},422)
+})
+
+test('local language reconciliation requires approval and preserves historical revisions',async({page,context})=>{
+  setupFixtures()
+  await context.addCookies([session("role='owner'",'language-reconciliation')])
+  const bundle=urduReleaseFixture()
+  const [next]=bundle.questions
+  const old={...next,id:'revision-original-id',body:[{format:'text',lang:'ur',text:'Prior fictional wording'}]}
+  const archived={...old,id:'revision-archival-id',languageSource:{...old.languageSource,id:'central'}}
+  const duplicate={...old,id:'revision-zzz-copy',equivalent:'revision-zzz-copy'}
+  const quote=(value:string)=>"'"+value.replaceAll("'","''")+"'"
+  execute("INSERT INTO assessment_questions VALUES "+[old,archived,duplicate].map(item=>
+    "('academy',"+quote(item.id)+",1,"+quote(item.catalogue)+",'ur','writing',"+
+    quote(item.refs[0].chapter)+","+quote(JSON.stringify(item))+",1)").join(','))
+  const endpoint='language-reconciliation'
+  type Review={approval:string;report:{additions:string[];updates:string[];unchanged:string[];retired:{id:string}[]}}
+  await write(page.request,endpoint,{bundle,approval:'a'.repeat(43)},409)
+  const dry=await write<Review>(page.request,endpoint,{bundle},200)
+  expect(dry.report.updates).toEqual([next.languageSource!.id])
+  expect(dry.report.additions).toHaveLength(479)
+  expect(dry.report.retired).toMatchObject([{id:archived.id},{id:duplicate.id,reason:'duplicate identity'}])
+  expect(execute("SELECT count(*) n FROM assessment_questions WHERE id LIKE 'revision-%' AND active=1")[0].results[0].n).toBe(3)
+
+  await write(page.request,endpoint,{bundle,approval:dry.approval},200)
+  const stored=execute("SELECT id,revision,active,body FROM assessment_questions WHERE id LIKE 'revision-%' ORDER BY id,revision")[0].results
+  expect(stored.map(({id,revision,active})=>({id,revision,active}))).toEqual([
+    {id:archived.id,revision:1,active:0},{id:old.id,revision:1,active:0},{id:old.id,revision:2,active:1},
+    {id:duplicate.id,revision:1,active:0},
+  ])
+  expect(JSON.parse(String(stored[1].body))).toEqual(old)
+  await write(page.request,endpoint,{bundle,approval:dry.approval},409)
+  const retry=await write<Review>(page.request,endpoint,{bundle},200)
+  expect(retry.report).toMatchObject({additions:[],updates:[],retired:[]})
+  expect(retry.report.unchanged).toHaveLength(480)
+  await write(page.request,endpoint,{bundle,approval:retry.approval},200)
+  expect(execute("SELECT count(*) n FROM assessment_questions WHERE medium='ur'")[0].results[0].n).toBe(483)
 })

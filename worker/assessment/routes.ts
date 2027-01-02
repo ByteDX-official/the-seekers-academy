@@ -1,3 +1,5 @@
+import { checkLanguageQuestions, languageBundle, planLanguageReconciliation } from '../../shared/assessment/language-release'
+import type { LanguageHistoryRow } from '../../shared/assessment/language-release'
 import { duplicateQuestionIds, questionIdentities } from '../../shared/assessment/question-identity'
 import { duplicateCategory } from '../../shared/assessment/categories'
 import { compareSource, inSourceRange, sourceNumber } from '../../shared/assessment/source-location'
@@ -5,7 +7,7 @@ import { refineVocabulary } from './vocabulary'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { dateOnly, ids, key } from '../../shared/domain'
-import { activeStudents, audit, db, fail, json, now, requireRole, uid } from '../core'
+import { activeStudents, audit, db, digest, fail, json, now, requireRecent, requireRole, uid } from '../core'
 import type { AppContext, Ctx } from '../core'
 import { mathematicsTextbookId, textbookMathematics } from '../../shared/assessment/mathematics-locations'
 import { mathematicsBankHold, mathematicsContentKey, mathematicsMix, mathematicsSelectionItem, questionPlacements } from '../../shared/assessment/textbook-math'
@@ -17,6 +19,8 @@ import type { Catalogue, Pattern, Question, Selection, Syllabus } from '../../sh
 import type { PaperSnapshot, SavedPaper } from '../../shared/assessment/paper'
 import { paperLineSpacings } from '../../shared/assessment/paper'
 import { originalQuestions, practiceCatalogues } from './practice'
+import { englishCatalogue, scope2027, urduCatalogue } from '../../academic/pectaa-2027/textbooks'
+import { defaultPattern } from '../../shared/assessment/practice-pattern'
 import { englishPattern, urduPattern } from '../../academic/pectaa-2027/patterns'
 import { pectaaCatalogues, pectaaPatterns, pectaaQuestions, pectaaSyllabuses } from './pectaa'
 
@@ -81,7 +85,7 @@ assessment.get('/assessment/catalogue',async c=>{
   ])
   return c.json({classes,subjects,catalogues:[...builtInCatalogues,...catalogues.map(row=>row.value)],
     patterns:[...pectaaPatterns,...patterns],syllabuses:[...pectaaSyllabuses,...syllabuses],
-    references:{english:englishPattern,urdu:urduPattern}})
+    references:{english:englishPattern,urdu:urduPattern},languageReconciliation:privateReview(c)})
 })
 assessment.get('/assessment/questions',async c=>{
   const query=bankQuery.parse(c.req.query())
@@ -274,6 +278,85 @@ async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
     }
   }
 }
+
+const reconciliationInput=z.object({bundle:languageBundle,approval:z.string().length(43).optional()})
+assessment.post('/assessment/language-reconciliation',async c=>{
+  if(!privateReview(c)) return fail(404,'Local language reconciliation is unavailable.')
+  const {bundle,approval}=await json(c,reconciliationInput,4_194_304)
+  const catalogue=bundle.index.subject==='english'?englishCatalogue:urduCatalogue
+  const scope=scope2027(catalogue)
+  const medium=scope.medium==='ur'?'ur':'en'
+  let reviewed
+  try {reviewed=checkLanguageQuestions(bundle,catalogue.id,medium)}
+  catch(error) {return fail(422,(error as Error).message)}
+  for(let index=0;index<bundle.questions.length;index+=120) {
+    await validateImport(c,dataset.parse({schemaVersion:1,questions:bundle.questions.slice(index,index+120)}))
+  }
+  const {request,rules}=await applicableRequest(c,selection.parse({scope,coverage:catalogue.chapters.map(({id})=>({chapter:id})),
+    pattern:defaultPattern,seed:'language-reconciliation'}),catalogue)
+  const eligible=eligibilityFor(request,rules,catalogue)
+  if(bundle.questions.some(item=>eligible(item)!=='eligible')) return fail(422,'A prepared question is outside current smart-syllabus eligibility.')
+
+  const database=db(c)
+  const localScope="catalogue=? AND medium=? AND json_extract(body,'$.languageSource.localReview')=1"
+  const params=[institution,catalogue.id,medium]
+  const historySql="SELECT id,revision,active,body FROM assessment_questions WHERE institution=? AND "+localScope+" ORDER BY id,revision"
+  const stateSql="SELECT json_group_array(json_array(id,revision,active,body)) FROM ("+historySql+")"
+  const snapshot=await database.one<{state:string}>('SELECT ('+stateSql+') AS state',...params)
+  const state=snapshot?.state??'[]'
+  const history=(JSON.parse(state) as [string,number,number,string][]).map(([id,revision,active,body]):LanguageHistoryRow=>({id,revision,active,body}))
+  const plan=planLanguageReconciliation(bundle,history)
+  const ids=JSON.stringify(plan.writes.map(row=>row.item.id))
+  const collisionSql="SELECT id FROM assessment_questions WHERE institution=? AND id IN (SELECT value FROM json_each(?)) AND NOT ("+
+    "catalogue=? AND medium=? AND COALESCE(json_extract(body,'$.languageSource.localReview'),0)=1)"
+  const collisionArgs=[institution,ids,catalogue.id,medium]
+  const collisions=await database.all<{id:string}>(collisionSql,...collisionArgs)
+  const report={...plan.report,conflicts:[...plan.conflicts,...new Set(collisions.map(row=>row.id))],
+    effective:reviewed.effective,duplicates:reviewed.duplicates,aliases:bundle.index.aliases}
+  const session=c.get('session')
+  const reviewKey=await digest(JSON.stringify([session.sessionId,await digest(state),bundle]))
+  if(!approval) {
+    if(!report.conflicts.length) await audit(c,'preview','language-reconciliation',reviewKey).run()
+    return c.json({report,approval:report.conflicts.length?null:reviewKey,applied:false})
+  }
+  requireRecent(c)
+  if(report.conflicts.length||approval!==reviewKey||!await database.one(
+    "SELECT 1 FROM audit_logs WHERE actor=? AND action='preview' AND entity='language-reconciliation' AND entity_id=? AND created_at>?",
+    session.id,approval,now()-15*60_000)) return fail(409,'The bank or bundle changed. Review a new dry run.')
+  const disable=JSON.stringify([...plan.retired.map(row=>row.id),...plan.writes.filter(row=>row.previous).map(row=>row.item.id)])
+  const mutations:ReturnType<typeof database.stmt>[]=[]
+  let chunk:string[]=[]
+  let size=0
+  function flush() {
+    if(!chunk.length) return
+    mutations.push(database.stmt(`INSERT INTO assessment_questions(institution,id,revision,catalogue,medium,type,chapter,body,active)
+      SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.revision'),?,?,
+        json_extract(value,'$.type'),json_extract(value,'$.refs[0].chapter'),value,1 FROM json_each(?)`,
+      institution,catalogue.id,medium,'['+chunk.join(',')+']'))
+    chunk=[]
+    size=0
+  }
+  for(const {item} of plan.writes) {
+    const body=JSON.stringify(item)
+    if(size+body.length>48_000) flush()
+    chunk.push(body)
+    size+=body.length
+  }
+  flush()
+  try {
+    await database.batch([
+      database.stmt("INSERT INTO audit_logs VALUES(?,?,CASE WHEN ("+stateSql+
+        ")=? AND NOT EXISTS ("+collisionSql+") THEN 'reconcile' END,'assessment',?,?)",
+        uid(),session.id,...params,state,...collisionArgs,bundle.index.archiveSha256,now()),
+      database.stmt("UPDATE assessment_questions SET active=0 WHERE institution=? AND "+localScope+
+        " AND active=1 AND id IN (SELECT value FROM json_each(?))",...params,disable),
+      ...mutations,
+    ])
+  } catch {
+    return fail(409,'Reconciliation could not be committed. The atomic batch was rolled back. Review a new dry run.')
+  }
+  return c.json({report,applied:true})
+})
 
 assessment.post('/assessment/import',async c=>{
   const {apply,data}=await json(c,z.object({apply:z.boolean(),data:dataset}))

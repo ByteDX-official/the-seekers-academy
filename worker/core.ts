@@ -65,7 +65,7 @@ export function placeholders(items: readonly unknown[]) {
 export function audit(c: Ctx, action: string, entity: string, id: string, actor = c.get('session')?.id ?? null) {
   return db(c).stmt('INSERT INTO audit_logs VALUES(?,?,?,?,?,?)', uid(), actor, action, entity, id, now())
 }
-export async function json<T extends z.ZodType>(c: Ctx, schema: T): Promise<z.output<T>> {
+export async function json<T extends z.ZodType>(c: Ctx, schema: T, maxBytes=196608): Promise<z.output<T>> {
   if (c.req.header('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') fail(415, 'Expected JSON')
   const reader = c.req.raw.body?.getReader()
   const decoder = new TextDecoder()
@@ -76,7 +76,7 @@ export async function json<T extends z.ZodType>(c: Ctx, schema: T): Promise<z.ou
       const chunk = await reader.read()
       if (chunk.done) break
       size += chunk.value.byteLength
-      if (size > 196608) { await reader.cancel(); fail(413, 'Request is too large') }
+      if (size > maxBytes) { await reader.cancel(); fail(413, 'Request is too large') }
       data += decoder.decode(chunk.value, { stream: true })
     }
   }
