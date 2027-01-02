@@ -1,3 +1,4 @@
+import type { WordUrduFont } from './assessment/word'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -31,9 +32,9 @@ type Resources={classes:Option[];subjects:(Option&{class_id:string})[];catalogue
 type History={papers:{id:string;title:string;state:string;revision:number;updated_at:number}[];next:number|null}
 type Tab='Generate'|'Question bank'|'Saved papers'|'Curriculum and imports'
 const defaults={classId:'grade-10',subjectId:'',catalogue:'',medium:'en' as Question['medium'],session:'2026-27'}
-const wizard=['Setup','Pattern','Questions','Preview and export'] as const
+const wizard=['Setup','Pattern','Questions','Preview'] as const
 const spacingNames=['Compact','Normal','Relaxed','Spacious'] as const
-type Diagnostics={counts:Record<string,number>;duplicates?:string[][];shortages:{category:string;skills?:string[];types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
+type Diagnostics={counts:Record<string,number>;duplicates?:string[][];availability?:{available:number}[];shortages:{category:string;skills?:string[];types:string[];marks:number;needed:number;available:number;emptySlots:number}[];issue?:string}
 function subjectKey(name:string) {
   const key=name.trim().toLowerCase()
   return /^(maths?|mathematics|ریاضی)$/u.test(key)?'mathematics':/^(english|انگریزی)$/u.test(key)?'english':
@@ -106,15 +107,17 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     })
   }
   function go(next:number) {
+    setManual(null)
     setStep(next)
     requestAnimationFrame(()=>{
       wizardHeading.current?.focus({preventScroll:true})
-      if(mathWizard) window.scrollTo(0,0)
+      wizardHeading.current?.scrollIntoView({block:'start',behavior:'instant'})
     })
   }
   const [prefs,setPrefs]=useState(remembered)
   const [title,setTitle]=useState('')
-  const [coverage,setCoverage]=useState<Coordinate[]>([])
+  const [coverage,updateCoverage]=useState<Coordinate[]>([])
+  function setCoverage(value:Coordinate[]) {updateCoverage(value);setCoverageReport(null)}
   const [syllabusId,setSyllabus]=useState('')
   const [chosenPattern,setChosenPattern]=useState('')
   const [currentPattern,editPattern]=useState<Pattern|null>(null)
@@ -126,6 +129,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const [locked,setLocked]=useState<Record<string,string>>({})
   const [manual,setManual]=useState<number|null>(null)
   const [layout,setLayout]=useState<Layout>('compact')
+  const [wordFont,setWordFont]=useState<WordUrduFont>('Noto Nastaliq Urdu')
   const [keys,showKeys]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
@@ -150,7 +154,8 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
   const subject=subjectKey(subjects.find(item=>item.id===subjectId)?.name??'')
   const catalogues=data.catalogues.filter(item=>!subject||item.subject===subject)
   const catalogue=catalogues.find(item=>item.id===prefs.catalogue)??catalogues[0]??data.catalogues[0]
-  const mathWizard=tab==='Generate'&&(step>=2&&paper?textbookMathematics(paper.snapshot.generated.catalogue):textbookMathematics(catalogue))
+  const generating=tab==='Generate'
+  const mathSetup=textbookMathematics(catalogue)
   const mathReview=Boolean(paper&&textbookMathematics(paper.snapshot.generated.catalogue))
   const supported=mediumOptions.filter(option=>catalogue.textbooks?.length
     ?catalogue.textbooks.some(book=>book.medium===option.id)
@@ -257,7 +262,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       setPaper(saved);setManual(null);setNotice(t(number?'Question replaced.':'Draft saved.'))
     })
   }
-  const changeTab=(next:Tab)=>{setTab(next);setError('');setNotice('')}
+  const changeTab=(next:Tab)=>{setManual(null);setTab(next);setError('');setNotice('')}
   const setupReady=Boolean(classId&&subjectId&&subject&&title.trim()&&selectedChapters.length&&
     (!mandatory||latest)&&(!fullBook||confirmed))
   const usefulChapters=chapters.filter(chapter=>chapter.number>0)
@@ -272,13 +277,13 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
     {Boolean(coverageReport.duplicates?.length)&&<p>{t('Duplicate question records')} · {coverageReport.duplicates?.map(ids=>ids.join(', ')).join(' · ')}</p>}
     {coverageReport.issue&&<Alert error>{t(coverageReport.issue)}</Alert>}
   </div>
-  return <div className={'stack assessment'+(mathWizard?' math-assessment':'')}>
+  return <div className={'stack assessment'+(generating?' assessment-wizard':'')}>
     <PageTitle title="Test Generator" subtitle="Create, review and print Academy examination papers.">
       <Link className="button outline" to="/portal/academics">{t('Academics')}</Link>
     </PageTitle>
     <nav aria-label={t('Test Generator')} className="assessment-tabs">{(['Generate','Question bank','Saved papers','Curriculum and imports'] as const).map(item=>
       <button key={item} className={'button '+(tab===item?'primary':'outline')} aria-pressed={tab===item} onClick={()=>changeTab(item)}>{t(item)}</button>)}</nav>
-    {error&&!mathWizard&&<Alert error>{t(error)}</Alert>}{notice&&<Alert>{notice}</Alert>}
+    {error&&!generating&&<Alert error>{t(error)}</Alert>}{notice&&<Alert>{notice}</Alert>}
     {pending&&<p role="status">{t('Working…')}</p>}
     {tab==='Generate'&&<><ol className="assessment-steps" aria-label={t('Test Generator')}>
       {wizard.map((name,index)=><li key={name}><button type="button" className={step===index?'active':''}
@@ -322,7 +327,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       {fullBook&&<label className="check"><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/>
         {t('I confirm this practice paper may include topics excluded from the current examination.')}</label>}
       {subjectId&&!subject&&<Alert error>{t('No reviewed curriculum is linked to this subject.')}</Alert>}
-      {mathWizard&&<Alert>Mathematics 10th — English Medium. This edition uses the reviewed textbook bank. Check the eligible pool before generating.</Alert>}
+      {mathSetup&&<Alert>Mathematics 10th — English Medium. This edition uses the reviewed textbook bank. Check the eligible pool before generating.</Alert>}
       {catalogue.status==='practice'&&<Alert>Original practice materials. Official 2027 curriculum, syllabus and patterns require reviewed sources.</Alert>}
       <fieldset className="assessment-fieldset">
         <legend>{t('Chapter coverage')}</legend>
@@ -342,7 +347,6 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
               ?t('Exercise')+' '+value.slice(3).replaceAll('-','.'):value.replaceAll('-',' ')).join(' / ')}</span></label>)}</details>}
         </div>})}</div>
       </fieldset>
-      {!mathWizard&&<div className="actions"><button className="button primary" disabled={!setupReady}>{t('Next')} · {t('Pattern')}</button></div>}
     </form>}
     {tab==='Generate'&&step===1&&<Panel title="Paper pattern"><div className="stack assessment-step-body">
       <Field label="Paper pattern"><select value={patternOption?.id??''} onChange={event=>{
@@ -359,8 +363,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
             {headings.map(heading=>heading.title).join(' · ')} {group.types.join(' / ')} · {group.attempt}/{group.count} × {group.marks}
           </li>)}</ul></li>)}</ol>
       </details>}
-      <div className="assessment-marks" role="status">{attemptedMarks(activePattern)} {t('marks')}</div>
-      <DailyPattern key={catalogue.id+chosenPattern} value={activePattern} subject={catalogue.subject} chapters={chapters} coverage={selectedChapters} change={changePattern}/>
+      <DailyPattern key={catalogue.id+chosenPattern} value={activePattern} subject={catalogue.subject} chapters={chapters} coverage={selectedChapters} change={changePattern} availability={coverageReport?.availability}/>
       <details className="assessment-fieldset"><summary>{t('Paper options and saved patterns')}</summary>
         <div className="stack">
           <PatternForm value={activePattern} change={changePattern}/>
@@ -379,9 +382,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
         </div>
       </details>
       <div className="actions">
-        {!mathWizard&&<button type="button" className="button outline" onClick={()=>go(0)}>{t('Back')} · {t('Setup')}</button>}
         <button type="button" className="button outline" disabled={pending||!setupReady} onClick={()=>void checkPool()}>{t('Check eligible pool')}</button>
-        {!mathWizard&&<button type="button" className="button primary" disabled={pending||!setupReady} onClick={()=>void newPaper()}>{t('Generate paper')}</button>}
       </div>
       {diagnostics}
     </div></Panel>}
@@ -501,10 +502,10 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
             <button type="button" className="button outline" disabled={pending||Boolean(locked[item.number])}
               onClick={()=>regenerate(item.number)}>{t('Auto Replace')}</button>
             <button type="button" className="button outline" disabled={pending||Boolean(locked[item.number])}
-              onClick={()=>setManual(manual===item.number?null:item.number)}>{t('Choose manually')}</button>
+              aria-haspopup="dialog" onClick={()=>{setError('');setManual(item.number)}}>{t('Choose manually')}</button>
           </>}
         </div>}
-        {manual===item.number&&<ReplacementPicker key={item.number} paper={paper} slot={item.number} busy={pending}
+        {manual===item.number&&<ReplacementPicker key={item.number} paper={paper} slot={item.number} busy={pending} error={error}
           onChoose={id=>regenerate(item.number,id)} onClose={()=>setManual(null)}/>}
       </article>)}
       {set.items.length>8&&<nav className="actions" aria-label={t('Question pages')}>
@@ -514,9 +515,7 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           onClick={()=>changeQuestionPage(questionPage+1)}>{t('Next')}</button>
       </nav>}
       <div className="actions">
-        {!mathWizard&&<button type="button" className="button outline" onClick={()=>go(1)}>{t('Back')} · {t('Pattern')}</button>}
         {paper.state==='draft'&&<button type="button" className="button outline" disabled={pending} onClick={()=>regenerate()}>{t('Regenerate unlocked questions')}</button>}
-        {!mathWizard&&<button type="button" className="button primary" disabled={pending} onClick={()=>go(3)}>{t('Next')} · {t('Preview and export')}</button>}
       </div>
     </div></section>}
     {wizardPreview&&paper&&set&&<Panel title="Paper preview"><div className="stack assessment-step-body">
@@ -531,14 +530,18 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
           onChange={event=>changeLineSpacing(Number(event.target.value) as PaperLineSpacing)}>
           {paperLineSpacings.map((value,index)=><option key={value} value={value}>{t(spacingNames[index])} ({value.toFixed(1)})</option>)}
         </select></Field>
+        {paper.snapshot.generated.catalogue.subject!=='mathematics'&&<Field label="DOCX Urdu font">
+          <select value={wordFont} onChange={event=>setWordFont(event.target.value as WordUrduFont)}>
+            <option>Noto Nastaliq Urdu</option><option value="Arial">Arial (Windows fallback)</option>
+          </select>
+        </Field>}
         <label className="check"><input type="checkbox" checked={keys} onChange={event=>showKeys(event.target.checked)}/>{t('MCQ answer key')}</label>
       </div>
       <Preview paper={paper} set={set} keys={keys} layout={layout}/>
       <p>{t('For searchable text in a PDF, choose Print and use Save as PDF when your browser offers it.')}</p>
-      <div className="actions">
-        {tab==='Generate'&&!mathWizard&&<button type="button" className="button outline" onClick={()=>go(2)}>{t('Back')} · {t('Questions')}</button>}
+      <div id="assessment-export-actions" tabIndex={-1} className="actions">
         {(['pdf','word','print'] as const).map(kind=><button className="button outline" key={kind} disabled={pending} onClick={()=>void perform(async()=>{
-          if(kind==='word') await (await import('./assessment/word')).outputWord(paper.snapshot,set,layout,keys)
+          if(kind==='word') await (await import('./assessment/word')).outputWord(paper.snapshot,set,layout,keys,wordFont)
           else await (await import('./assessment/pdf-print')).outputPdf(paper.snapshot,set,layout,kind,keys)
         })}>{t(kind==='pdf'?'Download PDF':kind==='word'?'Download DOCX':'Print')}</button>)}
         <button className="button outline" disabled={pending} onClick={()=>void perform(async()=>{
@@ -593,13 +596,17 @@ function AssessmentView({data,refresh}:{data:Resources;refresh:()=>Promise<unkno
       </form>}
       {testId&&<Link className="button outline" to={'/portal/academics/tests/'+testId}>{t('Open test results')}</Link>}
     </div></Panel>}
-    {mathWizard&&<nav className="math-wizard-nav actions" aria-label="Mathematics wizard navigation">
-      {error&&<p className="math-wizard-error" role="alert">{t(error)}</p>}
+    {generating&&<nav className="assessment-wizard-nav actions" aria-label={t('Assessment wizard navigation')}>
+      {error&&manual===null&&<p className="assessment-wizard-error" role="alert">{t(error)}</p>}
       <button type="button" className="button outline" disabled={step===0||pending} onClick={()=>go(step-1)}>{t('Back')}</button>
+      <span className="assessment-marks" role="status">{step>=2&&paper?paper.snapshot.generated.total:attemptedMarks(activePattern)} {t('marks')}</span>
       {step===0?<button form="assessment-setup" className="button primary" disabled={!setupReady}>{t('Next')} · {t('Pattern')}</button>:
         step===1?<button type="button" className="button primary" disabled={!setupReady||pending} onClick={()=>void newPaper()}>{t('Generate paper')}</button>:
         step===2?<button type="button" className="button primary" disabled={pending} onClick={()=>go(3)}>{t('Next')} · {t('Preview and export')}</button>:
-        <span>{t('Preview and export')}</span>}
+        <button type="button" className="button primary" onClick={()=>{
+          const actions=document.getElementById('assessment-export-actions')
+          actions?.scrollIntoView({block:'center'});actions?.focus({preventScroll:true})
+        }}>{t('Export options')}</button>}
     </nav>}
   </div>
 }

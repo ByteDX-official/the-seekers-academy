@@ -12,8 +12,11 @@ export function sourceNumber(item:Question) {
 
 export function inSourceRange(item:Question,range:{from:number;to:number;exercise?:string}) {
   const number=sourceNumber(item)
+  const exercise=(value?:string)=>value?.replace(/^ex-/u,'').replaceAll('.','-')
+  const selected=exercise(range.exercise)
   return number!==undefined&&number>=range.from&&number<=range.to&&
-    (!range.exercise||item.languageSource?.locator?.exercise===range.exercise||item.refs.some(ref=>ref.exercise===range.exercise))
+    (!selected||exercise(item.languageSource?.locator?.exercise)===selected||
+      item.refs.some(ref=>exercise(ref.exercise)===selected||exercise(ref.section)===selected))
 }
 
 export function compareSource(catalogue:Catalogue,a:Question,b:Question) {

@@ -1,3 +1,4 @@
+import { matchesObjectiveTopic } from './mcq-topics'
 import { questionIdentities } from './question-identity'
 export { questionSignature } from './question-identity'
 import { canonicalSkill } from './categories'
@@ -124,7 +125,8 @@ export function matchesGroup(question:Question,group:QuestionGroup,position:numb
     (!constraint?.skills||constraint.skills.every(hasSkill))&&
     (!refs||question.refs.every(ref=>refs.some(scope=>contains(scope,ref))))&&
     (!(group.chapterOverride||group.chapters.length)||question.refs.every(ref=>group.chapters.includes(ref.chapter)))&&
-    (!group.sourceRange||inSourceRange(question,group.sourceRange))
+    (!group.sourceRange||inSourceRange(question,group.sourceRange))&&
+    (!custom||!group.objectiveTopic||matchesObjectiveTopic(question,group.objectiveTopic))
 }
 
 export function distinctChapter(group:QuestionGroup,question:Question) {

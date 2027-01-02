@@ -1,3 +1,4 @@
+import { matchesObjectiveTopic } from '../../shared/assessment/mcq-topics'
 import { checkLanguageQuestions, languageBundle, planLanguageReconciliation } from '../../shared/assessment/language-release'
 import type { LanguageHistoryRow } from '../../shared/assessment/language-release'
 import { duplicateQuestionIds, questionIdentities } from '../../shared/assessment/question-identity'
@@ -172,12 +173,12 @@ assessment.post('/assessment/eligibility',async c=>{
     return status==='eligible'&&(request.difficulty==='mixed'||item.difficulty===request.difficulty)
   })
   for(const status of byIdentity.values()) counts[statuses[status]]++
-  const shortages=compilePattern(request.pattern).sections.flatMap((section,index)=>section.flatMap(({group})=>{
+  const availability=compilePattern(request.pattern).sections.flatMap((section,index)=>section.map(({group})=>{
     const slots=Array.from({length:group.count},(_,position)=>pool.filter(item=>matchesGroup(item,group,position,request.pattern.kind==='custom')))
     const matching=slots.flat()
     const available=new Set(matching.map(identity)).size
     const emptySlots=slots.filter(items=>!items.length).length
-    return available<group.count||emptySlots?[{category:group.label??request.pattern.sections[index].title,skills:group.skills,types:group.types,marks:group.marks,needed:group.count,available,emptySlots}]:[]
+    return {category:group.label??request.pattern.sections[index].title,skills:group.skills,types:group.types,marks:group.marks,needed:group.count,available,emptySlots}
   }))
   let issue:string|undefined
   try {
@@ -189,7 +190,8 @@ assessment.post('/assessment/eligibility',async c=>{
     if(!(error instanceof GenerationError)) throw error
     issue=error.message
   }
-  return c.json({counts,shortages,issue,duplicates:duplicateQuestionIds(bank)})
+  const shortages=availability.filter(row=>row.available<row.needed||row.emptySlots)
+  return c.json({counts,availability,shortages,issue,duplicates:duplicateQuestionIds(bank)})
 })
 
 async function validateImport(c:Ctx,input:z.infer<typeof dataset>) {
@@ -500,7 +502,7 @@ async function candidates(c:Ctx,request:Selection,catalogue:Catalogue) {
 }
 const replacementInput=z.object({paper:key,slot:z.number().int().min(1).max(100),
   ref:z.object({chapter:slug,exercise:slug.optional(),section:slug.optional(),item:slug.optional(),part:slug.optional()}).optional(),
-  location:slug.optional(),search:z.string().trim().max(120).optional(),sourceRange:sourceRange.optional(),offset:z.number().int().min(0).max(2000).default(0),
+  location:slug.optional(),objectiveTopic:slug.optional(),search:z.string().trim().max(120).optional(),sourceRange:sourceRange.optional(),offset:z.number().int().min(0).max(2000).default(0),
 })
 assessment.post('/assessment/replacements',async c=>{
   const data=await json(c,replacementInput)
@@ -544,7 +546,8 @@ assessment.post('/assessment/replacements',async c=>{
     block.format==='passage'?[block.text,...block.questions.map(part=>part.text)]:[]).join(' ').normalize('NFKC').toLowerCase()
   const seen=new Set<string>()
   const selected=choices.filter(item=>
-    (!search||(sourceNumber(item)?.toString()===search)||searchText(item).includes(search))&&
+    (!search||(/^\d+$/u.test(search)?sourceNumber(item)===Number(search):searchText(item).includes(search)))&&
+    (!data.objectiveTopic||matchesObjectiveTopic(item,data.objectiveTopic))&&
     (!data.sourceRange||inSourceRange(item,data.sourceRange))&&
     item.refs.some(ref=>(!data.location||locationOf(ref)===data.location)&&(!data.ref||contains(data.ref,ref))))
     .sort((a,b)=>compareSource(catalogue,a,b)||a.id.localeCompare(b.id))
@@ -555,6 +558,8 @@ assessment.post('/assessment/replacements',async c=>{
       return true
     })
   return c.json({questions:selected.slice(data.offset,data.offset+12),total:selected.length,next:selected.length>data.offset+12?data.offset+12:null,
+    topics:[...new Set(choices.flatMap(q=>q.refs.flatMap(ref=>ref.topic&&(!data.ref?.chapter||ref.chapter===data.ref.chapter)?
+      [ref.topic]:[])))].sort(),
     chapters:filters('chapter'),exercises:filters('exercise'),items:filters('item'),parts:filters('part'),
     locations:[...new Set(choices.flatMap(q=>q.refs.filter(ref=>!data.ref?.chapter||ref.chapter===data.ref.chapter).map(ref=>
       locationOf(ref))))]})

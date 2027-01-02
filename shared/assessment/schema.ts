@@ -186,10 +186,11 @@ export const sourceRange=z.object({
 const group=z.object({
   count:z.number().int().min(1).max(40),attempt:z.number().int().min(1).max(40),
   marks:z.number().int().min(1).max(100),types:z.array(slug).min(1).max(12),skills:z.array(slug).min(1).max(12).optional(),chapters:z.array(slug).max(64).default([]),
-  chapterOverride:z.literal(true).optional(),sourceRange:sourceRange.optional(),
+  chapterOverride:z.literal(true).optional(),sourceRange:sourceRange.optional(),objectiveTopic:slug.optional(),
   slots:z.array(slot.nullable()).min(1).max(40).optional(),
   label:plain(100).optional(),distinctChapters:z.union([z.literal(true),slug]).optional(),
 }).superRefine((value,ctx)=>{
+  if(value.objectiveTopic&&value.types.some(type=>type!=='mcq')) ctx.addIssue({code:'custom',message:'Objective topics require MCQs'})
   if(value.attempt>value.count) ctx.addIssue({code:'custom',message:'Required attempts cannot exceed displayed questions'})
   if(value.slots&&(value.slots.length!==value.count||value.slots.some(rule=>
     rule?.types?.some(type=>!value.types.includes(type)) ||

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Catalogue, Coordinate, Pattern, QuestionGroup } from '../../../shared/assessment/schema'
 import { categoryId, maximumPaperSections } from '../../../shared/assessment/categories'
-import SourceRangeFields from './SourceRangeFields'
+import SourceRangeFields, { numberFilter } from './SourceRangeFields'
+import ObjectiveTopics from './ObjectiveTopics'
 import { Field } from '../../ui'
 
 type Category=readonly [type:string,marks:number,skill?:string]
@@ -33,8 +34,8 @@ function label(subject:string,type:string,skill?:string){
   return ({mcq:'Objective (MCQs)',short:'Short answers',long:'Long answers',translation:'Translation',
     poetry:'Poetry explanation',writing:'Composition',grammar:'Grammar',comprehension:'Comprehension'} as Record<string,string>)[type]??type
 }
-export default function DailyPattern({value,change,subject,chapters,coverage}:{value:Pattern;change:(value:Pattern)=>void;subject:string;
-  chapters:Catalogue['chapters'];coverage:Coordinate[]}) {
+export default function DailyPattern({value,change,subject,chapters,coverage,availability}:{value:Pattern;change:(value:Pattern)=>void;subject:string;
+  chapters:Catalogue['chapters'];coverage:Coordinate[];availability?:{available:number}[]}) {
   const {t}=useTranslation()
   const [add,setAdd]=useState('')
   const [removed,setRemoved]=useState<{title:string;group:QuestionGroup}[]>([])
@@ -79,8 +80,14 @@ export default function DailyPattern({value,change,subject,chapters,coverage}:{v
       const explicit=group.chapterOverride||group.chapters.length>0
       const selected=scopedChapters.filter(chapter=>!explicit||group.chapters.includes(chapter.id)).map(chapter=>chapter.id)
       const choose=(chapters:string[])=>update(index,position,{...group,chapters,chapterOverride:true})
-      return <div className="assessment-fieldset stack" key={index+':'+position}>
-      <div className="assessment-history"><strong>{t(label(subject,group.types[0],group.skills?.[0]))}</strong>
+      const filter=numberFilter(group,subject)
+      const mathTopics=subject==='mathematics'?[...new Set(scopedChapters.filter(chapter=>selected.includes(chapter.id))
+        .flatMap(chapter=>chapter.detail.flatMap(ref=>ref.topic?[ref.topic]:[])))]:undefined
+      return <details className="assessment-fieldset assessment-category" key={categoryId(group)}>
+      <summary>{t(label(subject,group.types[0],group.skills?.[0]))} · {group.attempt*group.marks} {t('marks')}
+        {availability?.[row]&&' · '+availability[row].available+' '+t('eligible')}</summary>
+      <div className="stack">
+      <div className="assessment-history">
         <div className="actions">
           <button type="button" className="button outline" disabled={row===0} onClick={()=>move(row,-1)}>{t('Move up')}</button>
           <button type="button" className="button outline" disabled={row===entries.length-1} onClick={()=>move(row,1)}>{t('Move down')}</button>
@@ -117,12 +124,14 @@ export default function DailyPattern({value,change,subject,chapters,coverage}:{v
           </label>)}
         </div>
       </details>
+      {group.types.length===1&&group.types[0]==='mcq'&&<ObjectiveTopics subject={subject} skill={group.skills?.[0]} mathTopics={mathTopics}
+        value={group.objectiveTopic} change={objectiveTopic=>update(index,position,{...group,objectiveTopic})}/>}
       <details className="assessment-fieldset">
-        <summary>{t('Textbook number range')}{group.sourceRange?' · '+group.sourceRange.from+'–'+group.sourceRange.to:''}</summary>
+        <summary>{t(filter.label)}{group.sourceRange?' · '+group.sourceRange.from+'–'+group.sourceRange.to:''}</summary>
         <SourceRangeFields value={group.sourceRange} change={sourceRange=>update(index,position,{...group,sourceRange})}
-          exercise={categoryId(group)==='grammar:reported-speech'||subject==='mathematics'}/>
+          filter={filter}/>
       </details>
-    </div>})}
+    </div></details>})}
     <div className="actions">
       {removed.map(({title,group},index)=>!active.has(categoryId(group))&&<button type="button" className="button outline" disabled={!canAdd(group.types[0])}
         key={index} onClick={()=>{addGroup(title,group);setRemoved(removed.filter((_,i)=>i!==index))}}>

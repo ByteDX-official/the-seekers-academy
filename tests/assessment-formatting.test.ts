@@ -1,3 +1,9 @@
+import { englishPattern } from '../academic/pectaa-2027/patterns'
+import { compilePattern } from '../shared/assessment/pattern-layout'
+import { languageHeading } from '../src/owner/assessment/render'
+import { matchesGroup } from '../shared/assessment/engine'
+import { matchesObjectiveTopic } from '../shared/assessment/mcq-topics'
+import { inSourceRange, sourceNumber } from '../shared/assessment/source-location'
 import type { Question } from '../shared/assessment/schema'
 import { refineVocabulary } from '../worker/assessment/vocabulary'
 import { describe, expect, it } from 'vitest'
@@ -43,4 +49,38 @@ describe('adapted vocabulary edits',()=>{
     const authentic={...question,languageSource:{id:'fixture',kind:'textbook' as const}}
     expect(refineVocabulary(authentic)).toBe(authentic)
   })
+})
+
+
+describe('assessment source and topic filters',()=>{
+  const question={type:'mcq',marks:1,verification:'reviewed',provenance:'textbook',refs:[{chapter:'unit-1',topic:'sets',exercise:'ex-1-2',item:'q-7'}],
+    evidence:{source:'book',page:'PDF p. 40'},skills:['grammar','noun']} as Question
+
+  it('uses reviewed serials and exercise slugs without treating a PDF page as a serial',()=>{
+    expect(inSourceRange(question,{from:7,to:8,exercise:'1.2'})).toBe(true)
+    expect(inSourceRange(question,{from:7,to:7,exercise:'1-1'})).toBe(false)
+    expect(sourceNumber({...question,refs:[{chapter:'unit-1'}]})).toBeUndefined()
+    expect(sourceNumber({...question,verification:'unverified'})).toBeUndefined()
+  })
+
+  it('filters by explicit classifications without changing verified board slots',()=>{
+    const group={types:['mcq'],count:1,attempt:1,marks:1,chapters:[],objectiveTopic:'noun'}
+    expect(matchesGroup(question,group,0,true)).toBe(true)
+    expect(matchesGroup({...question,skills:['grammar']},group,0,true)).toBe(false)
+    expect(matchesGroup({...question,skills:['grammar']},group,0,false)).toBe(true)
+    expect(matchesObjectiveTopic(question,'topic-sets')).toBe(true)
+    expect(matchesObjectiveTopic({...question,skills:['simile-metaphor']},'simile')).toBe(false)
+  })
+})
+
+
+it('prints one marks calculation for each official English alternative section',()=>{
+  const pattern={...englishPattern,kind:'board' as const}
+  const official={generated:{catalogue:{subject:'english'},request:{pattern,scope:{medium:'en'}}}} as PaperSnapshot
+  const {sections}=compilePattern(pattern)
+  expect([3,4,7].map(index=>languageHeading(official,index,sections[index]))).toEqual([
+    {title:'Q4',marks:'1 × 5 = 5',separateMarks:false},
+    {title:'Q5',marks:'1 × 15 = 15',separateMarks:false},
+    {title:'Q8',marks:'1 × 8 = 8',separateMarks:false},
+  ])
 })
